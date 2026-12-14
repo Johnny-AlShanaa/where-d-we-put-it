@@ -1,0 +1,267 @@
+# Owner dashboard API (contract for the dashboard UI)
+
+This is the spec the dashboard page is built from. The server side is finished and tested; there is no UI in this repo yet. The page is served at `GET /home` from `public/home.html` (a 404 until that file exists), and it talks to the endpoints below with `fetch`. Everything is JSON. No cookies or tokens are ever visible to the page's JavaScript except the one-time token in the URL fragment.
+
+Field names in this document are exact. Times are epoch milliseconds (numbers). Contacts are never sent, only hints such as `***14`.
+
+## 1. The flow in one picture
+
+1. The owner texts the bot `dashboard` (or `settings`, or the word in German, Spanish, French or the fifth language). Only the owner gets a link.
+2. The bot replies with `https://<site>/home#t=<token>`. The token is after the `#`, so it never reaches a server log or a referrer. It is 43 characters of base64url, works once, and lives 15 minutes.
+3. The page loads. Its script reads `location.hash`, takes the token out of `#t=...`, and at once removes the fragment with `history.replaceState(null, '', location.pathname)`.
+4. The page calls `POST /api/home/session {"token": "..."}`. The server answers `200` and sets the `home_session` cookie (HttpOnly, Secure, SameSite=Strict, 2 hours). The token is now used up.
+5. The page calls `GET /api/home` and renders everything. All later calls just send the cookie (same origin, so `fetch` needs no options except `credentials: 'same-origin'`, which is the default).
+6. After 2 hours, or after `POST /api/home/logout`, every call answers `401`. The page then shows the "session ended" state (section 7).
+
+There is no way to log in with a password, and no way to extend a session: the owner texts `dashboard` again for a new link.
+
+## 2. Conventions
+
+- Same origin only. The server sends no CORS headers; do not call it from another origin.
+- **Every request that is not a `GET` must send `Content-Type: application/json`**, also `DELETE` and calls with no body (then send no body, or `{}`). Anything else is answered `415 {"error": "unsupported_media_type"}`. With the SameSite=Strict cookie this is the CSRF guard: a form or a cross-site request cannot set that header.
+- Bodies are JSON objects, at most 20,000 bytes. Not JSON, or not an object: `400 {"error": "invalid_json"}`. Too big: `413 {"error": "body_too_large"}`.
+- Errors are always `{"error": "<code>"}` (some add fields, listed per endpoint). Codes are lowercase with underscores and never change wording; show your own text for them.
+- Every answer has `Cache-Control: no-store`.
+- Ids: members, items and join requests are UUID strings; invites are integers (sent as numbers, used as digits in the URL). An id that does not exist, or belongs to another home, or is not well formed, is the same `404 {"error": "not_found"}`.
+- The language codes are `en`, `de`, `es`, `fr` and `ar`. Take the list to show from `languages[]` of `GET /api/home` and never hard-code it (section 5).
+
+### Error codes
+
+| Status | `error` | When |
+|---|---|---|
+| 400 | `invalid_json` | body is not a JSON object |
+| 400 | `invalid_contact` | invite contact is not a phone number or e-mail |
+| 400 | `invalid_lang` | language code not supported, or `preferred_lang` missing or not a string or null |
+| 400 | `already_member` | the invite contact already is a member of a home |
+| 400 | `too_many_invites` | the home already has 50 open invites |
+| 400 | `invalid_body` | a field has the wrong type (for example `name`) |
+| 400 | `cannot_remove_owner` | `DELETE` of the owner member |
+| 400 | `invalid_session` | demo only: no valid session id |
+| 401 | `invalid_token` | the magic link token is unknown, used, expired or malformed (all the same answer) |
+| 401 | `unauthorized` | no session, session expired, or the owner left the home. The server also clears the cookie |
+| 403 | `owner_only` | the session's member is no longer the owner of the home |
+| 404 | `not_found` | unknown route, or an id that is not in this home |
+| 405 | `method_not_allowed` | known path, wrong method |
+| 409 | `not_pending` | approve or deny of a join request that is not pending; the answer also has `"status"` |
+| 413 | `body_too_large` | body over 20,000 bytes |
+| 415 | `unsupported_media_type` | a state-changing request without `Content-Type: application/json` |
+| 429 | `too_many_requests` | rate limit; the `Retry-After` header has the seconds |
+| 500 | `server_error` | unexpected failure |
+
+## 3. Routes
+
+| Method | Path | What |
+|---|---|---|
+| POST | `/api/home/session` | trade the magic link token for the session cookie (no cookie needed) |
+| POST | `/api/home/logout` | end the session |
+| GET | `/api/home` | everything the page shows |
+| POST | `/api/home/invites` | add a contact in advance |
+| DELETE | `/api/home/invites/:id` | remove an invite |
+| POST | `/api/home/requests/:id/approve` | let a requester in now |
+| POST | `/api/home/requests/:id/deny` | refuse a requester |
+| PATCH | `/api/home/members/:id` | set a member's default language |
+| DELETE | `/api/home/members/:id` | remove a member |
+| DELETE | `/api/home/items/:id` | delete an item |
+| GET | `/api/home/photos/:id` | the photo of an item (`:id` is the item id) |
+
+Demo twin (section 8), only when the server runs with `DEMO_API=1`:
+
+| Method | Path |
+|---|---|
+| GET | `/api/demo/home` |
+| POST | `/api/demo/home/invites` |
+| DELETE | `/api/demo/home/invites/:id` |
+| POST | `/api/demo/home/requests/:id/approve` |
+| POST | `/api/demo/home/requests/:id/deny` |
+| PATCH | `/api/demo/home/members/:id` |
+| DELETE | `/api/demo/home/members/:id` |
+| DELETE | `/api/demo/home/items/:id` |
+| GET | `/api/demo/home/photos/:id` (always 404, the sandbox has no photos) |
+| POST | `/api/demo/home/reset` |
+
+## 4. Session
+
+### POST /api/home/session
+
+Request:
+
+```json
+{ "token": "Zk3v...43 characters...Q" }
+```
+
+Answer `200`, with `Set-Cookie: home_session=<43 chars>; HttpOnly; Secure; SameSite=Strict; Path=/api/home; Max-Age=7200`:
+
+```json
+{ "ok": true, "expires_at": 1800007200000 }
+```
+
+Errors: `401 invalid_token` (never a cookie), `415`, `429 too_many_requests`. The exchange is limited to 10 tries per address per 10 minutes, wrong ones included, and the token is checked only when the limit allows it.
+
+`expires_at` is when the session ends. The page can show a countdown or simply wait for a `401`.
+
+### POST /api/home/logout
+
+Body `{}`. Answer `200 {"ok": true}` and clears the cookie. Works also when there is no session.
+
+## 5. Read: GET /api/home
+
+Needs the session cookie. Answer `200`, exactly these top-level keys:
+
+```json
+{
+  "home": { "name": null, "invite_code": "MAPLE-42" },
+  "me": { "member_id": "5f0c...", "role": "owner" },
+  "languages": [
+    { "code": "en", "label": "English" },
+    { "code": "de", "label": "German" },
+    { "code": "es", "label": "Spanish" },
+    { "code": "fr", "label": "French" },
+    { "code": "ar", "label": "Arabic" }
+  ],
+  "members": [
+    { "id": "5f0c...", "display_name": "Member 1", "hint": "***01", "role": "owner",
+      "lang": "en", "preferred_lang": null, "joined_at": 1800000000000 },
+    { "id": "9a41...", "display_name": "Anna", "hint": "***42", "role": "member",
+      "lang": "de", "preferred_lang": "de", "joined_at": 1800000100000 }
+  ],
+  "invites": [
+    { "id": 3, "hint": "***07", "name": "Grandpa", "lang": "es", "created_at": 1800000200000 }
+  ],
+  "requests": [
+    { "id": "c3d2...", "hint": "***31", "created_at": 1800000300000, "expires_at": 1800001200000, "status": "pending" }
+  ],
+  "items": [
+    { "id": "e710...", "name": "Cordless drill", "place": "basement, red toolbox", "description": "with two batteries",
+      "has_photo": false, "saved_by": "Anna", "updated_at": 1800000400000 }
+  ]
+}
+```
+
+Field notes:
+
+- `home.name` is `null` today. `home.invite_code` is the code people text as `JOIN <code>`; show it with a copy button. Never show it as a login.
+- `me` is the owner using the page (`role` is always `"owner"` for a valid session).
+- `members`: oldest first, the owner first. `display_name` is always a non-empty string (a real name from an invite, else `Member N`). `hint` is a short mask of the contact, or `null` for a member who has not written since the hint existed. `lang` is the last detected language (can be a regional code such as `de-DE`, or `null`), `preferred_lang` is the default the owner set (a code, or `null` for "none").
+- `invites`: open invites, oldest first. `name` can be `null`. `lang` is the default language of that person.
+- `requests`: join requests created in the last 24 hours, newest first. `status` is one of `pending`, `approved`, `expired`, `locked`, `denied`. A request past its `expires_at` is already `expired` here, even before anyone touched it. The 4-digit code is never sent. Only `pending` rows can be approved or denied.
+- `items`: newest change first, at most 500, deleted ones excluded. `has_photo` tells whether `GET /api/home/photos/<item id>` has an image. `saved_by` is a member's `display_name`, or `"Someone"` when that member was removed.
+- `languages`: the codes the language pickers may offer, with English labels, in a fixed order. Use it for the invite language and the member default language pickers, and to turn a `lang` or `preferred_lang` code into a label. The server may leave a code out (the setting `HIDDEN_LANGS`). A code that is left out of `languages` can still appear in `members[].lang`, `members[].preferred_lang` and `invites[].lang`: it is only left out when nobody in this home uses it, so a picker always has an entry for every code on screen. If a code is somehow not in the list, show the raw code.
+
+## 6. Changes
+
+All need the session cookie and `Content-Type: application/json`. They only touch the home of the session.
+
+### POST /api/home/invites
+
+Add a contact so that their first message puts them into the home by itself, with their default language. A new invite for the same contact replaces the older one.
+
+```json
+{ "contact": "+49 151 2345 6789", "lang": "de", "name": "Oma" }
+```
+
+`contact` is a phone number (any common formatting) or an e-mail. `lang` must be a supported code (any of the five, whatever `languages` lists). `name` is optional (up to 60 characters; it becomes the person's display name).
+
+Answer `201`:
+
+```json
+{ "ok": true, "invite": { "id": 4, "hint": "***89", "name": "Oma", "lang": "de", "created_at": 1800000500000 } }
+```
+
+Errors (all `400`): `invalid_contact`, `invalid_lang`, `already_member`, `too_many_invites`, `invalid_body`. The contact itself is never returned or stored, only its hint.
+
+### DELETE /api/home/invites/:id
+
+`200 {"ok": true}`, or `404 not_found`.
+
+### POST /api/home/requests/:id/approve
+
+Body `{}`. The requester joins the home now (their own empty home, if they had one, is deleted). The server also sends two texts: the requester gets the "you're in" text, the owner gets "(hint) joined your home." Both in the person's own language.
+
+```json
+{
+  "ok": true,
+  "request": { "id": "c3d2...", "hint": "***31", "created_at": 1800000300000, "expires_at": 1800001200000, "status": "approved" },
+  "notified": { "requester": true, "owner": true }
+}
+```
+
+`notified` says whether each text could be sent; the approval stands either way (show a small note when one is `false`). Errors: `404 not_found`, `409 {"error": "not_pending", "status": "expired" | "locked" | "approved" | "denied"}`. After a `409`, reload `GET /api/home`.
+
+### POST /api/home/requests/:id/deny
+
+Body `{}`. The requester gets a neutral text ("the owner did not approve your request") and cannot ask this home again for an hour.
+
+```json
+{
+  "ok": true,
+  "request": { "id": "c3d2...", "hint": "***31", "created_at": 1800000300000, "expires_at": 1800001200000, "status": "denied" },
+  "notified": { "requester": true }
+}
+```
+
+Same errors as approve.
+
+### PATCH /api/home/members/:id
+
+Set the language the bot answers a member in when their message has no clear language.
+
+```json
+{ "preferred_lang": "es" }
+```
+
+`null` clears it. The key must be present. Answer `200 {"ok": true, "member": { ...the member object of GET /api/home... }}`. Errors: `400 invalid_lang`, `404 not_found`.
+
+### DELETE /api/home/members/:id
+
+Removes a member from the home. Never the owner (`400 cannot_remove_owner`). Their items stay. That person's next message starts a new home of their own, like any stranger. Answer `200 {"ok": true}`. Ask for confirmation in the UI first.
+
+### DELETE /api/home/items/:id
+
+Deletes an item for everybody (the bot no longer finds it). Answer `200 {"ok": true}`. Ask for confirmation first. It does not change the owner's own "undo" in chat.
+
+### GET /api/home/photos/:id
+
+`:id` is the item id. Answers the image bytes with the right `Content-Type` and `Cache-Control: private, no-store`. Without a valid session of this home it is `401` or `404`. Use it as `<img src="/api/home/photos/<item id>">` (the cookie is sent for an image on the same origin). An item with `has_photo: false`, or one of another home, is `404`.
+
+## 7. States the UI must show
+
+1. **Loading**, then the dashboard.
+2. **Link used up or expired** (`POST /api/home/session` gives `401 invalid_token`, or there is no `#t=` in the URL): "This link has expired or was already used. Text `dashboard` to the bot for a new one." Do not retry the exchange.
+3. **Session ended** (any call gives `401 unauthorized`): same message, plus a "your session ended" wording. Clear everything on screen. A `403 owner_only` means the owner role moved to someone else: say that only the owner can use the dashboard.
+4. **Rate limited** (`429`): "Too many tries, wait a moment", using `Retry-After`.
+5. **Empty home**: `members` has just the owner, `invites`, `requests` and `items` are empty. Show the invite code and how to add the first item ("text the bot a photo and where it is") and how to invite someone.
+6. **Pending request**: `status: "pending"` with the hint, how long is left (`expires_at - now`), Approve and Deny buttons. After a `409 not_pending`, reload.
+7. **Expired request**: `status: "expired"`, greyed, no buttons: "ran out, they can ask again".
+8. **Locked request**: `status: "locked"`: "too many wrong codes, blocked for an hour". No buttons.
+9. **Approved and denied requests**: shown as history, no buttons.
+10. **Invites**, each with its language label (from `languages`, with the raw code as fallback), an optional name and the hint. Add form: contact, language (a picker built from `languages`), optional name; show `invalid_contact`, `invalid_lang`, `already_member` and `too_many_invites` in plain words.
+11. **Members**: owner marked, each with the default language picker (with a "none" entry that sends `null`), and a Remove button for everyone but the owner.
+12. **Items**: name, place, description, who saved it and when. **With a photo** (`has_photo`): a thumbnail from the photo route. **Without a photo**: no image, no broken frame. A Delete button with a confirmation. An empty item list is its own state.
+13. **Approve or deny whose message did not go out** (`notified` has a `false`): "approved, but the text to <person> could not be sent".
+14. **Offline or server error** (`500` or no network): a retry button; never claim a change worked.
+
+## 8. The demo version (for judges, no phone, no login)
+
+Only when the server runs with `DEMO_API=1`; otherwise every `/api/demo/home...` route is `404 {"error": "not found"}`.
+
+- Same routes and the same JSON as above under `/api/demo/home`, except there is no `session` or `logout` route (no login), and `POST /api/demo/home/reset` exists.
+- Which home: the web tester's session id (the one that `POST /api/brain` already uses, kept in the page's `localStorage`). Send it in the `X-Demo-Session` header, or as `?session=<id>` (for example for an `<img>`). The id must match `^[A-Za-z0-9_-]{8,40}$`, else `400 invalid_session`. The dashboard and the web tester share that home, so what the tester saves shows in `items`.
+- The home is made on first use and holds 8 sample items (no photos), the visitor as owner, one sample member (`Anna`, German), one invite, and three sample join requests: one `pending`, one `expired`, one `locked`. Nobody is behind them. Approve and deny only change the state (`notified` is `{"requester": false, "owner": false}`); a `pending` sample request that ran out is renewed on the next read, so the state can always be shown. `POST /api/demo/home/reset` throws the home away and builds it again; it answers with the same body as `GET /api/demo/home`.
+- Nothing is ever sent to a phone. Homes disappear 24 hours after they were made.
+- `languages[]` always leaves out the codes of `HIDDEN_LANGS`, even when a sample member uses one. The validation of invites and member languages is unchanged: any of the five codes is still accepted.
+- The demo is rate limited like `/api/brain` but with its own budget, because it calls no model: 120 requests per address per 10 minutes, 600 per session per UTC day, 5000 per UTC day for everyone. Over the limit: `429 too_many_requests` with `Retry-After`.
+
+## 9. Server settings that matter here
+
+| Setting | Effect |
+|---|---|
+| `PUBLIC_URL` | the address in the link the owner is texted (`<PUBLIC_URL>/home#t=...`). Without it the bot sends only the relative part and says so |
+| `HIDDEN_LANGS` | comma separated codes (for example `ar`) left out of `languages[]` unless someone in that home already uses the code. Empty shows all five |
+| `DEMO_API=1` | turns on `/api/demo/home...` (and `/api/brain`) |
+
+## 10. Security notes for the page
+
+- Do not put the token anywhere but the exchange request, and remove it from the address bar before anything else runs. No analytics or third-party script on this page.
+- Never log or display the session; it is an HttpOnly cookie the script cannot read.
+- Send `Referrer-Policy: no-referrer` on the page (the server does when it serves `public/home.html`).
+- Treat every string from the API as text, never as HTML (names, places and descriptions are written by people).

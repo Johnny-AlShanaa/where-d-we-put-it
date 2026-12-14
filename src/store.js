@@ -17,7 +17,7 @@ const MIRROR_SCAN_ROWS = 50;
 // Turns written in these Unicode scripts (MIRROR_HIDDEN_SCRIPTS, comma separated) stay stored but are not mirrored.
 const hiddenFromMirror = hiddenScriptMatcher(process.env.MIRROR_HIDDEN_SCRIPTS);
 
-const SCHEMA_VERSION = 2; // 2: members.preferred_lang and the invites table
+const SCHEMA_VERSION = 3; // 2: members.preferred_lang and the invites table. 3: members.hint, join requests, dashboard tokens and sessions
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS processed_events (
@@ -53,7 +53,8 @@ const SCHEMA = `
     role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
     lang TEXT,
     preferred_lang TEXT,
-    joined_at INTEGER NOT NULL
+    joined_at INTEGER NOT NULL,
+    hint TEXT
   );
   CREATE INDEX IF NOT EXISTS members_home ON members (home_id);
 
@@ -67,6 +68,53 @@ const SCHEMA = `
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS invites_home ON invites (home_id);
+
+  -- Someone asks to join a home with its invite code. Only the hash of the one-time 4-digit code is kept.
+  CREATE TABLE IF NOT EXISTS join_requests (
+    id TEXT PRIMARY KEY,
+    home_id TEXT NOT NULL,
+    sender_hash TEXT NOT NULL,
+    chat_id TEXT,
+    hint TEXT NOT NULL DEFAULT '',
+    code_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'expired', 'locked', 'denied')),
+    cooldown_until INTEGER,
+    resolved_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS join_requests_home ON join_requests (home_id, created_at);
+  CREATE INDEX IF NOT EXISTS join_requests_sender ON join_requests (sender_hash, home_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS join_requests_open ON join_requests (sender_hash, home_id) WHERE status = 'pending';
+  -- Wrong home codes typed by a sender (the guessing limit): one row per attempt.
+  CREATE TABLE IF NOT EXISTS join_failures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender_hash TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS join_failures_sender ON join_failures (sender_hash, at);
+
+  -- The owner's dashboard: one-time magic link tokens and the sessions they are exchanged for. Hashes only.
+  CREATE TABLE IF NOT EXISTS dashboard_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    home_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS dashboard_tokens_home ON dashboard_tokens (home_id);
+  CREATE TABLE IF NOT EXISTS dashboard_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    home_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    session_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS dashboard_sessions_home ON dashboard_sessions (home_id);
 
   CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
@@ -133,6 +181,11 @@ function migrate(d) {
   // v2: a member's default language (the invites table is created by SCHEMA, which is idempotent).
   if (!columnNames(d, 'members').includes('preferred_lang')) {
     d.exec('ALTER TABLE members ADD COLUMN preferred_lang TEXT');
+  }
+  // v3: a short display hint of a member's contact (member list, join requests). The join_requests,
+  // join_failures, dashboard_tokens and dashboard_sessions tables are created by SCHEMA.
+  if (!columnNames(d, 'members').includes('hint')) {
+    d.exec('ALTER TABLE members ADD COLUMN hint TEXT');
   }
 }
 

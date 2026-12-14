@@ -11,12 +11,15 @@ import {
   createHomeFor,
   getHome,
   getMemberBySender,
-  joinHome,
   normalizeCode,
   setMemberChat,
+  setMemberHint,
   setMemberLang,
 } from './core/homes.js';
-import { claimInvite, senderHasher, senderKey } from './core/invites.js';
+import { claimInvite, contactHint, senderHasher, senderKey } from './core/invites.js';
+import { requestJoin, verifyJoinPin } from './core/joins.js';
+import { createDashboardToken } from './core/dashboard.js';
+import { safeBaseUrl } from './brand.js';
 import { detectLang, resolveLang } from './lang.js';
 import {
   addItems,
@@ -118,6 +121,108 @@ export const COPY = {
     es: 'No encontré ese código de invitación. Revísalo e inténtalo de nuevo, por ejemplo:\nJOIN MAPLE-42',
     fr: "Je n'ai pas trouvé ce code d'invitation. Vérifie-le et réessaie, par exemple :\nJOIN MAPLE-42",
   },
+  // ---- joining a home needs the owner's approval (src/core/joins.js) ----
+  joinAsked: {
+    en: 'I asked the owner of that home. Ask them for the 4-digit code and text it to me here.',
+    ar: 'سألت صاحب ذلك البيت. اطلب منه الرمز المكوّن من 4 أرقام وأرسله لي هنا.',
+    de: 'Ich habe die Person gefragt, der dieses Zuhause gehört. Frag sie nach dem 4-stelligen Code und schick ihn mir hier.',
+    es: 'Se lo pregunté al dueño de ese hogar. Pídele el código de 4 dígitos y envíamelo aquí.',
+    fr: "J'ai demandé au propriétaire de cette maison. Demande-lui le code à 4 chiffres et envoie-le-moi ici.",
+  },
+  joinPending: {
+    en: 'I already asked the owner of that home. Ask them for the 4-digit code and text it to me here. It works for 15 minutes.',
+    ar: 'سبق أن سألت صاحب ذلك البيت. اطلب منه الرمز المكوّن من 4 أرقام وأرسله لي هنا. يعمل لمدة 15 دقيقة.',
+    de: 'Ich habe die Person, der dieses Zuhause gehört, schon gefragt. Frag sie nach dem 4-stelligen Code und schick ihn mir hier. Er gilt 15 Minuten.',
+    es: 'Ya se lo pregunté al dueño de ese hogar. Pídele el código de 4 dígitos y envíamelo aquí. Funciona durante 15 minutos.',
+    fr: "J'ai déjà demandé au propriétaire de cette maison. Demande-lui le code à 4 chiffres et envoie-le-moi ici. Il est valable 15 minutes.",
+  },
+  joinOwnerAsk: {
+    en: (hint, pin) =>
+      `Someone (${hint}) wants to join your home. If you know them, give them this code: ${pin}\nIt works for 15 minutes. If you don't know them, just ignore this message.`,
+    ar: (hint, pin) =>
+      `شخص (${hint}) يريد الانضمام إلى بيتك. إذا كنت تعرفه، أعطه هذا الرمز: ${pin}\nيعمل لمدة 15 دقيقة. إذا كنت لا تعرفه، تجاهل هذه الرسالة.`,
+    de: (hint, pin) =>
+      `Jemand (${hint}) möchte deinem Zuhause beitreten. Wenn du die Person kennst, gib ihr diesen Code: ${pin}\nEr gilt 15 Minuten. Wenn du die Person nicht kennst, ignoriere diese Nachricht einfach.`,
+    es: (hint, pin) =>
+      `Alguien (${hint}) quiere unirse a tu hogar. Si lo conoces, dale este código: ${pin}\nFunciona durante 15 minutos. Si no lo conoces, ignora este mensaje.`,
+    fr: (hint, pin) =>
+      `Quelqu'un (${hint}) veut rejoindre ta maison. Si tu le connais, donne-lui ce code : ${pin}\nIl est valable 15 minutes. Si tu ne le connais pas, ignore simplement ce message.`,
+  },
+  joinOwnerJoined: {
+    en: (hint) => `${hint} joined your home.`,
+    ar: (hint) => `${hint} انضم إلى بيتك.`,
+    de: (hint) => `${hint} ist deinem Zuhause beigetreten.`,
+    es: (hint) => `${hint} se unió a tu hogar.`,
+    fr: (hint) => `${hint} a rejoint ta maison.`,
+  },
+  joinWrongCode: {
+    en: (left) => `That code isn't right. ${left} ${left === 1 ? 'try' : 'tries'} left.`,
+    ar: (left) => `هذا الرمز غير صحيح. ${left === 1 ? 'بقيت لك محاولة واحدة.' : left === 2 ? 'بقيت لك محاولتان.' : `بقيت لك ${left} محاولات.`}`,
+    de: (left) => `Das ist nicht der richtige Code. Noch ${left} ${left === 1 ? 'Versuch' : 'Versuche'}.`,
+    es: (left) => `Ese código no es correcto. ${left === 1 ? 'Te queda 1 intento' : `Te quedan ${left} intentos`}.`,
+    fr: (left) => `Ce code n'est pas le bon. Il te reste ${left} ${left === 1 ? 'essai' : 'essais'}.`,
+  },
+  joinLocked: {
+    en: 'Too many wrong codes. To keep everyone safe, you can ask to join that home again in an hour.',
+    ar: 'رموز خاطئة كثيرة. حفاظاً على أمان الجميع، يمكنك طلب الانضمام إلى ذلك البيت مرة أخرى بعد ساعة.',
+    de: 'Zu viele falsche Codes. Zur Sicherheit aller kannst du in einer Stunde noch einmal anfragen, ob du diesem Zuhause beitreten darfst.',
+    es: 'Demasiados códigos incorrectos. Para la seguridad de todos, podrás volver a pedir unirte a ese hogar dentro de una hora.',
+    fr: "Trop de codes incorrects. Pour la sécurité de tous, tu pourras redemander à rejoindre cette maison dans une heure.",
+  },
+  joinExpired: {
+    en: "That code has expired. Send JOIN with the home's invite code again to ask for a new one.",
+    ar: 'انتهت صلاحية هذا الرمز. أرسل JOIN مع رمز دعوة البيت مرة أخرى لطلب رمز جديد.',
+    de: 'Dieser Code ist abgelaufen. Schick JOIN mit dem Einladungscode des Zuhauses noch einmal, um einen neuen anzufordern.',
+    es: 'Ese código caducó. Envía JOIN con el código de invitación del hogar otra vez para pedir uno nuevo.',
+    fr: "Ce code a expiré. Renvoie JOIN avec le code d'invitation de la maison pour en demander un nouveau.",
+  },
+  joinTryLater: {
+    en: 'Too many tries. Please try again later.',
+    ar: 'محاولات كثيرة. حاول مرة أخرى لاحقاً.',
+    de: 'Zu viele Versuche. Bitte versuche es später noch einmal.',
+    es: 'Demasiados intentos. Inténtalo de nuevo más tarde.',
+    fr: 'Trop de tentatives. Réessaie plus tard.',
+  },
+  joinOwnerUnreachable: {
+    en: "I can't reach the owner of that home right now, so I can't add you. Please try again later.",
+    ar: 'لا أستطيع الوصول إلى صاحب ذلك البيت الآن، لذلك لا أستطيع إضافتك. حاول مرة أخرى لاحقاً.',
+    de: 'Ich erreiche die Person, der dieses Zuhause gehört, gerade nicht und kann dich deshalb nicht hinzufügen. Bitte versuche es später noch einmal.',
+    es: 'Ahora mismo no puedo contactar al dueño de ese hogar, así que no puedo añadirte. Inténtalo de nuevo más tarde.',
+    fr: "Je n'arrive pas à joindre le propriétaire de cette maison pour le moment, je ne peux donc pas t'ajouter. Réessaie plus tard.",
+  },
+  joinDenied: {
+    en: 'The owner of that home did not approve your request.',
+    ar: 'لم يوافق صاحب ذلك البيت على طلبك.',
+    de: 'Die Person, der dieses Zuhause gehört, hat deine Anfrage nicht bestätigt.',
+    es: 'El dueño de ese hogar no aprobó tu solicitud.',
+    fr: "Le propriétaire de cette maison n'a pas approuvé ta demande.",
+  },
+  dashboardLink: {
+    en: (url) => `Here is your dashboard link. It works once, for 15 minutes:\n${url}`,
+    ar: (url) => `هذا رابط لوحة التحكم الخاصة ببيتك. يعمل مرة واحدة ولمدة 15 دقيقة:\n${url}`,
+    de: (url) => `Hier ist dein Dashboard-Link. Er funktioniert einmal und gilt 15 Minuten:\n${url}`,
+    es: (url) => `Aquí está el enlace de tu panel. Funciona una sola vez y durante 15 minutos:\n${url}`,
+    fr: (url) => `Voici le lien de ton tableau de bord. Il ne fonctionne qu'une fois et reste valable 15 minutes :\n${url}`,
+  },
+  dashboardLinkRelative: {
+    en: (path) =>
+      `Your dashboard link is ready, but I don't know this app's web address. Open the app's website followed by this part (it works once, for 15 minutes):\n${path}`,
+    ar: (path) =>
+      `رابط لوحة التحكم جاهز، لكنني لا أعرف عنوان موقع التطبيق. افتح عنوان موقع التطبيق متبوعاً بهذا الجزء (يعمل مرة واحدة ولمدة 15 دقيقة):\n${path}`,
+    de: (path) =>
+      `Dein Dashboard-Link ist bereit, aber ich kenne die Webadresse dieser App nicht. Öffne die Website der App mit diesem Teil dahinter (er funktioniert einmal und gilt 15 Minuten):\n${path}`,
+    es: (path) =>
+      `El enlace de tu panel está listo, pero no conozco la dirección web de esta app. Abre el sitio de la app seguido de esta parte (funciona una sola vez y durante 15 minutos):\n${path}`,
+    fr: (path) =>
+      `Le lien de ton tableau de bord est prêt, mais je ne connais pas l'adresse web de cette appli. Ouvre le site de l'appli suivi de cette partie (valable une fois, 15 minutes) :\n${path}`,
+  },
+  dashboardOwnerOnly: {
+    en: 'Only the owner of the home can open the dashboard.',
+    ar: 'لوحة التحكم متاحة لصاحب البيت فقط.',
+    de: 'Nur die Person, der das Zuhause gehört, kann das Dashboard öffnen.',
+    es: 'Solo el dueño del hogar puede abrir el panel.',
+    fr: 'Seul le propriétaire de la maison peut ouvrir le tableau de bord.',
+  },
   help: {
     en: (code) =>
       `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- Say "forget everything" to wipe the memory (I'll ask first).`,
@@ -201,14 +306,31 @@ export const COPY = {
   done: { en: 'Done.', ar: 'تم.', de: 'Erledigt.', es: 'Hecho.', fr: "C'est fait." },
 };
 
-const call = (entry, lang, arg) => {
+const call = (entry, lang, ...args) => {
   const v = entry[lang] ?? entry.en;
-  return typeof v === 'function' ? v(arg) : v;
+  return typeof v === 'function' ? v(...args) : v;
 };
+
+/** One fixed reply by name, in a language (English when it has no copy). Other modules send the same texts. */
+export function fixedReply(name, lang, ...args) {
+  return call(COPY[name], lang, ...args);
+}
 
 const JOIN_RE = /^(?:join|انضمام|انضم)(?:[\s:]+(.*))?$/is;
 const CODE_SHAPE = /^[\p{L}]{2,20}(?:[\s_-]?\d{1,3})?$/u; // maple-42, maple 42, maple42, even a bare word
 export const HELP_RE = /^(?:help|start|activate|menu|\?|hilfe|ayuda|aide|ajuda|مساعدة|ساعدني|ابدأ|ابدا)[\s.!؟?]*$/i;
+// The owner asks for the dashboard link: one word per language (the command words, like HELP_RE).
+export const DASHBOARD_RE =
+  /^(?:dashboard|settings|einstellungen|ajustes|configuraci[oó]n|panel|param[eè]tres|r[eé]glages|tableau de bord|لوحة التحكم|لوحة|الاعدادات|الإعدادات|اعدادات|إعدادات)[\s.!؟?]*$/i;
+// A language the dashboard word itself belongs to (English words are shared, so they say nothing).
+const DASHBOARD_WORD_LANG = [
+  ['de', /^einstellungen/i],
+  ['es', /^(?:ajustes|configuraci[oó]n|panel)/i],
+  ['fr', /^(?:param[eè]tres|r[eé]glages|tableau de bord)/i],
+  ['ar', /^[\u0600-\u06FF]/],
+];
+// A one-time join code: 4 digits alone, or after JOIN. Arabic-Indic digits are read as digits.
+const PIN_RE = /^(?:(?:join|انضمام|انضم)[\s:]+)?(\d{4})[\s.!]*$/i;
 
 // ---- deterministic word lists: greetings and the YES/NO of "forget everything" ----
 // No model is involved: the destructive confirmation and the first-contact welcome are plain word lists.
@@ -297,6 +419,18 @@ export function parseJoin(text) {
   return code === '' || CODE_SHAPE.test(code) ? code : null;
 }
 
+/** The 4 digits of a join code message ("4821", "JOIN 4821"), or null. */
+export function parsePin(text) {
+  const ascii = String(text ?? '')
+    .trim()
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+  return PIN_RE.exec(ascii)?.[1] ?? null;
+}
+
+/** True for the dashboard command in any of the five languages. */
+export const isDashboardCommand = (text) => DASHBOARD_RE.test(String(text ?? '').trim());
+
 const reply = (value) => ({ parts: [{ type: 'text', value }], summary: value });
 
 // ---- helpers ----
@@ -360,7 +494,10 @@ async function deletePhotoFiles(paths, dataDir) {
  *          dataDir?: string, now?: number | (() => number), uploadsEnabled?: boolean}} deps
  *   uploadsEnabled: photos stored on items are uploaded to Linq in the background (server.js sets it
  *   when LINQ_API_KEY is set).
- * @returns {Promise<{parts: object[], summary: string} | null>} null for group chats
+ * @returns {Promise<{parts: object[], summary: string, notify?: {chatId: string, parts: object[], summary: string}[]} | null>}
+ *   null for group chats. `notify` lists messages for other chats (for example the home owner's);
+ *   the caller sends them after the reply. `summary` is the safe text for logs: it never holds a
+ *   one-time code or a link token.
  */
 export async function handleInbound(msg, deps) {
   if (!msg || msg.isGroup || !msg.sender) return null;
@@ -388,7 +525,7 @@ async function processMessage(msg, deps) {
 
   // 3. Unknown sender. START, HELP, an empty message or JOIN get the fixed welcome (or join straight
   //    away). Anything else gets a new home and is then answered like a message from a known member.
-  const started = onboard(db, { msg, senderHash, text, hasMedia: mediaParts.length > 0, now });
+  const started = onboard(db, { msg, senderHash, hint: contactHint(key), text, hasMedia: mediaParts.length > 0, now });
   if (started.reply) return started.reply;
   const answer = await converse(msg, deps, { member: started.member, text, mediaParts, now });
   return withWelcomeLine(answer, started.home.invite_code, resolveLang(text, started.member), COPY.welcomeLine);
@@ -419,6 +556,11 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     setMemberChat(db, member.id, msg.chatId);
     member = { ...member, chat_id: msg.chatId };
   }
+  const hint = member.hint || contactHint(senderKey(msg.sender)); // a short display hint, never the contact
+  if (!member.hint) {
+    setMemberHint(db, member.id, hint);
+    member = { ...member, hint };
+  }
   const home = getHome(db, member.home_id);
   const lang = resolveLang(text, member);
 
@@ -436,11 +578,21 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     if (isNo(text)) return reply(call(COPY.forgetCancelled, lang));
   }
 
+  // The owner asks for the dashboard link. Only an owner gets one.
+  if (isDashboardCommand(text)) return dashboardReply(deps, { member, text, lang, now });
+
+  // Four digits (or JOIN 1234) answer a join request, but only for a sender who has one.
+  const pin = parsePin(text);
+  if (pin !== null) {
+    const outcome = verifyJoinPin(db, { member, pin, now });
+    if (outcome) return pinReply(outcome, { lang });
+  }
+
+  // JOIN <CODE> never joins by itself: it asks the home's owner.
   const joinCode = parseJoin(text);
   if (joinCode !== null) {
-    const result = joinCode ? joinHome(db, member, joinCode, { now }) : { ok: false };
-    if (!result.ok) return reply(call(COPY.badCode, lang));
-    return reply(call(result.already ? COPY.alreadyIn : COPY.joined, lang));
+    if (!joinCode) return reply(call(COPY.badCode, lang));
+    return joinReply(requestJoin(db, { member, code: joinCode, hint, chatId: msg.chatId, now }), lang);
   }
 
   const candidates = mediaParts.filter((m) => !m?.mime || /^image\//i.test(m.mime));
@@ -551,10 +703,10 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
  *   reply: START, HELP, an empty message or JOIN <CODE> (straight into that home) are answered here.
  *   home and member: any other first message, which the caller answers through the normal path.
  */
-function onboard(db, { msg, senderHash, text, hasMedia, now }) {
+function onboard(db, { msg, senderHash, hint, text, hasMedia, now }) {
   const lang = resolveLang(text, null);
   return transaction(db, () => {
-    const { home, member } = createHomeFor(db, { senderHash, chatId: msg.chatId, lang, now });
+    const { home, member } = createHomeFor(db, { senderHash, chatId: msg.chatId, lang, hint, now });
     const code = parseJoin(text);
     // START, HELP, an empty message or a plain greeting (any language) get the full welcome. With a photo
     // attached the message is never "plain": it is answered, and the photo is saved or asked about.
@@ -563,12 +715,83 @@ function onboard(db, { msg, senderHash, text, hasMedia, now }) {
 
     let intro = '';
     if (code !== null) {
-      const result = code ? joinHome(db, member, code, { now }) : { ok: false };
-      if (result.ok) return { reply: reply(call(COPY.joined, lang)) };
-      intro = `${call(COPY.welcomeBadCode, lang)}\n\n`;
+      // Asking to join never joins: the owner is asked. A code that does not exist keeps the old welcome
+      // with the bad-code note; any other refusal (too many tries, owner not reachable) is said first.
+      const result = code ? requestJoin(db, { member, code, hint, chatId: msg.chatId, now }) : { status: 'not_found' };
+      if (result.status === 'created') return { reply: joinReply(result, lang) };
+      intro = `${result.status === 'not_found' ? call(COPY.welcomeBadCode, lang) : joinReply(result, lang).summary}\n\n`;
     }
     return { reply: reply(intro + call(COPY.welcome, lang, home.invite_code)) };
   });
+}
+
+// ---- joining a home (src/core/joins.js) and the dashboard link ----
+
+/** The text for the owner: someone asks to join, with the one-time code. The summary hides the code. */
+function ownerAskNotice(created) {
+  const lang = resolveLang('', created.owner);
+  const hint = created.request.hint;
+  return {
+    chatId: created.owner.chat_id,
+    parts: [{ type: 'text', value: call(COPY.joinOwnerAsk, lang, hint, created.pin) }],
+    summary: call(COPY.joinOwnerAsk, lang, hint, '****'),
+  };
+}
+
+/** The answer to `JOIN <CODE>` for the requester (and, when a request was made, the message for the owner). */
+function joinReply(result, lang) {
+  switch (result.status) {
+    case 'created':
+      return { ...reply(call(COPY.joinAsked, lang)), notify: [ownerAskNotice(result)] };
+    case 'pending':
+      return reply(call(COPY.joinPending, lang));
+    case 'already':
+      return reply(call(COPY.alreadyIn, lang));
+    case 'not_found':
+      return reply(call(COPY.badCode, lang));
+    case 'owner_unreachable':
+      return reply(call(COPY.joinOwnerUnreachable, lang));
+    case 'cooldown':
+      return reply(call(result.reason === 'locked' ? COPY.joinLocked : COPY.joinTryLater, lang));
+    default: // throttled, owner_busy
+      return reply(call(COPY.joinTryLater, lang));
+  }
+}
+
+/** The answer to a 4-digit message that belonged to a join request. */
+function pinReply(outcome, { lang }) {
+  switch (outcome.status) {
+    case 'joined': {
+      const answer = reply(call(COPY.joined, lang));
+      if (outcome.owner?.chat_id) {
+        const ownerLang = resolveLang('', outcome.owner);
+        const value = call(COPY.joinOwnerJoined, ownerLang, outcome.hint);
+        answer.notify = [{ chatId: outcome.owner.chat_id, parts: [{ type: 'text', value }], summary: value }];
+      }
+      return answer;
+    }
+    case 'wrong':
+      return reply(call(COPY.joinWrongCode, lang, outcome.left));
+    case 'locked':
+      return reply(call(COPY.joinLocked, lang));
+    default: // expired
+      return reply(call(COPY.joinExpired, lang));
+  }
+}
+
+/**
+ * The magic link for the owner's dashboard: `<PUBLIC_URL>/home#t=<token>`. The token is after the #, so it
+ * never reaches a server log or a referrer. The `summary` (logs, public mirror) has no token in it.
+ */
+function dashboardReply(deps, { member, text, lang, now }) {
+  const wordLang = DASHBOARD_WORD_LANG.find(([, re]) => re.test(text.trim()))?.[0];
+  const useLang = detectLang(text) ?? wordLang ?? lang;
+  const made = createDashboardToken(deps.db, member, { now });
+  if (!made.ok) return reply(call(COPY.dashboardOwnerOnly, useLang));
+  const base = safeBaseUrl(deps.publicUrl ?? process.env.PUBLIC_URL);
+  const copy = base ? COPY.dashboardLink : COPY.dashboardLinkRelative;
+  const link = `${base}/home#t=${made.token}`;
+  return { parts: [{ type: 'text', value: call(copy, useLang, link) }], summary: call(copy, useLang, '[link]') };
 }
 
 /** Add the one-line welcome (with the JOIN code) after the answer, in the same text part. */

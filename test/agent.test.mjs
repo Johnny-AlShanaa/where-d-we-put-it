@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { catalog, getPending, getItem, places, countItems } from '../src/core/items.js';
 import { isGreeting, isNo, isYes } from '../src/agent.js';
-import { makeWorld, textThenMedia, decision, chatIdFor } from './helpers.mjs';
+import { makeWorld, textThenMedia, decision, chatIdFor, joinWithApproval } from './helpers.mjs';
 
 const A = '+10000000001';
 const B = '+10000000002';
@@ -318,14 +318,18 @@ test('first message JOIN with a wrong code keeps the old behaviour: new home, ba
   await w.cleanup();
 });
 
-test('JOIN with the code (any case) puts the second person in the same home and drops their empty home', async () => {
+test('JOIN with the code (any case) plus the one-time code from the owner puts the second person in the same home and drops their empty home', async () => {
   const w = await makeWorld();
   const welcome = await w.send(A, 'START');
   const code = /JOIN ([A-Z]+-\d\d)/.exec(welcome.parts[0].value)[1];
   await w.send(B, 'START'); // B gets a home of their own first
   assert.equal(countRows(w.db, 'homes'), 2);
 
-  const r = await w.send(B, `join ${code.toLowerCase()}`);
+  const asked = await w.send(B, `join ${code.toLowerCase()}`);
+  assert.match(asked.parts[0].value, /asked the owner/);
+  assert.equal(countRows(w.db, 'homes'), 2, 'asking does not move anyone');
+  const pin = /\b(\d{4})\b/.exec(asked.notify[0].parts[0].value)[1];
+  const r = await w.send(B, pin);
   assert.match(r.parts[0].value, /You're in/);
   assert.equal(countRows(w.db, 'homes'), 1);
   assert.equal(memberByChat(w, B).home_id, memberByChat(w, A).home_id);
@@ -334,14 +338,17 @@ test('JOIN with the code (any case) puts the second person in the same home and 
   await w.cleanup();
 });
 
-test('an unknown sender whose first message is JOIN <code> goes straight into that home', async () => {
+test('an unknown sender whose first message is JOIN <code> only asks the owner: they wait in a home of their own', async () => {
   const w = await makeWorld();
   const welcome = await w.send(A, 'START');
   const code = /JOIN ([A-Z]+-\d\d)/.exec(welcome.parts[0].value)[1];
   const r = await w.send(C, `JOIN ${code}`);
-  assert.match(r.parts[0].value, /You're in/);
-  assert.equal(countRows(w.db, 'homes'), 1);
+  assert.match(r.parts[0].value, /asked the owner/);
+  assert.doesNotMatch(r.parts[0].value, /You're in/);
+  assert.equal(countRows(w.db, 'homes'), 2, 'C is not in the home yet');
   assert.equal(countRows(w.db, 'members'), 2);
+  assert.equal(r.notify.length, 1);
+  assert.equal(r.notify[0].chatId, chatIdFor(A), 'the owner is told, in their own chat');
   await w.cleanup();
 });
 
@@ -657,9 +664,8 @@ test('items of another home cannot be moved, renamed or deleted; an unknown id g
 
 test('a shared home: B sees what A saved, and the catalog names who added it', async () => {
   const w = await makeWorld();
-  const welcome = await w.send(A, 'START');
-  const code = /JOIN ([A-Z]+-\d\d)/.exec(welcome.parts[0].value)[1];
-  await w.send(B, `join ${code}`);
+  await w.send(A, 'START');
+  await joinWithApproval(w, A, B);
   w.brain.next = decision({ actions: [addAction('hall', ['umbrella'])] });
   await w.send(A, 'umbrella in the hall');
   w.brain.next = decision({ reply: 'In the hall.' });

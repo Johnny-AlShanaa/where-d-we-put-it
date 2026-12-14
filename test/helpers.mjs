@@ -91,6 +91,20 @@ export async function makeWorld(mediaOptions) {
   return { db, brain, media, deps, dataDir, clock, send, photo, cleanup };
 }
 
+/**
+ * Put `joiner` into the home of `owner` the way a person does: JOIN <code>, then the one-time code the
+ * owner is sent. Returns the joiner's last reply (the "you're in" text). The owner must already have a home.
+ */
+export async function joinWithApproval(world, owner, joiner) {
+  const { invite_code: code } = world.db
+    .prepare('SELECT h.invite_code FROM homes h JOIN members m ON m.home_id = h.id WHERE m.chat_id = ?')
+    .get(chatIdFor(owner));
+  const asked = await world.send(joiner, `JOIN ${code}`);
+  const pin = /\b(\d{4})\b/.exec(asked.notify?.[0]?.parts?.[0]?.value ?? '')?.[1];
+  if (!pin) throw new Error('the owner was not sent a one-time code');
+  return world.send(joiner, pin);
+}
+
 /** Linq rule: exactly one text part first, then only media parts. */
 export function textThenMedia(reply) {
   const types = reply.parts.map((p) => p.type);

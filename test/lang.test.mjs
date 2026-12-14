@@ -103,17 +103,27 @@ test('resolveLang uses the language part of a regional code', () => {
 
 // ---- the fixed copies ----
 
+// Entries with their own arguments. Every other function entry takes the invite code and must show "JOIN <code>".
+const OTHER_ARGS = {
+  forgetAsk: [3],
+  joinOwnerAsk: ['***14', '4821'],
+  joinOwnerJoined: ['***14'],
+  joinWrongCode: [2],
+  dashboardLink: ['https://example.com/home#t=abc'],
+  dashboardLinkRelative: ['/home#t=abc'],
+};
+
 test('every fixed reply exists in en, ar, de, es and fr, and keeps the JOIN command word', () => {
   assert.deepEqual(SUPPORTED_LANGS, ['en', 'ar', 'de', 'es', 'fr']);
   for (const [name, entry] of Object.entries(COPY)) {
     for (const lang of SUPPORTED_LANGS) {
       assert.ok(entry[lang], `${name} has ${lang}`);
-      const text = typeof entry[lang] === 'function' ? entry[lang](name === 'forgetAsk' ? 3 : 'TEA-31') : entry[lang];
+      const text = typeof entry[lang] === 'function' ? entry[lang](...(OTHER_ARGS[name] ?? ['TEA-31'])) : entry[lang];
       assert.equal(typeof text, 'string');
       assert.ok(text.trim().length >= 3, `${name}.${lang} is not empty`);
       assert.doesNotMatch(text, /undefined|\[object/, `${name}.${lang}`);
       assert.doesNotMatch(text, /[\u2013\u2014]/, `${name}.${lang} has no em or en dash`);
-      if (typeof entry[lang] === 'function' && name !== 'forgetAsk') {
+      if (typeof entry[lang] === 'function' && !OTHER_ARGS[name]) {
         assert.match(text, /JOIN TEA-31/, `${name}.${lang} shows the join command with the code`);
       }
     }

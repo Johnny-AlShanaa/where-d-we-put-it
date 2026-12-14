@@ -7,9 +7,11 @@
 // written to the public turns mirror and never counted as users: this module imports neither.
 import crypto from 'node:crypto';
 import { openDb, transaction } from './store.js';
-import { createHomeFor, deleteHome } from './core/homes.js';
+import { createHomeFor, deleteHome, getMemberBySender } from './core/homes.js';
+import { contactHint } from './core/invites.js';
+import { insertRequest, JOIN_TTL_MS, LOCK_MS } from './core/joins.js';
 import { addItems, undoGroup } from './core/items.js';
-import { handleInbound, HELP_RE, parseJoin } from './agent.js';
+import { handleInbound, HELP_RE, isDashboardCommand, parseJoin } from './agent.js';
 
 export const SESSION_RE = /^[A-Za-z0-9_-]{8,40}$/;
 export const DEMO_HOME_TTL_MS = 24 * 60 * 60 * 1000;
@@ -23,7 +25,9 @@ export const DEMO_HELP =
   `or ask where it is ("where are the Christmas lights?"). This sandbox home already has a few things saved, in English and German. ` +
   `Made a mistake? Say so in your own words and I'll undo it.`;
 export const DEMO_NO_JOIN =
-  'Joining a home works over iMessage. This web sandbox is a single home, so just ask me about it.';
+  "Joining a home needs the owner's approval: the owner gets a one-time code on their own phone and gives it to you. That works over iMessage, with a second phone. This web sandbox is a single home, so just ask me about it.";
+export const DEMO_DASHBOARD =
+  'The owner dashboard opens from a one-time link that is texted to the home owner. In this web sandbox the same dashboard data is available without a phone: see GET /api/demo/home.';
 
 /** About eight realistic items, no photos, across places and languages. daysAgo spreads the dates. */
 export const SEED = [
@@ -88,12 +92,34 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
     }
   }
 
-  function ensureHome(senderHashValue) {
+  /**
+   * The people side of the sample home, so the dashboard has every state to show: a second member with
+   * a default language, one invite, and join requests that are pending, expired and locked. Nobody is
+   * behind them (no phone, no chat): deciding on a request only changes its state.
+   */
+  function seedPeople(home) {
+    const t = now();
+    const fake = (name) => hash(`sample:${home.id}:${name}`);
+    db.prepare(
+      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at)
+       VALUES (?, ?, ?, NULL, 'Anna', 'member', 'de', 'de', '***42', ?)`,
+    ).run(crypto.randomUUID(), home.id, fake('member'), t - 5 * DAY_MS);
+    db.prepare('INSERT INTO invites (home_id, sender_hash, lang, name, hint, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      home.id, fake('invite'), 'es', 'Grandpa', '***07', t - 2 * DAY_MS,
+    );
+    const request = (name, hint, extra) => insertRequest(db, { homeId: home.id, senderHash: fake(name), hint, pin: '0000', ...extra });
+    request('pending', '***31', { createdAt: t, expiresAt: t + JOIN_TTL_MS });
+    request('expired', '***58', { createdAt: t - 40 * 60 * 1000, expiresAt: t - 25 * 60 * 1000, status: 'expired', resolvedAt: t - 25 * 60 * 1000 });
+    request('locked', '***73', { createdAt: t - 20 * 60 * 1000, expiresAt: t - 5 * 60 * 1000, status: 'locked', attempts: 3, cooldownUntil: t + LOCK_MS - 20 * 60 * 1000, resolvedAt: t - 10 * 60 * 1000 });
+  }
+
+  function ensureHome(senderHashValue, hint = null) {
     const exists = db.prepare('SELECT 1 AS found FROM members WHERE sender_hash = ?').get(senderHashValue);
     if (exists) return;
     transaction(db, () => {
-      const { home, member } = createHomeFor(db, { senderHash: senderHashValue, lang: 'en', now: now() });
+      const { home, member } = createHomeFor(db, { senderHash: senderHashValue, lang: 'en', hint, now: now() });
       seed(home.id, member.id);
+      seedPeople(home);
     });
   }
 
@@ -102,13 +128,16 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
     const t = now();
     if (!force && t - lastPurge < PURGE_EVERY_MS) return 0;
     lastPurge = t;
-    const rows = db
+    // A home with someone mid-request is left alone, however many members it has.
+    const all = db
       .prepare(
         `SELECT h.id AS id, h.created_at AS created, m.sender_hash AS sender
          FROM homes h LEFT JOIN members m ON m.home_id = h.id ORDER BY h.created_at`,
       )
-      .all()
-      .filter((r) => !busy.has(r.sender));
+      .all();
+    const inUse = new Set(all.filter((r) => busy.has(r.sender)).map((r) => r.id));
+    const seen = new Set();
+    const rows = all.filter((r) => !inUse.has(r.id) && !seen.has(r.id) && seen.add(r.id));
     const total = db.prepare('SELECT COUNT(*) AS n FROM homes').get().n;
     let excess = Math.max(0, total - maxHomes);
     let removed = 0;
@@ -122,9 +151,33 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
     return removed;
   }
 
+  /** The sample home of a web session (made on first use) and its owner: what the demo dashboard works on. */
+  function homeFor(session) {
+    purge();
+    const sender = demoSender(session);
+    const senderHashValue = hash(sender);
+    ensureHome(senderHashValue, contactHint(sender));
+    const member = getMemberBySender(db, senderHashValue);
+    return { homeId: member.home_id, memberId: member.id };
+  }
+
   return {
     db,
     purge,
+    hash,
+    now,
+    homeFor,
+    /** Start the session's sample home over: items, people, requests, all as new. */
+    reset(session) {
+      const { homeId } = homeFor(session);
+      deleteHome(db, homeId);
+      return homeFor(session);
+    },
+    /** The sample request that waits for an answer never runs out in the sandbox: it is renewed when it did. */
+    renewSamples(homeId) {
+      const t = now();
+      db.prepare(`UPDATE join_requests SET created_at = ?, expires_at = ? WHERE home_id = ? AND status = 'pending' AND expires_at <= ?`).run(t, t + JOIN_TTL_MS, homeId, t);
+    },
     homeCount: () => db.prepare('SELECT COUNT(*) AS n FROM homes').get().n,
 
     /**
@@ -138,9 +191,10 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
       const senderHashValue = hash(sender);
       const clean = String(text ?? '').trim().slice(0, MAX_DEMO_TEXT);
 
-      ensureHome(senderHashValue);
+      ensureHome(senderHashValue, contactHint(sender));
       if (!clean || HELP_RE.test(clean)) return { reply: DEMO_HELP, photos: [] };
       if (parseJoin(clean) !== null) return { reply: DEMO_NO_JOIN, photos: [] };
+      if (isDashboardCommand(clean)) return { reply: DEMO_DASHBOARD, photos: [] };
 
       busy.set(senderHashValue, (busy.get(senderHashValue) ?? 0) + 1);
       try {

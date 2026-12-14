@@ -118,9 +118,9 @@ export function claimInvite(db, senderHash, { chatId = null, lang = null, now = 
     if (!home) return null;
     const memberId = crypto.randomUUID();
     db.prepare(
-      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, joined_at)
-       VALUES (?, ?, ?, ?, ?, 'member', ?, ?, ?)`,
-    ).run(memberId, home.id, senderHash, chatId || null, invite.name, lang, invite.lang, now);
+      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at)
+       VALUES (?, ?, ?, ?, ?, 'member', ?, ?, ?, ?)`,
+    ).run(memberId, home.id, senderHash, chatId || null, invite.name, lang, invite.lang, invite.hint || null, now);
     const member = { ...db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) };
     return { home, member, invite: { lang: invite.lang, name: invite.name } };
   });

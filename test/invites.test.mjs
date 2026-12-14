@@ -324,7 +324,11 @@ test('a database made with the old schema is migrated when opened, and keeps its
     assert.ok(columns(db, 'members').includes('preferred_lang'), 'the new column was added');
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = 'invites'").get(), 'the invites table exists');
     assert.deepEqual(columns(db, 'invites'), ['id', 'home_id', 'sender_hash', 'lang', 'name', 'hint', 'created_at']);
-    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+    assert.ok(columns(db, 'members').includes('hint'), 'the contact hint column was added');
+    for (const table of ['join_requests', 'join_failures', 'dashboard_tokens', 'dashboard_sessions']) {
+      assert.ok(db.prepare('SELECT name FROM sqlite_master WHERE name = ?').get(table), `${table} exists`);
+    }
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
 
     const member = db.prepare('SELECT * FROM members').get();
     assert.equal(member.id, 'm1');
@@ -354,5 +358,6 @@ test('a new database has the column and the table from the start', () => {
   const db = openDb(':memory:');
   assert.ok(columns(db, 'members').includes('preferred_lang'));
   assert.equal(columns(db, 'invites').length, 7);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.ok(columns(db, 'members').includes('hint'));
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
 });

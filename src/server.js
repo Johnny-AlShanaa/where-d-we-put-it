@@ -10,6 +10,9 @@ import { createBrain } from './brain.js';
 import { createInboundProcessor, safeError } from './inbound.js';
 import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
 import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
+import { createDemoHomeApi, createHomeApi } from './home-api.js';
+import { deliverReply } from './deliver.js';
+import { parseHiddenLangs } from './lang.js';
 import { publicBaseUrl, safeBaseUrl, serveBrand } from './brand.js';
 import * as media from './media.js';
 
@@ -22,6 +25,8 @@ const STARTED = Date.now();
 if (process.env.PUBLIC_URL && !safeBaseUrl(process.env.PUBLIC_URL)) {
   console.warn('[config] PUBLIC_URL is not a plain http(s) address (like https://example.com), share links will use relative paths');
 }
+
+parseHiddenLangs(process.env.HIDDEN_LANGS); // one boot warning for an unsupported code (never the value)
 
 if (IS_PROD && !process.env.LINQ_WEBHOOK_SECRET) {
   console.error('LINQ_WEBHOOK_SECRET is required in production. Refusing to start.');
@@ -48,6 +53,13 @@ const demoGuard = createDemoGuard();
 const processInbound = createInboundProcessor({ agentDeps });
 // The web sandbox: its own in-memory homes, never mixed with real ones (see src/demo.js).
 const demoSandbox = createDemoSandbox({ brain });
+// The owner's dashboard API. Messages to members (approve, deny) go out through the same sender as replies.
+const homeApi = createHomeApi({ db, send: (chatId, parts) => deliverReply(chatId, parts), dataDir: DATA_DIR });
+// Its demo twin for the web sandbox: no login, no messages. Own budget (the dashboard calls no model).
+const demoHomeApi = createDemoHomeApi({
+  sandbox: demoSandbox,
+  guard: createDemoGuard({ perIp: 120, perSession: 600, daily: 5000 }),
+});
 
 function readBody(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => {
@@ -88,6 +100,23 @@ async function companionPage(req, res) {
     .replaceAll('{{LINQ_NUMBER}}', number.replace(/[^\d+]/g, ''))
     .replace('{{MS_TRACKER}}', tracker);
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(html);
+}
+
+/** public/home.html when the dashboard UI exists, else a plain 404. The page is never cached or referred on. */
+async function homePage(res) {
+  let html;
+  try {
+    html = await readFile(path.join(PUBLIC_DIR, 'home.html'), 'utf8');
+  } catch {
+    return json(res, 404, { error: 'not found' });
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  });
   res.end(html);
 }
 
@@ -170,6 +199,10 @@ const server = http.createServer(async (req, res) => {
       return await handleDemo(req, res);
     }
     if (route === 'POST /webhook' || route === 'POST /api/linq/webhook') return await handleWebhook(req, res);
+    if (await homeApi.handle(req, res, url)) return;
+    if (await demoHomeApi.handle(req, res, url)) return;
+    // The dashboard page the magic link opens (the token is in the # part and never reaches this server).
+    if (route === 'GET /home') return await homePage(res);
 
     json(res, 404, { error: 'not found' });
   } catch (err) {

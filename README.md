@@ -23,7 +23,8 @@ Built for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 | "what's in the garage?" | Lists what is stored there |
 | "I moved the drill to the shed" | Updates the place and keeps the history |
 | "oops, undo that" (any wording, any language) | Undoes your last change |
-| `JOIN TEA-31` | Joins an existing home, so the whole family shares one memory |
+| `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code, gives it to you, and you text it back. Then the whole family shares one memory |
+| `dashboard` (the owner only) | Sends a one-time link to the owner's dashboard (members, invites, join requests, items) |
 | "forget everything" | Asks yes or no first, then wipes the home |
 
 The first message can be anything: a greeting, a photo or a question. The bot creates the home, answers, and tells you the code to share with the rest of the family.
@@ -51,6 +52,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 - `GET /api/turns` shows the last 5 turns with phone numbers and emails redacted.
 - Server logs hold no message text: only a pseudonym, lengths, photo count and timing.
 - The web tester runs in its own in-memory database and never touches real homes.
+- A typed home code never joins anyone by itself: the owner approves each newcomer with a one-time code that is stored only as a hash.
 
 ## Endpoints
 
@@ -62,6 +64,8 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | `GET /api/turns` | Last 5 turns, redacted |
 | `POST /api/brain` | Web tester for people without an iPhone. Body `{"text": "...", "session": "..."}`, answer `{"reply": "...", "photos": []}`. Off unless `DEMO_API=1`, and rate limited |
 | `POST /webhook` | Signed Linq events |
+| `/api/home/*` | The owner's dashboard API (magic link, session cookie, members, invites, join requests, items, photos). See `docs/DASHBOARD_API.md` |
+| `/api/demo/home/*` | The same for the web tester's sample home, with no login and no messages. Off unless `DEMO_API=1` |
 
 ## Run it locally
 

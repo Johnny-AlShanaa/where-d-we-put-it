@@ -11,6 +11,12 @@
 // that arrive close together are merged into one message (text joined, photos collected). After
 // that, one chat is handled one turn at a time, so replies keep their order and a later turn sees
 // what the earlier one saved.
+//
+// A reply may carry `notify`: messages for other chats (the home owner is told that someone asks to
+// join). They go out after the main reply, each behind whatever that chat is still sending, and they
+// are never part of the sender's own queue, so two chats can notify each other without waiting in a
+// circle. A notification that fails is logged (status only) and never touches the main reply. They are
+// not written to the public turns mirror: they can hold a one-time code.
 import { parseInbound } from './linq.js';
 import { logTurn } from './store.js';
 import { pseudonym, redact } from './privacy.js';
@@ -104,21 +110,9 @@ export function createInboundProcessor({
   /** The last batch of each chat that has not finished yet, so the next one can wait for it. */
   const tails = new Map();
 
-  /** Handle one merged batch: the agent, then the send, then the outbound log lines. */
-  async function runBatch(msg, firstReceivedAt) {
-    const who = pseudonym(msg.sender);
-    const reply = await handle(msg, agentDeps);
-    if (!reply) return;
-    // If the photos make the send fail, the text goes out alone: the answer is never lost.
-    const { mediaSent } = await deliver(msg.chatId, reply.parts);
-    record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
-    log(turnLine({ who, direction: 'out', text: reply.summary, media: mediaSent, ms: now() - firstReceivedAt }));
-  }
-
-  /** Queue a batch behind the unfinished one of the same chat. Different chats never wait for each other. */
-  function enqueue(chatId, msg, firstReceivedAt) {
-    const run = (tails.get(chatId) ?? Promise.resolve()).then(() => runBatch(msg, firstReceivedAt));
-    // The queue only waits for the batch to end, whatever the outcome: an error must not block the chat.
+  /** Run a task behind the unfinished work of a chat. The task's own outcome never blocks the chat. */
+  function chain(chatId, task) {
+    const run = (tails.get(chatId) ?? Promise.resolve()).then(task);
     const tail = run.then(
       () => {},
       () => {},
@@ -128,6 +122,51 @@ export function createInboundProcessor({
       if (tails.get(chatId) === tail) tails.delete(chatId);
     });
     return run;
+  }
+
+  /** Send one message for another chat. Never throws: a failure is one safe log line. */
+  function sendNotification(note) {
+    const target = pseudonym(note.chatId);
+    return chain(note.chatId, async () => {
+      const started = now();
+      try {
+        const { mediaSent } = await deliver(note.chatId, note.parts);
+        log(turnLine({ who: target, direction: 'out', text: note.summary, media: mediaSent, ms: now() - started }));
+      } catch (err) {
+        log(`[notify] who=${target} failed: ${safeError(err)}`);
+      }
+    });
+  }
+
+  /** Handle one merged batch: the agent, then the send, then the outbound log lines. Returns the notifications started. */
+  async function runBatch(msg, firstReceivedAt) {
+    const who = pseudonym(msg.sender);
+    const reply = await handle(msg, agentDeps);
+    if (!reply) return [];
+    const notes = (Array.isArray(reply.notify) ? reply.notify : []).filter((n) => n?.chatId && Array.isArray(n.parts) && n.parts.length > 0);
+    const notifications = [];
+    try {
+      // If the photos make the send fail, the text goes out alone: the answer is never lost.
+      const { mediaSent } = await deliver(msg.chatId, reply.parts);
+      record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
+      log(turnLine({ who, direction: 'out', text: reply.summary, media: mediaSent, ms: now() - firstReceivedAt }));
+    } finally {
+      // Whatever happened to the main reply, the other people are still told (the request exists).
+      for (const note of notes) notifications.push(sendNotification(note));
+    }
+    return notifications;
+  }
+
+  /**
+   * Queue a batch behind the unfinished one of the same chat. Different chats never wait for each other.
+   * The returned promise ends when the reply and its notifications are done; a notification never makes it fail.
+   */
+  function enqueue(chatId, msg, firstReceivedAt) {
+    let notifications = [];
+    const run = chain(chatId, async () => {
+      notifications = await runBatch(msg, firstReceivedAt);
+    });
+    return run.then(() => Promise.all(notifications)).then(() => {});
   }
 
   /** Close a buffer: stop its timers, merge its parts and queue the result. */

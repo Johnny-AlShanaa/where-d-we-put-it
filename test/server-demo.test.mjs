@@ -367,3 +367,79 @@ test('the page script parses, and the no-dash and no-brand rules hold for the pa
   assert.ok(!new RegExp(['cl', 'aude'].join(''), 'i').test(src), 'the AI brand word is not on the page');
   assert.ok(!/[\u2013\u2014]/.test(src));
 });
+
+// ---- the owner's dashboard API over HTTP (docs/DASHBOARD_API.md) ----
+
+const HOME_KEYS = ['home', 'invites', 'items', 'languages', 'me', 'members', 'requests'];
+const demoHome = (server, session = SESSION_A, extra = {}) =>
+  fetch(`${server.base}/api/demo/home`, { headers: { 'x-demo-session': session, ...extra } });
+
+test('/api/demo/home is a 404 unless DEMO_API=1 (unset, 0 and other values)', async (t) => {
+  for (const demo of [undefined, '0', 'true']) {
+    const server = await startServer(t, demo);
+    const res = await demoHome(server);
+    assert.equal(res.status, 404, `DEMO_API=${demo}`);
+    assert.deepEqual(await res.json(), { error: 'not found' });
+    const post = await fetch(`${server.base}/api/demo/home/invites`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-demo-session': SESSION_A },
+      body: JSON.stringify({ contact: '+10000000077', lang: 'de' }),
+    });
+    assert.equal(post.status, 404);
+  }
+});
+
+test('with DEMO_API=1 the demo dashboard answers with the agreed keys, needs a session id, and keeps state per session', async (t) => {
+  const server = await startServer(t, '1');
+  const res = await demoHome(server);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('cache-control'), /no-store/);
+  const body = await res.json();
+  assert.deepEqual(Object.keys(body).sort(), HOME_KEYS);
+  assert.deepEqual(body.languages.map((l) => l.code), ['en', 'de', 'es', 'fr', 'ar']);
+  assert.equal(body.requests.length, 3);
+
+  assert.equal((await fetch(`${server.base}/api/demo/home`)).status, 400, 'no session id');
+  const pending = body.requests.find((r) => r.status === 'pending');
+  const approved = await fetch(`${server.base}/api/demo/home/requests/${pending.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-demo-session': SESSION_A },
+    body: '{}',
+  });
+  assert.equal(approved.status, 200);
+  const other = await (await demoHome(server, SESSION_B)).json();
+  assert.equal(other.requests.find((r) => r.id === pending.id), undefined, 'another session has its own sample requests');
+  assert.equal((await (await demoHome(server)).json()).requests.find((r) => r.id === pending.id).status, 'approved');
+});
+
+test('HIDDEN_LANGS leaves a language out of languages[] in the demo dashboard', async (t) => {
+  const server = await startServer(t, '1', { HIDDEN_LANGS: 'ar,klingon' });
+  const body = await (await demoHome(server)).json();
+  assert.deepEqual(body.languages.map((l) => l.code), ['en', 'de', 'es', 'fr']);
+  assert.ok(server.output().includes('[config] HIDDEN_LANGS'), 'one boot warning about the unsupported entry');
+  assert.ok(!server.output().includes('klingon'), 'and it never prints the value');
+});
+
+test('/api/home is closed without a session, refuses a wrong content type, and never sets a cookie for a bad token', async (t) => {
+  const server = await startServer(t);
+  const read = await fetch(`${server.base}/api/home`);
+  assert.equal(read.status, 401);
+  assert.deepEqual(await read.json(), { error: 'unauthorized' });
+
+  const wrongType = await fetch(`${server.base}/api/home/session`, { method: 'POST', body: JSON.stringify({ token: 'x' }) });
+  assert.equal(wrongType.status, 415);
+  assert.deepEqual(await wrongType.json(), { error: 'unsupported_media_type' });
+
+  const bad = await fetch(`${server.base}/api/home/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: 'a'.repeat(43) }),
+  });
+  assert.equal(bad.status, 401);
+  assert.equal(bad.headers.get('set-cookie'), null);
+  assert.deepEqual(await bad.json(), { error: 'invalid_token' });
+
+  const del = await fetch(`${server.base}/api/home/items/00000000-0000-4000-8000-000000000000`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' } });
+  assert.equal(del.status, 401);
+  assert.equal((await fetch(`${server.base}/api/home/photos/00000000-0000-4000-8000-000000000000`)).status, 401);
+});

@@ -107,8 +107,18 @@ export function setMemberChat(db, memberId, chatId) {
   db.prepare('UPDATE members SET chat_id = ? WHERE id = ?').run(chatId || null, memberId);
 }
 
+/** Remember the short display hint of a member's contact (never the contact itself). */
+export function setMemberHint(db, memberId, hint) {
+  db.prepare('UPDATE members SET hint = ? WHERE id = ?').run(hint || null, memberId);
+}
+
+/** The owner of a home (there is one), or null. */
+export function getOwner(db, homeId) {
+  return plain(db.prepare(`SELECT * FROM members WHERE home_id = ? AND role = 'owner' ORDER BY joined_at, rowid LIMIT 1`).get(homeId));
+}
+
 /** A new home with this sender as its owner. */
-export function createHomeFor(db, { senderHash, chatId = null, lang = null, now = Date.now() }) {
+export function createHomeFor(db, { senderHash, chatId = null, lang = null, hint = null, now = Date.now() }) {
   if (!senderHash) throw new Error('senderHash is required');
   return transaction(db, () => {
     const homeId = crypto.randomUUID();
@@ -120,18 +130,21 @@ export function createHomeFor(db, { senderHash, chatId = null, lang = null, now 
       now,
     );
     db.prepare(
-      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, joined_at)
-       VALUES (?, ?, ?, ?, NULL, 'owner', ?, ?)`,
-    ).run(memberId, homeId, senderHash, chatId || null, lang, now);
+      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, hint, joined_at)
+       VALUES (?, ?, ?, ?, NULL, 'owner', ?, ?, ?)`,
+    ).run(memberId, homeId, senderHash, chatId || null, lang, hint || null, now);
     return { home: getHome(db, homeId), member: getMember(db, memberId) };
   });
 }
 
-/** Remove a home and everything stored for it (members included). */
+/** Remove a home and everything stored for it (members, join requests, dashboard tokens and sessions included). */
 export function deleteHome(db, homeId) {
   transaction(db, () => {
     const memberIds = `SELECT id FROM members WHERE home_id = ?`;
     db.prepare(`DELETE FROM pending WHERE member_id IN (${memberIds})`).run(homeId);
+    db.prepare(`DELETE FROM join_requests WHERE home_id = ? OR sender_hash IN (SELECT sender_hash FROM members WHERE home_id = ?)`).run(homeId, homeId);
+    db.prepare('DELETE FROM dashboard_tokens WHERE home_id = ?').run(homeId);
+    db.prepare('DELETE FROM dashboard_sessions WHERE home_id = ?').run(homeId);
     db.prepare(`DELETE FROM undo_log WHERE home_id = ?`).run(homeId);
     db.prepare(`DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE home_id = ?)`).run(homeId);
     db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
@@ -143,9 +156,30 @@ export function deleteHome(db, homeId) {
 }
 
 /**
- * Move a member into the home that has this invite code (case-insensitive).
- * If the member was alone in a home with no items at all, that empty home is deleted.
- * If they were the owner of a home with other people, the longest-standing member becomes owner.
+ * Take a member out of a home. The owner can not be removed. Their sender hash is free again (their next
+ * message starts a home of their own), and their pending question, undo step, open join requests and
+ * dashboard tokens go with them. Items they saved stay.
+ * @returns {{ok: true} | {ok: false, reason: 'not_found' | 'cannot_remove_owner'}}
+ */
+export function removeMember(db, homeId, memberId) {
+  const row = db.prepare('SELECT * FROM members WHERE id = ? AND home_id = ?').get(memberId, homeId);
+  if (!row) return { ok: false, reason: 'not_found' };
+  if (row.role === 'owner') return { ok: false, reason: 'cannot_remove_owner' };
+  transaction(db, () => {
+    db.prepare('DELETE FROM pending WHERE member_id = ?').run(row.id);
+    db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(row.id);
+    db.prepare('DELETE FROM join_requests WHERE sender_hash = ?').run(row.sender_hash);
+    db.prepare('DELETE FROM dashboard_tokens WHERE member_id = ?').run(row.id);
+    db.prepare('DELETE FROM dashboard_sessions WHERE member_id = ?').run(row.id);
+    db.prepare('DELETE FROM members WHERE id = ?').run(row.id);
+  });
+  return { ok: true };
+}
+
+/**
+ * Move a member into the home that has this invite code (case-insensitive), with no approval step.
+ * Only trusted code calls this directly (tests, tools). Joining by a typed code goes through
+ * src/core/joins.js, which needs the owner's approval first.
  * @returns {{ok: false, reason: 'not_found'} |
  *           {ok: true, already: boolean, home: object, member: object, deletedHome: boolean}}
  */
@@ -154,6 +188,17 @@ export function joinHome(db, member, code, { now = Date.now() } = {}) {
   if (!current) throw new Error('unknown member');
   const target = findHomeByCode(db, code);
   if (!target) return { ok: false, reason: 'not_found' };
+  return moveMemberToHome(db, current, target, { now });
+}
+
+/**
+ * Move a member into a home. If the member was alone in a home with no items at all, that empty home is
+ * deleted. If they were the owner of a home with other people, the longest-standing member becomes owner.
+ * @returns {{ok: true, already: boolean, home: object, member: object, deletedHome: boolean}}
+ */
+export function moveMemberToHome(db, member, target, { now = Date.now() } = {}) {
+  const current = getMember(db, typeof member === 'string' ? member : member.id);
+  if (!current) throw new Error('unknown member');
   if (target.id === current.home_id) return { ok: true, already: true, home: target, member: current, deletedHome: false };
 
   return transaction(db, () => {
@@ -166,6 +211,9 @@ export function joinHome(db, member, code, { now = Date.now() } = {}) {
     // The member's pending question and undo belong to the old home.
     db.prepare('DELETE FROM pending WHERE member_id = ?').run(current.id);
     db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(current.id);
+    // Dashboard access belonged to the old home.
+    db.prepare('DELETE FROM dashboard_tokens WHERE member_id = ?').run(current.id);
+    db.prepare('DELETE FROM dashboard_sessions WHERE member_id = ?').run(current.id);
     db.prepare(`UPDATE members SET home_id = ?, role = 'member', joined_at = ? WHERE id = ?`).run(
       target.id,
       now,

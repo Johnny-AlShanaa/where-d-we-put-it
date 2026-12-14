@@ -225,7 +225,7 @@ test('the welcome only comes once: the second message is a normal one', async ()
   await w.cleanup();
 });
 
-test('invited, JOIN with their own home code gets the invited welcome; another code moves them', async () => {
+test('invited, JOIN with their own home code gets the invited welcome; another code asks that owner and moves them once approved', async () => {
   const { w, home } = await invitedWorld({ lang: 'de' });
   const r = await w.send(GUEST, `join ${home.invite_code.toLowerCase()}`);
   assert.match(r.parts[0].value, /Du wurdest zum gemeinsamen Gedächtnis/);
@@ -234,8 +234,12 @@ test('invited, JOIN with their own home code gets the invited welcome; another c
   const other = await invitedWorld({ lang: 'de' });
   await other.w.send(THIRD, 'START');
   const code = other.w.db.prepare("SELECT invite_code FROM homes WHERE id != ?").get(other.home.id).invite_code;
-  const moved = await other.w.send(GUEST, `JOIN ${code}`);
-  assert.match(moved.parts[0].value, /^Du bist dabei!/, 'an explicit JOIN of another home still works, in the invite language');
+  const asked = await other.w.send(GUEST, `JOIN ${code}`);
+  assert.match(asked.parts[0].value, /^Ich habe die Person gefragt/, 'an explicit JOIN of another home asks that home\'s owner, in the invite language');
+  assert.equal(memberBy(other.w, GUEST).home_id, other.home.id, 'nobody moves before the owner approves');
+  const pin = /\b(\d{4})\b/.exec(asked.notify[0].parts[0].value)[1];
+  const moved = await other.w.send(GUEST, pin);
+  assert.match(moved.parts[0].value, /^Du bist dabei!/);
   assert.equal(memberBy(other.w, GUEST).home_id, other.w.db.prepare('SELECT id FROM homes WHERE invite_code = ?').get(code).id);
   await w.cleanup();
   await other.w.cleanup();

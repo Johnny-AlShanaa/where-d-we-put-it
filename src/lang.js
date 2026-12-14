@@ -10,6 +10,39 @@
 /** Languages the fixed replies exist in, and the only values a home owner can pick as a default. */
 export const SUPPORTED_LANGS = ['en', 'ar', 'de', 'es', 'fr'];
 
+/** English names of the supported languages, in the order a picker lists them. */
+export const LANGUAGE_LABELS = Object.freeze([
+  Object.freeze({ code: 'en', label: 'English' }),
+  Object.freeze({ code: 'de', label: 'German' }),
+  Object.freeze({ code: 'es', label: 'Spanish' }),
+  Object.freeze({ code: 'fr', label: 'French' }),
+  Object.freeze({ code: 'ar', label: 'Arabic' }),
+]);
+
+/**
+ * The language codes named in HIDDEN_LANGS (comma separated, for example "ar"). Only supported codes are
+ * kept; `warn` is called once with a line that has no values when something else was listed.
+ * @param {unknown} value
+ * @returns {string[]}
+ */
+export function parseHiddenLangs(value, warn = console.warn) {
+  const names = String(value ?? '').split(',').map((n) => n.trim().toLowerCase()).filter(Boolean);
+  const known = names.filter((n) => SUPPORTED_LANGS.includes(n));
+  if (known.length !== names.length) warn('[config] HIDDEN_LANGS: some entries are not supported language codes and were ignored');
+  return [...new Set(known)];
+}
+
+/**
+ * The languages a picker may offer: all supported ones except the hidden codes. A hidden code stays
+ * when `inUse` has it (someone in that home already uses it), unless `alwaysHide` is set.
+ * @param {{hidden?: string[], inUse?: Iterable<string>, alwaysHide?: boolean}} [opts]
+ * @returns {{code: string, label: string}[]}
+ */
+export function languageOptions({ hidden = [], inUse = [], alwaysHide = false } = {}) {
+  const used = new Set(inUse);
+  return LANGUAGE_LABELS.filter((l) => !hidden.includes(l.code) || (!alwaysHide && used.has(l.code))).map((l) => ({ ...l }));
+}
+
 const ARABIC = /[؀-ۿݐ-ݿ]/;
 const MAX_SCAN = 1000;
 

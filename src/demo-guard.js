@@ -24,6 +24,35 @@ export function clientIp(req) {
   return (first || req.socket?.remoteAddress || 'unknown').slice(0, 64);
 }
 
+export const SESSION_EXCHANGE_LIMIT = 10;
+export const SESSION_EXCHANGE_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * `limit` requests per key (an address) in any `windowMs`. Only allowed requests are counted. Used for
+ * the dashboard's token exchange, in the same style as the demo guard.
+ * @param {{limit?: number, windowMs?: number, now?: () => number}} [opts]
+ * @returns {{check: (key: string) => {ok: true} | {ok: false, retryAfterSec: number}}}
+ */
+export function createWindowLimiter({ limit = SESSION_EXCHANGE_LIMIT, windowMs = SESSION_EXCHANGE_WINDOW_MS, now = Date.now } = {}) {
+  const hits = new Map(); // key -> request times (ms) inside the window
+  return {
+    check(key) {
+      const t = now();
+      const k = String(key ?? 'unknown').slice(0, 80);
+      const times = (hits.get(k) ?? []).filter((x) => t - x < windowMs);
+      if (times.length >= limit) {
+        return { ok: false, retryAfterSec: Math.max(1, Math.ceil((times[0] + windowMs - t) / 1000)) };
+      }
+      times.push(t);
+      hits.set(k, times);
+      if (hits.size > 1000) {
+        for (const [key2, list] of hits) if (list.every((x) => t - x >= windowMs)) hits.delete(key2);
+      }
+      return { ok: true };
+    },
+  };
+}
+
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 const secondsToMidnight = (day, t) => Math.max(1, Math.ceil((Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000 - t) / 1000));

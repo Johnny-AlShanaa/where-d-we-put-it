@@ -7,11 +7,16 @@ This file is the contract the modules are built against. Change it first, then t
 ```
 Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
              -> src/agent.js handleInbound(msg, deps)    (async, after the 200)
-             -> returns { parts, summary }
-             -> src/linq.js sendToChat(chatId, parts)
+             -> returns { parts, summary, notify? }
+             -> src/linq.js sendToChat(chatId, parts)           (the reply)
+             -> then each notify entry to its own chat           (for example: the owner is told someone asks to join)
+
+Owner dashboard (no webhook): browser -> src/server.js -> src/home-api.js (cookie session) -> src/core/dashboard.js, src/core/joins.js
+                              approve / deny -> src/deliver.js deliverReply(chatId, parts) through an injectable sender
 ```
 
 - A photo with a caption arrives as two `message.received` events about a second apart, in either order. `inbound.js` buffers the parts per chat and sender and merges them into one message (text joined with a line break, photos concatenated, ids from the first part) once no part has come for `COALESCE_MS` (default 2000), or `COALESCE_MAX_MS` (default 5000) after the first part at the latest; 0 turns the waiting off. One chat is handled one turn at a time (the next batch waits until the previous reply is sent, so replies keep their order); chats do not wait for each other. A group chat is never buffered.
+- `reply.notify` is a list of `{chatId, parts, summary}`: messages for other chats, sent after the main reply by `inbound.js`. Each one waits behind whatever its own chat is still sending (replies keep their order) but is never part of the sender's queue, so two chats can notify each other without waiting in a circle. A notification that fails is logged by status only (`[notify] who=<pseudonym> failed: HTTP <status>`) and never loses the main reply; if the main reply fails, the notifications are still sent. Notifications are not written to the public turns mirror (they can hold a one-time code), and their `summary` hides the code. A normal one logs the same line as a reply: `[turn] who=<pseudonym of the chat> dir=out len=<n> media=0 ms=<n>`.
 - Linq waits 10 s for the 200 and delivers at least once: server.js already dedupes by event id.
 - The whole reply must reach the user in under 15 s. Brain timeout: 10 s.
 - Linq rule: no two text parts in a row. Agent replies are one text part, then 0 to 3 media parts.
@@ -23,18 +28,22 @@ Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
 | File | Owner | What |
 |---|---|---|
 | `src/store.js` | core | SQLite connection (`export const db`), schema for homes, members, items, history, photos, pending, undo |
-| `src/core/homes.js` | core | homes, members, invite codes, join, a member's preferred language |
+| `src/core/homes.js` | core | homes, members, invite codes, moving a member into a home (`moveMemberToHome`, no approval: only trusted code calls it), removing a member, the owner lookup, a member's preferred language |
+| `src/core/joins.js` | core | joining a home with the owner's approval: join requests, the one-time 4-digit code (hashed), attempts, locking, expiry, the guessing and owner-spam limits, approve and deny |
+| `src/core/dashboard.js` | core | the owner's dashboard data: magic link tokens, sessions, the read model (`homeSnapshot`), invites, member language, item delete, photo lookup |
+| `src/core/secrets.js` | core | random tokens and the keyed hash (HMAC-SHA256 with the server key) that is stored in place of every code, token and session |
+| `src/home-api.js` | core | the HTTP side of the dashboard: `/api/home/*` (cookie session) and `/api/demo/home/*` (web sandbox, no login). Contract: `docs/DASHBOARD_API.md` |
 | `src/core/invites.js` | core | contacts added in advance: `normalizeContact`, `addInvite`, `listInvites`, `removeInvite`, `claimInvite`, the sender hash |
 | `src/lang.js` | core | the offline language detector and the reply language order (`detectLang`, `resolveLang`) |
 | `scripts/invite.mjs` | core | owner CLI: add, list and remove invites by hand until the dashboard exists |
 | `src/core/items.js` | core | items, places, history, undo, pending state, catalog for the brain |
 | `src/agent.js` | core | orchestrator: commands, calls brain, runs actions, builds reply parts |
-| `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` only when `DEMO_API=1`, `GET /brand/*` from `public/brand` only, the base URL for the page's share tags (`PUBLIC_URL`) |
+| `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` and `/api/demo/home/*` only when `DEMO_API=1`, `/api/home/*`, `GET /home` (serves `public/home.html` when the dashboard page exists), `GET /brand/*` from `public/brand` only, the base URL for the page's share tags and the dashboard link (`PUBLIC_URL`) |
 | `src/brand.js` | core | the `/brand/` file rules (`brandFilePath`, `serveBrand`) and the sanitized base URL (`safeBaseUrl`, `publicBaseUrl`) |
-| `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log), the per chat buffer that merges parts, the one turn at a time queue per chat, and the safe log lines |
+| `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log), the per chat buffer that merges parts, the one turn at a time queue per chat, the delivery of `reply.notify` messages, and the safe log lines |
 | `src/demo.js` | core | the web sandbox behind `POST /api/brain`: its own in-memory homes, sample items, cleanup |
 | `src/deliver.js` | core | sends a reply; if it fails with photos, sends the text part alone once |
-| `src/demo-guard.js` | core | `DEMO_API` switch and in-memory rate limits (20 per IP per 10 min, 30 per web session per UTC day, 300 per UTC day) |
+| `src/demo-guard.js` | core | `DEMO_API` switch and in-memory rate limits (20 per IP per 10 min, 30 per web session per UTC day, 300 per UTC day); `createWindowLimiter` (n per key per window) for the dashboard token exchange (10 per IP per 10 min) |
 | `src/brain.js` | brain | AI model calls (Anthropic SDK), prompt, structured output |
 | `src/media.js` | media | photos in (download, store) and out (Linq attachment upload) |
 | `src/linq.js` | media | may add `uploadAttachment`; keep existing exports unchanged |
@@ -49,10 +58,23 @@ members(id TEXT PK, home_id TEXT, sender_hash TEXT UNIQUE, chat_id TEXT,
         display_name TEXT NULL, role TEXT CHECK(role IN ('owner','member')),
         lang TEXT NULL /* last detected language */,
         preferred_lang TEXT NULL /* default language: en|ar|de|es|fr, set by the home owner */,
-        joined_at INTEGER)
+        joined_at INTEGER,
+        hint TEXT NULL /* last 2 digits, or first letter + domain; set from the sender or the invite */)
 invites(id INTEGER PK, home_id TEXT, sender_hash TEXT UNIQUE, lang TEXT /* en|ar|de|es|fr */,
         name TEXT NULL, hint TEXT /* last 2 digits, or first letter + domain; never the contact */,
         created_at INTEGER)         -- a new invite for the same contact replaces the older one
+join_requests(id TEXT PK, home_id TEXT /* the home asked for */, sender_hash TEXT /* the requester */,
+              chat_id TEXT NULL, hint TEXT, code_hash TEXT /* HMAC of "<id>:<4 digits>", never the digits */,
+              created_at INTEGER, expires_at INTEGER /* created + 15 min */, attempts INTEGER,
+              status TEXT CHECK(status IN ('pending','approved','expired','locked','denied')),
+              cooldown_until INTEGER NULL /* locked or denied: no new request for that home until then */,
+              resolved_at INTEGER NULL)
+              -- unique (sender_hash, home_id) while status = 'pending'; rows older than 7 days are deleted
+join_failures(id INTEGER PK, sender_hash TEXT, at INTEGER)   -- one row per wrong home code, for the 5 per hour limit
+dashboard_tokens(id INTEGER PK, home_id TEXT, member_id TEXT, token_hash TEXT UNIQUE,
+                 created_at INTEGER, expires_at INTEGER /* created + 15 min */, used_at INTEGER NULL)
+dashboard_sessions(id INTEGER PK, home_id TEXT, member_id TEXT, session_hash TEXT UNIQUE,
+                   created_at INTEGER, expires_at INTEGER /* created + 2 hours */)
 items(id TEXT PK, home_id TEXT, name TEXT, description TEXT, place TEXT,
       tags TEXT /* JSON array */, seasonal TEXT NULL, photo_id TEXT NULL,
       added_by TEXT /* member id */, created_at INTEGER, updated_at INTEGER,
@@ -68,7 +90,9 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
 
 - `sender_hash` = HMAC-SHA256(TURNS_SALT, the normalized contact of the sender handle). Raw phone numbers and e-mails are never stored.
 - Normalized contact (`normalizeContact`): a phone number as E.164 (spaces, dots, hyphens and parentheses removed, a leading `00` becomes `+`, `+` and 8 to 15 digits), an e-mail trimmed and lowercased, anything else is invalid. Inbound Linq handles already are E.164 or an e-mail, so a phone handle hashes exactly as before; a handle that is neither (for example `demo:<session>`) is hashed as it is. Members stored before this rule (an e-mail with capital letters hashed raw) are still found: the agent also tries the hash of the raw handle.
-- Databases made by an older version are migrated when opened (`PRAGMA table_info` first, then `ALTER TABLE`; `user_version` is 2).
+- Databases made by an older version are migrated when opened (`PRAGMA table_info` first, then `ALTER TABLE`; `user_version` is 3: 2 added `members.preferred_lang` and `invites`, 3 added `members.hint`, `join_requests`, `join_failures`, `dashboard_tokens` and `dashboard_sessions`).
+- Nothing that grants access is stored as it is: the 4-digit join code, the dashboard token and the session value are kept as HMAC-SHA256 under the server key (`TURNS_SALT`, else the key in `meta`), each with its own purpose label.
+- `deleteHome` also deletes the home's join requests (and those of its members), dashboard tokens and sessions.
 - `chat_id` is kept so the bot can answer in the same chat later.
 - Ids: `crypto.randomUUID()`.
 
@@ -77,12 +101,22 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
 - **First message from an invited contact** (a row in `invites` with their hash): they become a member of the invite's home (no new home, no JOIN code), with `preferred_lang` and the display name taken from the invite, and the invite is deleted, all in one transaction. START, HELP, a greeting or an empty message (no text and no attachment), or `JOIN <their own home's code>`: the full invited welcome (it says they were added to their home's memory), no brain. Anything else, a photo with no text included, goes through the brain like a message from any member (the photo is saved, the reply is in the default language when there are no words), with a one-line invited welcome added after the reply. Language: the message language, else the invite language.
 - **First message from an unknown sender**: always creates a home and makes them owner. No special first word is needed.
   - START, HELP, an empty message or a plain greeting in any language ("hi", "hola", "hallo", "bonjour"): the full welcome with the invite code, no brain. No links and no media in it.
-  - `JOIN <CODE>`: joins that home straight away (a wrong code gets the bad-code note plus the welcome).
+  - `JOIN <CODE>`: they get a home of their own like any first message, and the join request below is made (a wrong code gets the bad-code note plus the welcome).
   - Anything else, with or without a photo: the message is processed through the brain in the same turn (a photo is saved first), and a one-line welcome with the JOIN code is added after the brain reply, in the same text part. If the reply already shows the JOIN code (the help text), nothing is added.
-- **`JOIN <CODE>`** (case-insensitive, e.g. `join maple-42`): join that home. If the sender is alone in an empty home, that home is deleted. Wrong code: friendly error.
+- **`JOIN <CODE>`** (case-insensitive, e.g. `join maple-42`) never joins by itself. It asks the home's owner (`src/core/joins.js`):
+  1. Guessing limit first: a sender with 5 wrong home codes in the last hour gets "try again later" and the code is not looked up. A wrong code is answered with the bad-code note and counted.
+  2. A member already in that home gets the "already in" text. A sender who is locked (3 wrong 4-digit codes) or was denied by the owner waits an hour for that home.
+  3. One open request per sender and home: a repeat JOIN re-sends nothing to the owner and reminds the requester. (Asking another home replaces the sender's older open request.)
+  4. The owner (`members.role = 'owner'`) must have a chat id, else the requester is told the owner cannot be reached and no request is made. At most 3 owner messages per home per hour, then the requester is told to try later.
+  5. A request is made: a one-time 4-digit code (`crypto.randomInt`, only its HMAC stored), valid 15 minutes. The requester is told to ask the owner for it. The owner gets `reply.notify`: someone (hint like `***14`) wants to join, give them this code if you know them, it works 15 minutes, ignore this to say no. Both texts are in the person's own language.
+  - **The 4 digits**, alone or as `JOIN 4821`, count as a join attempt only for a sender who has a pending request (or one that just locked or ran out; a request that ended more than an hour ago is forgotten). Right and in time: the requester moves into the home (`moveMemberToHome`: an empty home of their own is deleted), gets the joined text, the owner gets "(hint) joined your home". Wrong: attempts + 1 ("2 tries left"), the third wrong one locks the request. Late: "expired, send JOIN again". Four digits from anyone else are an ordinary message.
+  - The owner can also approve or deny from the dashboard (`docs/DASHBOARD_API.md`). Denying sends the requester a neutral "the owner did not approve" text and starts the same one hour wait.
+  - Join state machine: `pending` -> `approved` (right code, or approved in the dashboard) | `locked` (3 wrong codes) | `denied` (dashboard) | `expired` (15 minutes ran out, or the sender asked another home). A pending request past its time reads as expired at once.
+- **`dashboard`** (also `settings`, `einstellungen`, `ajustes`, `paramètres`, `tableau de bord` and the word in the fifth language; the word alone): the owner gets `<PUBLIC_URL>/home#t=<token>`. The token (32 random bytes, base64url) is one-time, valid 15 minutes, stored hashed, and after the `#` so it never reaches a server log or a referrer. The reply's `summary` shows `[link]`, never the token. A member who is not the owner is told that only the owner can open the dashboard. With no `PUBLIC_URL` the reply explains a relative path (`/home#t=...`) instead.
 - **`HELP`** (also `?`, START, hilfe, ayuda, aide, ajuda): short how-to. The welcome and help texts never ask for a fixed word; they describe undo as "say it in your own words, in any language".
 - **Undo** has no command word: the brain decides by meaning, in any language and wording (see the prompt), and returns an `undo` action.
 - **Yes / no** while a `confirm_forget` is pending: deterministic word lists in agent.js (`isYes`, `isNo`), never the model. A yes is a yes word in many languages (yes, yeah, sure, confirm, ja, klar, sí, claro, oui, ouais, sim, да, evet, tak) plus at most polite filler ("yes please", "ja bitte"). A no starts with a no word (no, nope, cancel, nein, non, annuler, abbrechen, cancelar, nie, нет, não, hayır). Anything else cancels the question and is answered normally.
+- Joining by invite (an owner adds a contact in advance) is unchanged and needs no approval: the owner has already chosen that person.
 - Invite codes: `WORD-NN` (a list of about 100 short, easy English words, two digits), unique, case-insensitive.
 - Fixed replies come in five languages (the `COPY` table in agent.js: every entry has all five, the command word stays `JOIN`). A language without a copy falls back to English.
 
@@ -105,7 +139,8 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 
 - Only when `DEMO_API=1`; otherwise 404. Request `{text | message, session?}`, answer `{reply, photos: []}`.
 - `session` matching `^[A-Za-z0-9_-]{8,40}$` gives the sender `demo:<session>`, anything else `demo:anon`. The home is created on first use and seeded with 8 sample items (no photos, English and German).
-- Demo homes live in their own in-memory SQLite database, not in the real one. A real sender cannot join one and a web visitor cannot reach a real home (JOIN is answered with a fixed note and the codes live in different databases). Homes older than 24 hours are deleted lazily on demo requests (at most once a minute), and at most 500 homes are kept.
+- Demo homes live in their own in-memory SQLite database, not in the real one. A real sender cannot join one and a web visitor cannot reach a real home (JOIN is answered with a fixed note that joining needs the owner's approval over iMessage, and the codes live in different databases). The word `dashboard` is answered with a fixed note too: no token is ever made in the sandbox.
+- The same sandbox home backs the demo dashboard API, `/api/demo/home/*` (`docs/DASHBOARD_API.md`): no login, keyed by the session id, rate limited with its own budget (120 per IP per 10 min, 600 per session per UTC day, 5000 per UTC day), nothing is ever sent to a phone. Each sample home also has a second member, one invite and three sample join requests (pending, expired, locked) so every state can be shown. The pending one is renewed when it runs out; approve and deny only change its state. Homes older than 24 hours are deleted lazily on demo requests (at most once a minute), and at most 500 homes are kept.
 - Empty text, `?` or HELP: a fixed help reply, no brain call. Linq is never called, demo turns are not written to `turns` (so not in `GET /api/turns`) and never pinged to the user counter.
 - Limits: 20 per IP per 10 minutes, 30 per session per UTC day (sessions without a valid id are limited per IP), 300 per UTC day for everyone. A refused request counts against nothing.
 
@@ -120,7 +155,8 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 ## Logging
 
 - The console shows per Linq message only: `[turn] who=<pseudonym> dir=in|out len=<n> media=<n>` and, for the answer, `ms=<total from webhook receipt to send finished>`. Web sandbox: `[demo] who=<pseudonym> len=<n> ms=<n>`. Never message text, never phone numbers. Errors from other services are logged by status only.
-- The redacted mirror (`logTurn`, `GET /api/turns`) is separate and unchanged: it holds redacted text of real turns only.
+- The redacted mirror (`logTurn`, `GET /api/turns`) is separate: it holds redacted text of real turns only (a message that is only a 4-digit join code shows as `[code]`). Notifications and the dashboard link text are never written to it.
+- The dashboard API logs nothing per request. Messages it sends to members log the same `[turn] ... len=<n>` line, a failed one `[home] message to a member failed: HTTP <status>`. Tokens, sessions, codes, contacts and message text are never logged.
 - Turns written in a Unicode script listed in `MIRROR_HIDDEN_SCRIPTS` (comma separated script names, empty by default) are kept in the database but not shown in the public mirror. `recentTurns` reads the last 50 turns, skips those, and returns up to 5. An unknown name is ignored with one boot warning.
 
 ## Brain contract (src/brain.js)
@@ -187,7 +223,7 @@ export async function toOutboundPart(photoId, { db })
   // until it expires -> { type: 'media', attachment_id }
 ```
 
-- Photos are private: never a public URL, never served by our web server in v1.
+- Photos are private: never a public URL. The only way to see one over HTTP is the owner's dashboard session: `GET /api/home/photos/:itemId` (`Cache-Control: private, no-store`, only files under `DATA_DIR/photos/<homeId>/`).
 - media.js may create its own cache table (`photo_uploads`) on the `db` it is given.
 
 ## Rules for every change

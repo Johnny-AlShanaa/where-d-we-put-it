@@ -9,10 +9,11 @@ export function pseudonym(sender) {
   return 'u_' + crypto.createHmac('sha256', SALT).update(String(sender)).digest('hex').slice(0, 10);
 }
 
-/** Mask e-mails, phone numbers and long digit runs; cap the length. */
+/** Mask e-mails, phone numbers and long digit runs, and a message that is only a join code; cap the length. */
 export function redact(text, max = 200) {
   if (!text) return '';
   let t = String(text)
+    .replace(/^\s*(join[\s:]+)?\d{4}\s*[.!]?\s*$/i, '$1[code]')
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
     .replace(/\+?\d[\d\s().-]{6,}\d/g, '[number]')
     .replace(/\b\d{5,}\b/g, '[number]');

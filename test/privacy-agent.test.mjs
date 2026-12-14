@@ -13,6 +13,9 @@ test('redact masks phone numbers and e-mails', () => {
 
 test('redact keeps normal text and caps length', () => {
   assert.equal(redact('blue box, top shelf'), 'blue box, top shelf');
+  assert.equal(redact('4821'), '[code]', 'a message that is only a join code is masked');
+  assert.equal(redact('join 4821'), 'join [code]');
+  assert.equal(redact('box 4821 is in the attic'), 'box 4821 is in the attic', 'digits inside a sentence are left alone');
   assert.equal(redact('x'.repeat(300)).length, 203);
 });
 

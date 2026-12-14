@@ -50,7 +50,7 @@ test('the first message creates a home with about eight sample items, no photos,
   assert.deepEqual(out, { reply: 'In the garage.', photos: [] });
 
   assert.equal(w.count('homes'), 1);
-  assert.equal(w.count('members'), 1);
+  assert.equal(w.count('members'), 2, 'the web visitor and one sample member (for the demo dashboard)');
   assert.equal(w.count('items'), 8);
   assert.equal(w.count('photos'), 0);
   assert.equal(w.sandbox.db.prepare('SELECT COUNT(*) AS n FROM items WHERE photo_id IS NOT NULL').get().n, 0);
@@ -231,7 +231,8 @@ test('homes older than 24 hours are deleted lazily on a later request, with ever
   w.clock.t += 2 * HOUR; // S1 is 25 hours old, S2 is 2 hours old
   await w.sandbox.reply({ text: 'hi', session: S2 });
   assert.equal(w.count('homes'), 1, 'S1 is gone');
-  assert.equal(w.count('members'), 1);
+  assert.equal(w.count('members'), 2);
+  assert.equal(w.count('join_requests'), 3, 'and the sample requests of S1 went with its home');
   assert.equal(w.count('items'), 8);
   assert.equal(w.count('item_history'), 8);
 
