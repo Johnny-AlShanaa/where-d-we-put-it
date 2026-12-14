@@ -1,0 +1,379 @@
+// Items, places, history, undo, pending questions and photo rows. Every function takes the
+// database first. Every item query is scoped by home id: an item of another home is never touched.
+import crypto from 'node:crypto';
+import { transaction } from '../store.js';
+import { memberNames } from './homes.js';
+
+export const PENDING_TTL_MS = 30 * 60 * 1000;
+export const MAX_ITEMS_PER_ADD = 30;
+export const CATALOG_LIMIT = 500;
+
+const idOf = (x) => (x && typeof x === 'object' ? x.id : x);
+const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const nul = (v) => (v === undefined ? null : v);
+
+function rowToItem(r) {
+  if (!r) return null;
+  let tags = [];
+  try {
+    tags = JSON.parse(r.tags || '[]');
+  } catch {
+    tags = [];
+  }
+  return { ...r, tags: Array.isArray(tags) ? tags : [] };
+}
+
+function cleanItem(raw) {
+  const name = text(raw?.name, 120);
+  if (!name) return null;
+  const tags = Array.isArray(raw.tags)
+    ? [...new Set(raw.tags.map((t) => text(t, 40).toLowerCase()).filter(Boolean))].slice(0, 12)
+    : [];
+  return {
+    name,
+    description: text(raw.description, 500),
+    tags,
+    seasonal: text(raw.seasonal, 40).toLowerCase() || null,
+  };
+}
+
+function writeHistory(db, { itemId, action, from = null, to = null, memberId, now }) {
+  db.prepare(
+    'INSERT INTO item_history (item_id, action, from_place, to_place, by_member, at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(itemId, action, nul(from), nul(to), nul(memberId), now);
+}
+
+// ---- photos ----
+
+/** Record a stored photo (the file itself is written by media.js). */
+export function insertPhoto(db, { id, homeId, path, mime = null, size = null, now = Date.now() }) {
+  db.prepare('INSERT INTO photos (id, home_id, path, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+    id,
+    homeId,
+    path,
+    mime,
+    size,
+    now,
+  );
+}
+
+export function getPhoto(db, homeId, photoId) {
+  const row = db.prepare('SELECT * FROM photos WHERE id = ? AND home_id = ?').get(photoId, homeId);
+  return row ? { ...row } : null;
+}
+
+/**
+ * Photos to send back with a reply: for the given item ids (same home, not deleted, with a photo),
+ * one entry per distinct photo, at most `max`. Items from a photo of an open box share one photo.
+ * @returns {{itemId: string, photoId: string}[]}
+ */
+export function photosForItems(db, homeId, itemIds, max = 3) {
+  const out = [];
+  const seen = new Set();
+  const get = db.prepare('SELECT id, photo_id FROM items WHERE id = ? AND home_id = ? AND deleted_at IS NULL');
+  for (const id of Array.isArray(itemIds) ? itemIds : []) {
+    if (typeof id !== 'string') continue;
+    const row = get.get(id, homeId);
+    if (!row || !row.photo_id || seen.has(row.photo_id)) continue;
+    seen.add(row.photo_id);
+    out.push({ itemId: row.id, photoId: row.photo_id });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+// ---- reading ----
+
+/** One live item of this home, or null (also null for an id of another home). */
+export function getItem(db, homeId, itemId) {
+  if (typeof itemId !== 'string') return null;
+  return rowToItem(
+    db.prepare('SELECT * FROM items WHERE id = ? AND home_id = ? AND deleted_at IS NULL').get(itemId, homeId),
+  );
+}
+
+export function countItems(db, homeId) {
+  return db.prepare('SELECT COUNT(*) AS n FROM items WHERE home_id = ? AND deleted_at IS NULL').get(homeId).n;
+}
+
+/** The catalog in the exact shape the brain expects, newest change first. */
+export function catalog(db, homeId, limit = CATALOG_LIMIT) {
+  const names = memberNames(db, homeId);
+  return db
+    .prepare('SELECT * FROM items WHERE home_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid DESC LIMIT ?')
+    .all(homeId, limit)
+    .map(rowToItem)
+    .map((r) => ({
+      id: r.id,
+      name: r.name,
+      description: r.description,
+      place: r.place,
+      tags: r.tags,
+      seasonal: r.seasonal,
+      added_by_name: names.get(r.added_by) || 'Someone',
+      updated_at: new Date(r.updated_at).toISOString(),
+    }));
+}
+
+/** Distinct places already used in this home, most recently used first. */
+export function places(db, homeId) {
+  return db
+    .prepare(
+      `SELECT place, MAX(updated_at) AS last FROM items
+       WHERE home_id = ? AND deleted_at IS NULL
+       GROUP BY place COLLATE NOCASE ORDER BY last DESC`,
+    )
+    .all(homeId)
+    .map((r) => r.place);
+}
+
+export function historyFor(db, itemId) {
+  return db
+    .prepare('SELECT action, from_place, to_place, by_member, at FROM item_history WHERE item_id = ? ORDER BY id')
+    .all(itemId)
+    .map((r) => ({ ...r }));
+}
+
+// ---- undo bookkeeping ----
+
+/** A batch that collects the inverse of every change made while handling one message. */
+export function undoGroup() {
+  return { ops: [], summaries: [] };
+}
+
+function track(db, { home, member, undo, now }, ops, summary) {
+  if (undo) {
+    undo.ops.push(...ops);
+    undo.summaries.push(summary);
+  } else {
+    recordUndo(db, { home, member, ops, summary, now });
+  }
+}
+
+/** Remember the inverse of the last action of a member (replaces the previous one). */
+export function recordUndo(db, { home, member, ops, summary, now = Date.now() }) {
+  if (!ops || ops.length === 0) return;
+  transaction(db, () => {
+    db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(idOf(member));
+    db.prepare('INSERT INTO undo_log (member_id, home_id, inverse, summary, at) VALUES (?, ?, ?, ?, ?)').run(
+      idOf(member),
+      idOf(home),
+      JSON.stringify(ops),
+      String(summary || '').slice(0, 300),
+      now,
+    );
+  });
+}
+
+/** Store a finished group as the member's undoable action. */
+export function commitUndo(db, { home, member, group, now = Date.now() }) {
+  if (!group || group.ops.length === 0) return;
+  recordUndo(db, { home, member, ops: group.ops, summary: group.summaries.join('; '), now });
+}
+
+/** What undo would revert (the brain's `lastAction`), or null. */
+export function lastAction(db, member, home) {
+  const row = db
+    .prepare('SELECT summary FROM undo_log WHERE member_id = ? AND home_id = ? ORDER BY id DESC LIMIT 1')
+    .get(idOf(member), idOf(home));
+  return row ? { summary: row.summary } : null;
+}
+
+function setDeleted(db, homeId, itemId, memberId, now) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  db.prepare('UPDATE items SET deleted_at = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(now, now, itemId, homeId);
+  writeHistory(db, { itemId, action: 'delete', from: item.place, memberId, now });
+  return item;
+}
+
+function setRestored(db, homeId, itemId, memberId, now) {
+  const row = db.prepare('SELECT * FROM items WHERE id = ? AND home_id = ? AND deleted_at IS NOT NULL').get(itemId, homeId);
+  if (!row) return null;
+  db.prepare('UPDATE items SET deleted_at = NULL, updated_at = ? WHERE id = ? AND home_id = ?').run(now, itemId, homeId);
+  writeHistory(db, { itemId, action: 'restore', to: row.place, memberId, now });
+  return rowToItem(row);
+}
+
+function setPlace(db, homeId, itemId, place, memberId, now) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  db.prepare('UPDATE items SET place = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(place, now, itemId, homeId);
+  writeHistory(db, { itemId, action: 'move', from: item.place, to: place, memberId, now });
+  return item;
+}
+
+function setName(db, homeId, itemId, name, memberId, now) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  db.prepare('UPDATE items SET name = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(name, now, itemId, homeId);
+  writeHistory(db, { itemId, action: 'rename', from: item.place, to: item.place, memberId, now });
+  return item;
+}
+
+/**
+ * Revert the member's last action. The inverse ops run newest first.
+ * @returns {{ok: true, summary: string} | {ok: false}}
+ */
+export function undoLast(db, { home, member, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  return transaction(db, () => {
+    const row = db.prepare('SELECT * FROM undo_log WHERE member_id = ? ORDER BY id DESC LIMIT 1').get(memberId);
+    if (!row) return { ok: false };
+    db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(memberId);
+    if (row.home_id !== homeId) return { ok: false };
+    let ops = [];
+    try {
+      ops = JSON.parse(row.inverse);
+    } catch {
+      return { ok: false };
+    }
+    let applied = 0;
+    for (const op of [...ops].reverse()) {
+      let done = null;
+      if (op.op === 'remove') done = setDeleted(db, homeId, op.item_id, memberId, now);
+      else if (op.op === 'restore') done = setRestored(db, homeId, op.item_id, memberId, now);
+      else if (op.op === 'set_place') done = setPlace(db, homeId, op.item_id, op.place, memberId, now);
+      else if (op.op === 'set_name') done = setName(db, homeId, op.item_id, op.name, memberId, now);
+      if (done) applied++;
+    }
+    return applied > 0 ? { ok: true, summary: row.summary } : { ok: false };
+  });
+}
+
+// ---- changing items ----
+
+const list = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
+
+/**
+ * Save new items, all at one place (and all with the same photo, if any).
+ * `undo`: pass an undoGroup() to batch several changes into one undo step; without it every call
+ * records its own undo step.
+ * @returns {{items: object[], summary: string}} items is empty when nothing valid was given
+ */
+export function addItems(db, { home, member, place, items, photoId = null, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  const where = text(place, 200);
+  const clean = (Array.isArray(items) ? items : []).map(cleanItem).filter(Boolean).slice(0, MAX_ITEMS_PER_ADD);
+  if (!where || clean.length === 0) return { items: [], summary: '' };
+
+  return transaction(db, () => {
+    const photo = photoId && getPhoto(db, homeId, photoId) ? photoId : null;
+    const insert = db.prepare(
+      `INSERT INTO items (id, home_id, name, description, place, tags, seasonal, photo_id, added_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const saved = clean.map((c) => {
+      const id = crypto.randomUUID();
+      insert.run(id, homeId, c.name, c.description, where, JSON.stringify(c.tags), c.seasonal, photo, memberId, now, now);
+      writeHistory(db, { itemId: id, action: 'add', to: where, memberId, now });
+      return id;
+    });
+    const summary = `Saved ${list(clean.map((c) => c.name))} in ${where}`;
+    track(db, { home: homeId, member: memberId, undo, now }, saved.map((id) => ({ op: 'remove', item_id: id })), summary);
+    return { items: saved.map((id) => getItem(db, homeId, id)), summary };
+  });
+}
+
+/** Move an item to a new place. Returns the updated item, or null if it is not an item of this home. */
+export function moveItem(db, { home, member, itemId, newPlace, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  const place = text(newPlace, 200);
+  if (!place) return null;
+  return transaction(db, () => {
+    const before = setPlace(db, homeId, itemId, place, memberId, now);
+    if (!before) return null;
+    const summary = `Moved ${before.name} from ${before.place} to ${place}`;
+    track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_place', item_id: itemId, place: before.place }], summary);
+    return getItem(db, homeId, itemId);
+  });
+}
+
+/** Rename an item. Returns the updated item, or null if it is not an item of this home. */
+export function renameItem(db, { home, member, itemId, newName, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  const name = text(newName, 120);
+  if (!name) return null;
+  return transaction(db, () => {
+    const before = setName(db, homeId, itemId, name, memberId, now);
+    if (!before) return null;
+    const summary = `Renamed ${before.name} to ${name}`;
+    track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_name', item_id: itemId, name: before.name }], summary);
+    return getItem(db, homeId, itemId);
+  });
+}
+
+/** Soft delete (the row stays, with deleted_at). Returns the deleted item, or null. */
+export function deleteItem(db, { home, member, itemId, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  return transaction(db, () => {
+    const before = setDeleted(db, homeId, itemId, memberId, now);
+    if (!before) return null;
+    track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'restore', item_id: itemId }], `Deleted ${before.name}`);
+    return before;
+  });
+}
+
+// ---- pending state ----
+
+const PENDING_KINDS = ['need_place', 'confirm_forget'];
+
+/** The member's open question, or null (also null, and removed, once it is older than 30 minutes). */
+export function getPending(db, member, now = Date.now()) {
+  const memberId = idOf(member);
+  const row = db.prepare('SELECT kind, payload, created_at FROM pending WHERE member_id = ?').get(memberId);
+  if (!row) return null;
+  if (now - row.created_at > PENDING_TTL_MS) {
+    clearPending(db, memberId);
+    return null;
+  }
+  let payload = {};
+  try {
+    payload = JSON.parse(row.payload || '{}');
+  } catch {
+    payload = {};
+  }
+  return { kind: row.kind, payload, created_at: row.created_at };
+}
+
+export function setPending(db, member, kind, payload = {}, now = Date.now()) {
+  if (!PENDING_KINDS.includes(kind)) throw new Error(`unknown pending kind: ${kind}`);
+  db.prepare('INSERT OR REPLACE INTO pending (member_id, kind, payload, created_at) VALUES (?, ?, ?, ?)').run(
+    idOf(member),
+    kind,
+    JSON.stringify(payload ?? {}),
+    now,
+  );
+}
+
+export function clearPending(db, member) {
+  db.prepare('DELETE FROM pending WHERE member_id = ?').run(idOf(member));
+}
+
+// ---- forget everything ----
+
+/**
+ * Delete every item, history row and photo row of a home, plus pending questions and undo steps.
+ * Members and the home itself stay. Returns the stored photo paths so the caller can delete the files.
+ * @returns {string[]}
+ */
+export function forgetAll(db, home) {
+  const homeId = idOf(home);
+  return transaction(db, () => {
+    const paths = db
+      .prepare('SELECT path FROM photos WHERE home_id = ?')
+      .all(homeId)
+      .map((r) => r.path);
+    db.prepare('DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE home_id = ?)').run(homeId);
+    db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
+    db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
+    db.prepare('DELETE FROM pending WHERE member_id IN (SELECT id FROM members WHERE home_id = ?)').run(homeId);
+    db.prepare('DELETE FROM undo_log WHERE home_id = ?').run(homeId);
+    return paths;
+  });
+}

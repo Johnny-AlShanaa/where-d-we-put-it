@@ -1,15 +1,19 @@
 // SQLite storage (node:sqlite, built into Node 22). Linq deletes message content after 24 h,
 // so everything we need later is kept here.
+//
+// `openDb(path)` creates or migrates the whole schema (docs/ARCHITECTURE.md, "Data model").
+// `db` is the default database at DATA_DIR/app.db. It opens lazily on first use, so importing
+// this module (for example from tests that only need `openDb(':memory:')`) never touches the disk.
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 
-const dataDir = path.resolve(process.env.DATA_DIR || './data');
-mkdirSync(dataDir, { recursive: true });
-const db = new DatabaseSync(path.join(dataDir, 'app.db'));
+export const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 
-db.exec(`
-  PRAGMA journal_mode = WAL;
+const SCHEMA_VERSION = 1;
+
+const SCHEMA = `
   CREATE TABLE IF NOT EXISTS processed_events (
     event_id TEXT PRIMARY KEY,
     at INTEGER NOT NULL
@@ -22,29 +26,180 @@ db.exec(`
     text TEXT NOT NULL DEFAULT '',
     media INTEGER NOT NULL DEFAULT 0
   );
-`);
 
-const insertEvent = db.prepare('INSERT OR IGNORE INTO processed_events (event_id, at) VALUES (?, ?)');
-const insertTurn = db.prepare('INSERT INTO turns (at, who, direction, text, media) VALUES (?, ?, ?, ?, ?)');
-const lastTurns = db.prepare('SELECT at, who, direction, text, media FROM turns ORDER BY id DESC LIMIT ?');
+  CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS homes (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    invite_code TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS members (
+    id TEXT PRIMARY KEY,
+    home_id TEXT NOT NULL,
+    sender_hash TEXT NOT NULL UNIQUE,
+    chat_id TEXT,
+    display_name TEXT,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+    lang TEXT,
+    joined_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS members_home ON members (home_id);
+
+  CREATE TABLE IF NOT EXISTS items (
+    id TEXT PRIMARY KEY,
+    home_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    place TEXT NOT NULL,
+    tags TEXT NOT NULL DEFAULT '[]',
+    seasonal TEXT,
+    photo_id TEXT,
+    added_by TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS items_home ON items (home_id, deleted_at);
+
+  CREATE TABLE IF NOT EXISTS item_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('add', 'move', 'rename', 'delete', 'restore')),
+    from_place TEXT,
+    to_place TEXT,
+    by_member TEXT,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS item_history_item ON item_history (item_id);
+
+  CREATE TABLE IF NOT EXISTS photos (
+    id TEXT PRIMARY KEY,
+    home_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    mime TEXT,
+    size INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS photos_home ON photos (home_id);
+
+  CREATE TABLE IF NOT EXISTS pending (
+    member_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('need_place', 'confirm_forget')),
+    payload TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS undo_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id TEXT NOT NULL,
+    home_id TEXT NOT NULL,
+    inverse TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS undo_member ON undo_log (member_id);
+`;
+
+/**
+ * Open (and create or migrate) a database.
+ * @param {string} [file] path to the database file, or ':memory:' for tests
+ * @returns {DatabaseSync}
+ */
+export function openDb(file = path.join(DATA_DIR, 'app.db')) {
+  const inMemory = file === ':memory:';
+  if (!inMemory) mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+  const d = new DatabaseSync(file);
+  if (!inMemory) d.exec('PRAGMA journal_mode = WAL;');
+  d.exec(SCHEMA);
+  const { user_version: version } = d.prepare('PRAGMA user_version').get();
+  if (version < SCHEMA_VERSION) d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  return d;
+}
+
+let defaultDb = null;
+function realDefaultDb() {
+  if (!defaultDb) defaultDb = openDb();
+  return defaultDb;
+}
+
+/** The default database. Opened on first use; behaves like a DatabaseSync. */
+export const db = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      const real = realDefaultDb();
+      const value = real[prop];
+      return typeof value === 'function' ? value.bind(real) : value;
+    },
+  },
+);
+
+/** Run `fn` inside a transaction (joins the running one if there is one). Rolls back on throw. */
+export function transaction(d, fn) {
+  if (d.isTransaction) return fn();
+  d.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    d.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      d.exec('ROLLBACK');
+    } catch {
+      // the transaction is already gone
+    }
+    throw err;
+  }
+}
+
+/** A random secret that lives in the database (created on first use). */
+export function getSecret(d, name) {
+  const row = d.prepare('SELECT value FROM meta WHERE key = ?').get(name);
+  if (row) return row.value;
+  const value = crypto.randomBytes(32).toString('hex');
+  d.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(name, value);
+  return d.prepare('SELECT value FROM meta WHERE key = ?').get(name).value;
+}
+
+// ---- event dedupe and the public turns log (default database) ----
+
+let prepared = null;
+function stmts() {
+  if (!prepared) {
+    const d = realDefaultDb();
+    prepared = {
+      insertEvent: d.prepare('INSERT OR IGNORE INTO processed_events (event_id, at) VALUES (?, ?)'),
+      insertTurn: d.prepare('INSERT INTO turns (at, who, direction, text, media) VALUES (?, ?, ?, ?, ?)'),
+      lastTurns: d.prepare('SELECT at, who, direction, text, media FROM turns ORDER BY id DESC LIMIT ?'),
+    };
+  }
+  return prepared;
+}
 
 /** True the first time an event id is seen (Linq delivers at least once). */
 export function firstTimeEvent(eventId) {
   if (!eventId) return true;
-  return insertEvent.run(eventId, Date.now()).changes === 1;
+  return stmts().insertEvent.run(eventId, Date.now()).changes === 1;
 }
 
 /** Store one turn. Text must already be redacted, `who` must already be a pseudonym. */
 export function logTurn({ who, direction, text = '', media = 0 }) {
-  insertTurn.run(Date.now(), who, direction, text, media);
+  stmts().insertTurn.run(Date.now(), who, direction, text, media);
 }
 
 export function recentTurns(limit = 5) {
-  return lastTurns.all(limit).map((r) => ({
-    at: new Date(r.at).toISOString(),
-    who: r.who,
-    direction: r.direction,
-    text: r.text,
-    media: r.media,
-  }));
+  return stmts()
+    .lastTurns.all(limit)
+    .map((r) => ({
+      at: new Date(r.at).toISOString(),
+      who: r.who,
+      direction: r.direction,
+      text: r.text,
+      media: r.media,
+    }));
 }

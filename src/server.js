@@ -4,10 +4,12 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyWebhook, sendToChat, parseInbound } from './linq.js';
-import { firstTimeEvent, logTurn, recentTurns } from './store.js';
+import { db, DATA_DIR, firstTimeEvent, logTurn, recentTurns } from './store.js';
 import { pseudonym, redact } from './privacy.js';
 import { pingTelemetry } from './telemetry.js';
-import { replyFor, brainReply } from './agent.js';
+import { handleInbound } from './agent.js';
+import { createBrain } from './brain.js';
+import * as media from './media.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -18,6 +20,22 @@ if (IS_PROD && !process.env.LINQ_WEBHOOK_SECRET) {
   console.error('LINQ_WEBHOOK_SECRET is required in production. Refusing to start.');
   process.exit(1);
 }
+
+// The AI brain. The model id only ever comes from the AI_MODEL env var. If it cannot be created
+// (for example no API key yet) the server still starts and answers with the "please try again" reply.
+let brain;
+try {
+  brain = createBrain({ apiKey: process.env.ANTHROPIC_API_KEY, model: process.env.AI_MODEL });
+} catch (err) {
+  console.error('[brain] not available:', err.message);
+  brain = {
+    think: async () => {
+      throw err;
+    },
+  };
+}
+
+const agentDeps = { db, brain, media, dataDir: DATA_DIR };
 
 function readBody(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => {
@@ -94,7 +112,8 @@ async function processInbound(event) {
 
   if (msg.isGroup) return; // group chats come later
 
-  const reply = replyFor(msg);
+  const reply = await handleInbound(msg, agentDeps);
+  if (!reply) return;
   await sendToChat(msg.chatId, reply.parts);
   const mediaOut = reply.parts.filter((p) => p.type === 'media').length;
   logTurn({ who, direction: 'out', text: redact(reply.summary), media: mediaOut });
@@ -114,7 +133,12 @@ const server = http.createServer(async (req, res) => {
     if (route === 'POST /api/brain') {
       const body = JSON.parse((await readBody(req, 20_000)).toString('utf8') || '{}');
       const text = typeof body.text === 'string' ? body.text : typeof body.message === 'string' ? body.message : '';
-      return json(res, 200, { reply: brainReply(text) });
+      // Same brain, no phone: a fixed demo sender, nothing is sent anywhere.
+      const result = await handleInbound(
+        { eventId: undefined, chatId: undefined, isGroup: false, sender: 'demo:api', service: 'api', text, media: [] },
+        agentDeps,
+      );
+      return json(res, 200, { reply: result ? result.summary : '' });
     }
     if (route === 'POST /webhook' || route === 'POST /api/linq/webhook') return await handleWebhook(req, res);
 
