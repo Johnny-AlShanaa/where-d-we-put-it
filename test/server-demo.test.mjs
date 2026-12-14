@@ -91,6 +91,7 @@ async function startServer(t, demo, extraEnv = {}) {
     MS_INGEST_KEY: '',
     MS_PROJECT_SLUG: '',
     LINQ_NUMBER: '',
+    PUBLIC_URL: '',
     ...extraEnv,
   };
   delete env.DEMO_API;

@@ -1,0 +1,88 @@
+/* Where'd We Put It? brand tokens (the page inlines these values; keep both in step).
+   Direction A, The Tag. Light set first, dark set second, Christmas mode last. */
+
+/* Optional display font, headlines only. Remove this block to stay on system fonts. */
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("fonts/BricolageGrotesque-Bold-subset.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: light;
+  --paper: #F5F2EA;        /* page background */
+  --surface: #FFFDF8;      /* cards, answer bubbles */
+  --ink: #14232B;          /* text, the string of the mark */
+  --ink-soft: #4C5B62;     /* secondary text */
+  --line: #DCD5C6;         /* borders */
+  --tag: #F2B134;          /* the tag, the START button (fill only) */
+  --tag-soft: #FBE7BC;     /* place labels, highlights */
+  --tag-edge: #C98A12;     /* pressed edge under the START button */
+  --on-tag: #14232B;       /* text on marigold, in every theme */
+  --spruce: #0B5754;       /* links, focus ring */
+  --question-bg: #14232B;  /* the asker's bubble */
+  --question-ink: #F5F2EA;
+
+  --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --font-label: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
+
+  /* type scale: size / line height */
+  --text-display: 2.75rem;  --lh-display: 3rem;      /* 44 / 48, weight 700, display font */
+  --text-h1: 2.25rem;       --lh-h1: 2.5rem;         /* 36 / 40, weight 700, display font */
+  --text-h2: 1.75rem;       --lh-h2: 2.125rem;       /* 28 / 34, weight 700, display font */
+  --text-h3: 1.3125rem;     --lh-h3: 1.75rem;        /* 21 / 28, weight 700, display font */
+  --text-lead: 1.125rem;    --lh-lead: 1.75rem;      /* 18 / 28 */
+  --text-body: 1rem;        --lh-body: 1.5rem;       /* 16 / 24 */
+  --text-small: 0.875rem;   --lh-small: 1.25rem;     /* 14 / 20 */
+  --text-label: 0.75rem;    --lh-label: 1rem;        /* 12 / 16, weight 700, uppercase, 0.08em */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #0F1A1F;
+    --surface: #18272E;
+    --ink: #F2EEE3;
+    --ink-soft: #A8B5B9;
+    --line: #2C3D45;
+    --tag-soft: #F2B134;
+    --tag-edge: #0A1216;
+    --spruce: #86D0C6;
+    --question-bg: #2F424B;
+    --question-ink: #F2EEE3;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #0F1A1F;
+  --surface: #18272E;
+  --ink: #F2EEE3;
+  --ink-soft: #A8B5B9;
+  --line: #2C3D45;
+  --tag-soft: #F2B134;
+  --tag-edge: #0A1216;
+  --spruce: #86D0C6;
+  --question-bg: #2F424B;
+  --question-ink: #F2EEE3;
+}
+
+/* Christmas mode: add class="christmas" on <html>. Colours only, no layout change. */
+:root.christmas {
+  color-scheme: dark;
+  --holly: #C8322B;        /* gift tag, small labels (snow text on it) */
+  --holly-light: #E4574B;  /* the tag and bulbs on pine */
+  --pine: #17483A;         /* page background */
+  --snow: #FBFAF5;         /* text on pine and on holly */
+  --paper: #17483A;
+  --surface: #1E5545;
+  --ink: #FBFAF5;
+  --ink-soft: #D5E4DC;
+  --line: #2F6654;
+  --tag-edge: #0E3328;
+  --spruce: #F2B134;
+  --question-bg: #0E3328;
+  --question-ink: #FBFAF5;
+}

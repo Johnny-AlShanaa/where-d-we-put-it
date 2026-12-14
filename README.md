@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/brand/logo/lockup-horizontal-dark.svg">
+    <img src="public/brand/logo/lockup-horizontal.svg" alt="Where'd We Put It?" width="320">
+  </picture>
+</p>
+
 # Where'd We Put It?
 
 A shared memory for everything stored at home, inside iMessage.
@@ -50,6 +57,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | Route | What |
 |---|---|
 | `GET /` | Companion page: one-tap "Text START" button, web tester, live mirror |
+| `GET /brand/*` | Logo, icons, font and colour tokens from `public/brand` (`src/brand.js`): svg, png, woff2, css and txt only |
 | `GET /api/health` | Health check |
 | `GET /api/turns` | Last 5 turns, redacted |
 | `POST /api/brain` | Web tester for people without an iPhone. Body `{"text": "...", "session": "..."}`, answer `{"reply": "...", "photos": []}`. Off unless `DEMO_API=1`, and rate limited |
@@ -94,6 +102,7 @@ src/privacy.js      redaction and pseudonyms
 src/telemetry.js    hashed user count for the hackathon
 src/demo.js         web tester homes
 src/demo-guard.js   web tester switch and rate limits
+src/brand.js        /brand/ static files and the public base URL
 public/index.html   companion page
 docs/ARCHITECTURE.md  module contract and data model
 ```

@@ -10,12 +10,18 @@ import { createBrain } from './brain.js';
 import { createInboundProcessor, safeError } from './inbound.js';
 import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
 import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
+import { publicBaseUrl, safeBaseUrl, serveBrand } from './brand.js';
 import * as media from './media.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const BRAND_DIR = path.join(PUBLIC_DIR, 'brand');
 const STARTED = Date.now();
+
+if (process.env.PUBLIC_URL && !safeBaseUrl(process.env.PUBLIC_URL)) {
+  console.warn('[config] PUBLIC_URL is not a plain http(s) address (like https://example.com), share links will use relative paths');
+}
 
 if (IS_PROD && !process.env.LINQ_WEBHOOK_SECRET) {
   console.error('LINQ_WEBHOOK_SECRET is required in production. Refusing to start.');
@@ -66,14 +72,19 @@ function json(res, status, body, headers = {}) {
   res.end(JSON.stringify(body));
 }
 
-async function companionPage(res) {
+async function companionPage(req, res) {
   let html = await readFile(path.join(PUBLIC_DIR, 'index.html'), 'utf8');
   const number = process.env.LINQ_NUMBER || '';
   const slug = process.env.MS_PROJECT_SLUG || '';
   const tracker = slug
     ? `<script defer src="https://app.merryshipmas.com/u.js" data-project="${slug.replace(/[^\w-]/g, '')}"></script>`
     : '';
+  // Absolute address for the share tags: PUBLIC_URL, else the request. When there is none the image
+  // path stays relative and the og:url tag is left out.
+  const base = publicBaseUrl(process.env.PUBLIC_URL, req.headers);
+  if (!base) html = html.replace(/[ \t]*<meta property="og:url" content="\{\{BASE_URL\}\}\/">\r?\n?/, '');
   html = html
+    .replaceAll('{{BASE_URL}}', base)
     .replaceAll('{{LINQ_NUMBER}}', number.replace(/[^\d+]/g, ''))
     .replace('{{MS_TRACKER}}', tracker);
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -143,7 +154,12 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const route = `${req.method} ${url.pathname}`;
 
-    if (route === 'GET /' || route === 'GET /index.html') return await companionPage(res);
+    if (route === 'GET /' || route === 'GET /index.html') return await companionPage(req, res);
+    // Logo, icons, font and colours only (public/brand). Never photos or anything else on disk.
+    if (req.method === 'GET' && url.pathname.startsWith('/brand/')) {
+      if (await serveBrand(res, BRAND_DIR, url.pathname.slice('/brand/'.length))) return;
+      return json(res, 404, { error: 'not found' });
+    }
     if (route === 'GET /api/health') {
       return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - STARTED) / 1000) });
     }

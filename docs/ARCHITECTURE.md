@@ -28,7 +28,8 @@ Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
 | `scripts/invite.mjs` | core | owner CLI: add, list and remove invites by hand until the dashboard exists |
 | `src/core/items.js` | core | items, places, history, undo, pending state, catalog for the brain |
 | `src/agent.js` | core | orchestrator: commands, calls brain, runs actions, builds reply parts |
-| `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` only when `DEMO_API=1` |
+| `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` only when `DEMO_API=1`, `GET /brand/*` from `public/brand` only, the base URL for the page's share tags (`PUBLIC_URL`) |
+| `src/brand.js` | core | the `/brand/` file rules (`brandFilePath`, `serveBrand`) and the sanitized base URL (`safeBaseUrl`, `publicBaseUrl`) |
 | `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log) and the safe log lines |
 | `src/demo.js` | core | the web sandbox behind `POST /api/brain`: its own in-memory homes, sample items, cleanup |
 | `src/deliver.js` | core | sends a reply; if it fails with photos, sends the text part alone once |
@@ -106,6 +107,14 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 - Demo homes live in their own in-memory SQLite database, not in the real one. A real sender cannot join one and a web visitor cannot reach a real home (JOIN is answered with a fixed note and the codes live in different databases). Homes older than 24 hours are deleted lazily on demo requests (at most once a minute), and at most 500 homes are kept.
 - Empty text, `?` or HELP: a fixed help reply, no brain call. Linq is never called, demo turns are not written to `turns` (so not in `GET /api/turns`) and never pinged to the user counter.
 - Limits: 20 per IP per 10 minutes, 30 per session per UTC day (sessions without a valid id are limited per IP), 300 per UTC day for everyone. A refused request counts against nothing.
+
+## Brand files and the share tags (src/brand.js, `GET /brand/*`)
+
+- `GET /brand/<path>` serves files from `public/brand` and nothing else on disk (never photos, data or source). Extensions: `.svg` (image/svg+xml), `.png`, `.woff2` (font/woff2), `.css` and `.txt` (utf-8). Any other extension is a 404.
+- Path rules, all answered with the same 404: no percent sign at all (so no encoded dots, slashes, null bytes or double encoding), no backslash, colon or null byte, no empty, `.` or `..` segment, no dotfile, no absolute path, and the resolved path must stay inside `public/brand`. Directories and missing files are 404. Only GET is routed.
+- Headers: `Cache-Control: public, max-age=86400`, `X-Content-Type-Options: nosniff`, and for `.svg` also `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`.
+- The page (`public/index.html`) inlines the colour, font and type tokens of `public/brand/tokens.css` (a test keeps them equal), loads the display font from `/brand/fonts` (headlines only, `font-display: swap`) and makes no request to another host. The `public/brand/christmas/` files are not used yet.
+- `{{BASE_URL}}` in the page (`og:image`, `og:url`, `twitter:image`) is filled from `PUBLIC_URL` when it is set, else from `x-forwarded-proto` (https, otherwise http) and the `Host` header. Only `https?://[A-Za-z0-9.-]+(:port)?` is accepted. Anything else gives a relative image path and no `og:url` tag. A bad `PUBLIC_URL` never falls back to the headers and logs one warning (without the value). In production set `PUBLIC_URL` so the address does not depend on a header.
 
 ## Logging
 
