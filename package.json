@@ -11,5 +11,8 @@
     "dev": "node --env-file=.env --disable-warning=ExperimentalWarning --watch src/server.js",
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0"
   }
 }
