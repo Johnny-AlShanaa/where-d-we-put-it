@@ -8,8 +8,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { hiddenScriptMatcher } from './privacy.js';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
+
+// How many of the newest turns the public mirror looks through to find the ones it may show.
+const MIRROR_SCAN_ROWS = 50;
+// Turns written in these Unicode scripts (MIRROR_HIDDEN_SCRIPTS, comma separated) stay stored but are not mirrored.
+const hiddenFromMirror = hiddenScriptMatcher(process.env.MIRROR_HIDDEN_SCRIPTS);
 
 const SCHEMA_VERSION = 2; // 2: members.preferred_lang and the invites table
 
@@ -218,9 +224,16 @@ export function logTurn({ who, direction, text = '', media = 0 }) {
   stmts().insertTurn.run(Date.now(), who, direction, text, media);
 }
 
+/**
+ * The newest turns for the public mirror, newest first. Turns written in a script listed in
+ * MIRROR_HIDDEN_SCRIPTS are skipped (they stay in the database). More rows than `limit` are read
+ * first, so the mirror still shows `limit` turns when enough of the recent ones may be shown.
+ */
 export function recentTurns(limit = 5) {
   return stmts()
-    .lastTurns.all(limit)
+    .lastTurns.all(Math.max(MIRROR_SCAN_ROWS, limit * 10))
+    .filter((r) => !hiddenFromMirror(r.text))
+    .slice(0, limit)
     .map((r) => ({
       at: new Date(r.at).toISOString(),
       who: r.who,

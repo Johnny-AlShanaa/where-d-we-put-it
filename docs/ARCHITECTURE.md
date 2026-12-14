@@ -75,15 +75,15 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
 
 - **First message from an invited contact** (a row in `invites` with their hash): they become a member of the invite's home (no new home, no JOIN code), with `preferred_lang` and the display name taken from the invite, and the invite is deleted, all in one transaction. START, HELP, a greeting or an empty message (no text and no attachment), or `JOIN <their own home's code>`: the full invited welcome (it says they were added to their home's memory), no brain. Anything else, a photo with no text included, goes through the brain like a message from any member (the photo is saved, the reply is in the default language when there are no words), with a one-line invited welcome added after the reply. Language: the message language, else the invite language.
 - **First message from an unknown sender**: always creates a home and makes them owner. No special first word is needed.
-  - START, HELP, an empty message or a plain greeting in any language ("hi", "hola", "مرحبا"): the full welcome with the invite code, no brain. No links and no media in it.
+  - START, HELP, an empty message or a plain greeting in any language ("hi", "hola", "hallo", "bonjour"): the full welcome with the invite code, no brain. No links and no media in it.
   - `JOIN <CODE>`: joins that home straight away (a wrong code gets the bad-code note plus the welcome).
   - Anything else, with or without a photo: the message is processed through the brain in the same turn (a photo is saved first), and a one-line welcome with the JOIN code is added after the brain reply, in the same text part. If the reply already shows the JOIN code (the help text), nothing is added.
 - **`JOIN <CODE>`** (case-insensitive, e.g. `join maple-42`): join that home. If the sender is alone in an empty home, that home is deleted. Wrong code: friendly error.
-- **`HELP`** (also `?`, START, hilfe, ayuda, aide, ajuda, مساعدة): short how-to. The welcome and help texts never ask for a fixed word; they describe undo as "say it in your own words, in any language".
+- **`HELP`** (also `?`, START, hilfe, ayuda, aide, ajuda): short how-to. The welcome and help texts never ask for a fixed word; they describe undo as "say it in your own words, in any language".
 - **Undo** has no command word: the brain decides by meaning, in any language and wording (see the prompt), and returns an `undo` action.
-- **Yes / no** while a `confirm_forget` is pending: deterministic word lists in agent.js (`isYes`, `isNo`), never the model. A yes is a yes word in many languages (yes, yeah, sure, confirm, نعم, اي, أكيد, ja, sí, oui, sim, да, evet, tak) plus at most polite filler ("yes please", "ja bitte"). A no starts with a no word (no, nope, cancel, لا, لأ, nein, non, nie, нет, não, hayır). Anything else cancels the question and is answered normally.
+- **Yes / no** while a `confirm_forget` is pending: deterministic word lists in agent.js (`isYes`, `isNo`), never the model. A yes is a yes word in many languages (yes, yeah, sure, confirm, ja, klar, sí, claro, oui, ouais, sim, да, evet, tak) plus at most polite filler ("yes please", "ja bitte"). A no starts with a no word (no, nope, cancel, nein, non, annuler, abbrechen, cancelar, nie, нет, não, hayır). Anything else cancels the question and is answered normally.
 - Invite codes: `WORD-NN` (a list of about 100 short, easy English words, two digits), unique, case-insensitive.
-- Fixed replies come in English, Arabic, German, Spanish and French (the `COPY` table in agent.js: every entry has all five, the command word stays `JOIN`). A language without a copy falls back to English.
+- Fixed replies come in five languages (the `COPY` table in agent.js: every entry has all five, the command word stays `JOIN`). A language without a copy falls back to English.
 
 ## Reply language
 
@@ -120,6 +120,7 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 
 - The console shows per Linq message only: `[turn] who=<pseudonym> dir=in|out len=<n> media=<n>` and, for the answer, `ms=<total from webhook receipt to send finished>`. Web sandbox: `[demo] who=<pseudonym> len=<n> ms=<n>`. Never message text, never phone numbers. Errors from other services are logged by status only.
 - The redacted mirror (`logTurn`, `GET /api/turns`) is separate and unchanged: it holds redacted text of real turns only.
+- Turns written in a Unicode script listed in `MIRROR_HIDDEN_SCRIPTS` (comma separated script names, empty by default) are kept in the database but not shown in the public mirror. `recentTurns` reads the last 50 turns, skips those, and returns up to 5. An unknown name is ignored with one boot warning.
 
 ## Brain contract (src/brain.js)
 

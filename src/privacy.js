@@ -19,3 +19,40 @@ export function redact(text, max = 200) {
   if (t.length > max) t = t.slice(0, max) + '...';
   return t;
 }
+
+// A script name for \p{Script=...}: letters, with single underscores between words (Old_Italic).
+const SCRIPT_NAME = /^[A-Za-z]+(?:_[A-Za-z]+)*$/;
+
+/** The \p{Script=...} source for one script name, or null when it is not a safe, real Unicode script name. */
+function scriptPattern(name) {
+  if (name.length > 30 || !SCRIPT_NAME.test(name)) return null;
+  const titled = name.split('_').map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join('_');
+  for (const candidate of new Set([name, titled])) {
+    const source = `\\p{Script=${candidate}}`;
+    try {
+      new RegExp(source, 'u');
+      return source;
+    } catch {
+      // not a Unicode script name; try the next spelling
+    }
+  }
+  return null;
+}
+
+/**
+ * A check for "is this text written in one of these Unicode scripts". `list` is a comma separated
+ * string such as "Hebrew" or "Cyrillic,Hebrew" (an array of names also works). Names are validated
+ * (letters only) and compiled once into one regex. Empty or missing means nothing matches. A name
+ * that is not a script is ignored, and `warn` is called once with a line that has no names or text.
+ * @returns {(text: unknown) => boolean} false for empty and non-text input
+ */
+export function hiddenScriptMatcher(list, warn = console.warn) {
+  const names = (Array.isArray(list) ? list : String(list ?? '').split(',')).map((n) => String(n).trim()).filter(Boolean);
+  const patterns = names.map(scriptPattern);
+  const ignored = patterns.filter((p) => p === null).length;
+  if (ignored > 0) warn(`[config] MIRROR_HIDDEN_SCRIPTS: ${ignored} name(s) ignored, not Unicode script names`);
+  const valid = patterns.filter((p) => p !== null);
+  if (valid.length === 0) return () => false;
+  const re = new RegExp(valid.join('|'), 'u');
+  return (text) => typeof text === 'string' && text !== '' && re.test(text);
+}
