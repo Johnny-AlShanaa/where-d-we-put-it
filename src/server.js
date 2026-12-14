@@ -3,14 +3,13 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyWebhook, parseInbound } from './linq.js';
-import { db, DATA_DIR, firstTimeEvent, logTurn, recentTurns } from './store.js';
-import { pseudonym, redact } from './privacy.js';
-import { pingTelemetry } from './telemetry.js';
-import { handleInbound } from './agent.js';
+import { verifyWebhook } from './linq.js';
+import { db, DATA_DIR, firstTimeEvent, recentTurns } from './store.js';
+import { pseudonym } from './privacy.js';
 import { createBrain } from './brain.js';
-import { deliverReply } from './deliver.js';
+import { createInboundProcessor, safeError } from './inbound.js';
 import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
+import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
 import * as media from './media.js';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -40,6 +39,9 @@ try {
 // uploadsEnabled: photos may be uploaded to Linq ahead of time (needs the Linq key).
 const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY) };
 const demoGuard = createDemoGuard();
+const processInbound = createInboundProcessor({ agentDeps });
+// The web sandbox: its own in-memory homes, never mixed with real ones (see src/demo.js).
+const demoSandbox = createDemoSandbox({ brain });
 
 function readBody(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => {
@@ -79,6 +81,7 @@ async function companionPage(res) {
 }
 
 async function handleWebhook(req, res) {
+  const receivedAt = Date.now();
   const raw = await readBody(req);
   const secret = process.env.LINQ_WEBHOOK_SECRET;
   if (secret) {
@@ -103,25 +106,36 @@ async function handleWebhook(req, res) {
 
   if (event.event_type !== 'message.received') return;
   if (!firstTimeEvent(event.event_id)) return;
-  processInbound(event).catch((err) => console.error('[agent] failed:', err.message));
+  processInbound(event, receivedAt).catch((err) => console.error('[agent] failed:', safeError(err)));
 }
 
-async function processInbound(event) {
-  const msg = parseInbound(event);
-  if (!msg.chatId || !msg.sender) return;
-  const who = pseudonym(msg.sender);
-  console.log(`[in] ${who} via ${msg.service || '?'}: ${redact(msg.text, 80)} (+${msg.media.length} media)`);
-  logTurn({ who, direction: 'in', text: redact(msg.text), media: msg.media.length });
-  pingTelemetry(msg.sender);
+/**
+ * POST /api/brain: the web sandbox. Body {text | message, session?}, answer {reply, photos: []}.
+ * Never calls Linq, never writes the public turns mirror, never pings the user counter.
+ */
+async function handleDemo(req, res) {
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, 20_000)).toString('utf8') || '{}');
+  } catch {
+    return json(res, 400, { error: 'invalid json' });
+  }
+  if (body === null || typeof body !== 'object') body = {};
+  const text = typeof body.text === 'string' ? body.text : typeof body.message === 'string' ? body.message : '';
+  const session = typeof body.session === 'string' && SESSION_RE.test(body.session) ? body.session : null;
 
-  if (msg.isGroup) return; // group chats come later
+  // A valid session has its own daily allowance; everything else shares one per address.
+  const ip = clientIp(req);
+  const verdict = demoGuard.check(ip, session ?? `anon:${ip}`);
+  if (!verdict.ok) {
+    console.warn(`[api] /api/brain over the ${verdict.scope} limit`);
+    return json(res, 429, { error: 'too many requests, try again later' }, { 'Retry-After': String(verdict.retryAfterSec) });
+  }
 
-  const reply = await handleInbound(msg, agentDeps);
-  if (!reply) return;
-  // If the photos make the send fail, the text goes out alone: the answer is never lost.
-  const { mediaSent } = await deliverReply(msg.chatId, reply.parts);
-  logTurn({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
-  console.log(`[out] ${who}: ${redact(reply.summary, 80)}`);
+  const started = Date.now();
+  const answer = await demoSandbox.reply({ text, session });
+  console.log(`[demo] who=${pseudonym(demoSender(session))} len=${text.length} ms=${Date.now() - started}`);
+  return json(res, 200, answer);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -137,24 +151,7 @@ const server = http.createServer(async (req, res) => {
     if (route === 'POST /api/brain') {
       // Reaches the real model, so it is off unless DEMO_API=1, and rate limited when on.
       if (!demoApiEnabled()) return json(res, 404, { error: 'not found' });
-      const verdict = demoGuard.check(clientIp(req));
-      if (!verdict.ok) {
-        console.warn(`[api] /api/brain over the ${verdict.scope === 'ip' ? 'per address' : 'daily'} limit`);
-        return json(res, 429, { error: 'too many requests, try again later' }, { 'Retry-After': String(verdict.retryAfterSec) });
-      }
-      let body;
-      try {
-        body = JSON.parse((await readBody(req, 20_000)).toString('utf8') || '{}');
-      } catch {
-        return json(res, 400, { error: 'invalid json' });
-      }
-      const text = typeof body.text === 'string' ? body.text : typeof body.message === 'string' ? body.message : '';
-      // Same brain, no phone: a fixed demo sender, nothing is sent anywhere.
-      const result = await handleInbound(
-        { eventId: undefined, chatId: undefined, isGroup: false, sender: 'demo:api', service: 'api', text, media: [] },
-        agentDeps,
-      );
-      return json(res, 200, { reply: result ? result.summary : '' });
+      return await handleDemo(req, res);
     }
     if (route === 'POST /webhook' || route === 'POST /api/linq/webhook') return await handleWebhook(req, res);
 

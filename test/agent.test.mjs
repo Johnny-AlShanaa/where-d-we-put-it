@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { catalog, getPending, getItem, places, countItems } from '../src/core/items.js';
+import { isGreeting, isNo, isYes } from '../src/agent.js';
 import { makeWorld, textThenMedia, decision, chatIdFor } from './helpers.mjs';
 
 const A = '+10000000001';
@@ -40,28 +41,239 @@ test('unknown sender: new home, welcome with the invite code, no links, no media
   await w.cleanup();
 });
 
-test('unknown sender writing Arabic gets the Arabic welcome', async () => {
+test('unknown sender writing Arabic START gets the Arabic welcome', async () => {
+  const w = await makeWorld();
+  const r = await w.send(A, 'ابدأ');
+  assert.match(r.parts[0].value, /ذاكرة البيت/);
+  assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
+  assert.equal(w.brain.calls.length, 0);
+  await w.cleanup();
+});
+
+// ---- the first message of a new sender ----
+
+test('first message HELP, ? or an empty message: the fixed welcome, no brain, a home is created', async () => {
+  for (const first of ['HELP', 'help', '?', 'start', '']) {
+    const w = await makeWorld();
+    const r = await w.send(A, first);
+    assert.match(r.parts[0].value, /shared memory/, `first message "${first}"`);
+    assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
+    assert.equal(w.brain.calls.length, 0);
+    assert.equal(countRows(w.db, 'homes'), 1);
+    await w.cleanup();
+  }
+});
+
+test('first message that is not a command: the home is created and the brain answers it in the same turn', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({
+    reply: 'Saved: passports in the desk drawer.',
+    actions: [addAction('desk drawer', ['passports'])],
+  });
+  const r = await w.send(A, 'the passports are in the desk drawer');
+  assert.equal(w.brain.calls.length, 1, 'one brain call for the first message');
+  assert.equal(w.brain.calls[0].text, 'the passports are in the desk drawer');
+  assert.equal(countRows(w.db, 'homes'), 1);
+  assert.equal(countItems(w.db, memberByChat(w, A).home_id), 1, 'the item was saved, not lost');
+  assert.equal(r.parts.length, 1, 'one text part');
+  assert.equal(textThenMedia(r), true);
+  const value = r.parts[0].value;
+  assert.ok(value.startsWith('Saved: passports in the desk drawer.'), 'the brain reply comes first');
+  const code = w.db.prepare('SELECT invite_code FROM homes').get().invite_code;
+  assert.ok(value.indexOf(`JOIN ${code}`) > value.indexOf('Saved:'), 'the welcome line with the JOIN code comes after it');
+  assert.match(value, /Welcome!/);
+  assert.equal(value.split('\n').filter((l) => /JOIN/.test(l)).length, 1);
+  assert.equal(r.summary, value);
+  assert.equal(memberByChat(w, A).role, 'owner');
+  await w.cleanup();
+});
+
+test('first message with a question: the brain answers it and the welcome line follows', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({ reply: "I don't have anything saved for the drill yet." });
+  const r = await w.send(A, 'where is the drill?');
+  assert.equal(w.brain.calls.length, 1);
+  assert.match(r.parts[0].value, /^I don't have anything saved for the drill yet\.\n\nWelcome!.*JOIN [A-Z]+-\d\d$/s);
+  await w.cleanup();
+});
+
+test('a plain greeting as the first message, in any language, gets the full welcome without the brain', async () => {
+  const greetings = ['hi', 'Hello!', 'hey there', 'hola', 'Hallo', 'bonjour', 'ciao', 'привет', 'merhaba', '👋', 'hi 👋', 'Good morning', 'مرحبا', 'مرحباً', 'أهلاً وسهلاً', 'السلام عليكم', 'هلا'];
+  for (const first of greetings) {
+    const w = await makeWorld();
+    const r = await w.send(A, first);
+    assert.equal(w.brain.calls.length, 0, `greeting "${first}" does not use the brain`);
+    assert.match(r.parts[0].value, /shared memory|ذاكرة البيت/, `greeting "${first}"`);
+    assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
+    assert.equal(countRows(w.db, 'homes'), 1);
+    assert.equal(r.parts.length, 1);
+    await w.cleanup();
+  }
+});
+
+test('an Arabic greeting gets the Arabic welcome', async () => {
   const w = await makeWorld();
   const r = await w.send(A, 'مرحبا');
-  assert.match(r.parts[0].value, /ذاكرة البيت/);
+  assert.match(r.parts[0].value, /أنا ذاكرة البيت المشتركة/);
+  await w.cleanup();
+});
+
+test('a greeting with real content, or with a photo, is not a plain greeting', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({ reply: 'Noted.' });
+  const r = await w.send(A, 'hi, the keys are in the bowl');
+  assert.equal(w.brain.calls.length, 1);
+  assert.match(r.parts[0].value, /^Noted\./);
+  const w2 = await makeWorld();
+  w2.brain.next = decision({ reply: 'Where is it?' });
+  await w2.send(A, 'hi', w2.photo());
+  assert.equal(w2.brain.calls.length, 1, 'a photo with a greeting caption is answered, not swallowed');
+  assert.equal(w2.media.saved.length, 1);
+  await w.cleanup();
+  await w2.cleanup();
+});
+
+test('a greeting from a member who already has a home goes to the brain', async () => {
+  const w = await makeWorld();
+  await w.send(A, 'START');
+  w.brain.next = decision({ reply: 'Hello again!' });
+  const r = await w.send(A, 'hi');
+  assert.equal(r.parts[0].value, 'Hello again!');
+  assert.equal(w.brain.calls.length, 1);
+  await w.cleanup();
+});
+
+test('the welcome line only comes on the first message', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({ reply: 'Nothing saved yet.' });
+  await w.send(A, 'where are the keys?');
+  const second = await w.send(A, 'and the scissors?');
+  assert.equal(second.parts[0].value, 'Nothing saved yet.');
+  await w.cleanup();
+});
+
+test('first message in Arabic that is not a greeting: the brain answers and the welcome line is Arabic', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({ lang: 'ar', reply: 'ما عندي شيء محفوظ للمفاتيح.' });
+  const r = await w.send(A, 'وين المفاتيح؟');
+  assert.equal(w.brain.calls.length, 1);
+  assert.ok(r.parts[0].value.startsWith('ما عندي شيء محفوظ للمفاتيح.\n\n'));
+  assert.match(r.parts[0].value, /ذاكرة بيتك/);
   assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
   await w.cleanup();
 });
 
-test('the first message can be a photo: welcome asks to send it again, nothing is saved', async () => {
+test('isGreeting: only a message that is just a greeting counts', () => {
+  for (const yes of ['hi', 'HI!!', 'Hello there', 'hello everyone', 'hola', 'buenos días', 'Hallo!', 'guten Morgen', 'salut', 'bom dia', '👋', 'مرحبا', 'اهلا', 'أهلين', 'سلام', 'صباح الخير', 'السلام عليكم ورحمة الله']) {
+    assert.equal(isGreeting(yes), true, yes);
+  }
+  for (const no of ['', 'hi where are the keys', 'where is the drill?', 'help', 'start', 'hello world today friend of mine', 'yes', 'join maple-42', 'مرحبا وين المفاتيح']) {
+    assert.equal(isGreeting(no), false, no);
+  }
+});
+
+// ---- the welcome and the help never ask for a fixed word ----
+
+test('welcome and help describe undo in any words and any language, and never tell people to send START', async () => {
   const w = await makeWorld();
+  const welcome = await w.send(A, 'START');
+  const help = await w.send(A, 'help');
+  for (const r of [welcome, help]) {
+    const text = r.parts[0].value;
+    assert.doesNotMatch(text, /\bSTART\b/, 'no START');
+    assert.doesNotMatch(text, /send HELP|text HELP/i, 'no fixed help word');
+    assert.doesNotMatch(text, /["“]undo["”]/i, 'undo is not a fixed word');
+    assert.match(text, /undo/i);
+    assert.match(text, /JOIN [A-Z]+-\d\d/);
+  }
+  assert.match(help.parts[0].value, /in your own words and in any language/);
+  assert.match(welcome.parts[0].value, /any language/);
+  assert.match(welcome.parts[0].value, /in your own words/);
+
+  const arWelcome = await w.send(B, 'ابدأ');
+  const arHelp = await w.send(B, 'مساعدة');
+  for (const r of [arWelcome, arHelp]) {
+    const text = r.parts[0].value;
+    assert.doesNotMatch(text, /\bSTART\b|\bHELP\b/);
+    assert.match(text, /بكلماتك/);
+    assert.match(text, /التراجع|سأتراجع/);
+  }
+  await w.cleanup();
+});
+
+test('the one-line welcome after a first answer does not ask for a fixed word either', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({ reply: 'Nothing saved yet.' });
+  const r = await w.send(A, 'where are the keys?');
+  assert.doesNotMatch(r.parts[0].value, /\bSTART\b|\bHELP\b/);
+  await w.cleanup();
+});
+
+test('first message with a photo and a place: saved with the photo, then the welcome line', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({ reply: 'Saved in the shed.', actions: [addAction('shed', ['spade'], { use_photo: true })] });
+  const r = await w.send(A, 'spade in the shed', w.photo());
+  assert.equal(w.media.saved.length, 1, 'the photo is stored');
+  assert.ok(w.brain.calls[0].image, 'and read for the model');
+  const home = memberByChat(w, A).home_id;
+  assert.equal(countItems(w.db, home), 1);
+  assert.equal(w.db.prepare('SELECT photo_id FROM items').get().photo_id, w.media.saved[0].file.split(/[\\/]/).pop().replace('.jpg', ''));
+  assert.match(r.parts[0].value, /^Saved in the shed\./);
+  assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
+  await w.cleanup();
+});
+
+test('first message that is only a photo: stored, the brain asks where, welcome line after it', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({
+    reply: 'I can see a drill. Where is this box?',
+    actions: [{ type: 'need_place', items: [{ name: 'drill' }] }],
+  });
   const r = await w.send(A, '', w.photo());
+  assert.equal(w.media.saved.length, 1);
+  assert.equal(w.brain.calls.length, 1);
+  assert.equal(w.brain.calls[0].text, '');
+  assert.equal(getPending(w.db, memberByChat(w, A).id, w.clock.t).kind, 'need_place');
+  assert.match(r.parts[0].value, /^I can see a drill\. Where is this box\?\n\n/);
+  assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
   assert.equal(r.parts.length, 1);
-  assert.match(r.parts[0].value, /send it again/);
-  assert.equal(w.media.saved.length, 0);
+  await w.cleanup();
+});
+
+test('first message and the brain fails: the home exists, the retry reply carries the welcome line', async () => {
+  const w = await makeWorld();
+  w.brain.next = new Error('boom');
+  const r = await w.send(A, 'the keys are in the bowl');
+  assert.match(r.parts[0].value, /couldn't process that/);
+  assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
+  assert.equal(countRows(w.db, 'homes'), 1);
+  assert.equal(countRows(w.db, 'items'), 0);
+  await w.cleanup();
+});
+
+test('first message that is only a non-image attachment: the help text, which already shows the code once', async () => {
+  const w = await makeWorld();
+  const r = await w.send(A, '', w.photo({ mime: 'application/pdf' }));
+  assert.match(r.parts[0].value, /Here's how I work/);
+  assert.equal(r.parts[0].value.match(/JOIN [A-Z]+-\d\d/g).length, 1);
+  assert.equal(w.brain.calls.length, 0);
+  await w.cleanup();
+});
+
+test('first message JOIN with a wrong code keeps the old behaviour: new home, bad-code note, welcome', async () => {
+  const w = await makeWorld();
+  const r = await w.send(A, 'JOIN');
+  assert.match(r.parts[0].value, /couldn't find that invite code/);
+  assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
+  assert.equal(w.brain.calls.length, 0);
   await w.cleanup();
 });
 
 test('JOIN with the code (any case) puts the second person in the same home and drops their empty home', async () => {
   const w = await makeWorld();
-  const welcome = await w.send(A, 'hi');
+  const welcome = await w.send(A, 'START');
   const code = /JOIN ([A-Z]+-\d\d)/.exec(welcome.parts[0].value)[1];
-  await w.send(B, 'hello'); // B gets a home of their own first
+  await w.send(B, 'START'); // B gets a home of their own first
   assert.equal(countRows(w.db, 'homes'), 2);
 
   const r = await w.send(B, `join ${code.toLowerCase()}`);
@@ -75,7 +287,7 @@ test('JOIN with the code (any case) puts the second person in the same home and 
 
 test('an unknown sender whose first message is JOIN <code> goes straight into that home', async () => {
   const w = await makeWorld();
-  const welcome = await w.send(A, 'hi');
+  const welcome = await w.send(A, 'START');
   const code = /JOIN ([A-Z]+-\d\d)/.exec(welcome.parts[0].value)[1];
   const r = await w.send(C, `JOIN ${code}`);
   assert.match(r.parts[0].value, /You're in/);
@@ -86,7 +298,7 @@ test('an unknown sender whose first message is JOIN <code> goes straight into th
 
 test('wrong JOIN code: friendly error, nothing changes (existing member and unknown sender)', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const before = memberByChat(w, A).home_id;
   const r = await w.send(A, 'JOIN NOPE-99');
   assert.match(r.parts[0].value, /couldn't find that invite code/);
@@ -103,7 +315,7 @@ test('wrong JOIN code: friendly error, nothing changes (existing member and unkn
 
 test('a sentence that starts with join is not a command', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Sure.' });
   const r = await w.send(A, 'join the party in the garden');
   assert.equal(r.parts[0].value, 'Sure.');
@@ -113,7 +325,7 @@ test('a sentence that starts with join is not a command', async () => {
 
 test('HELP is answered without the brain and shows the invite code', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const code = w.db.prepare('SELECT invite_code FROM homes').get().invite_code;
   const r = await w.send(A, 'help');
   assert.match(r.parts[0].value, new RegExp(`JOIN ${code}`));
@@ -127,7 +339,7 @@ test('HELP is answered without the brain and shows the invite code', async () =>
 
 test('save by text: add_items is stored and the next brain call sees it in the exact input shape', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({
     reply: 'Saved: scissors in the kitchen drawer.',
     actions: [
@@ -168,7 +380,7 @@ test('save by text: add_items is stored and the next brain call sees it in the e
 
 test('photo save with use_photo: stored, read for the model, attached to every item of the box', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({
     reply: 'Saved the cables and the charger in the blue box.',
     actions: [addAction('blue box, hall closet', ['cables', 'charger'], { use_photo: true })],
@@ -196,7 +408,7 @@ test('photo save with use_photo: stored, read for the model, attached to every i
 
 test('use_photo false: the photo is kept in the photos table but not attached', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
   await w.send(A, 'spade in the shed', w.photo());
   assert.equal(countRows(w.db, 'photos'), 1);
@@ -206,7 +418,7 @@ test('use_photo false: the photo is kept in the photos table but not attached', 
 
 test('need_place then follow-up: the photo waits with the pending items and is attached on the next text', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({
     reply: 'Where did you put it?',
     actions: [{ type: 'need_place', items: [{ name: 'passport' }] }],
@@ -238,7 +450,7 @@ test('need_place then follow-up: the photo waits with the pending items and is a
 
 test('pending need_place expires after 30 minutes', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Where?', actions: [{ type: 'need_place', items: [{ name: 'key' }] }] });
   await w.send(A, 'a key');
   w.brain.next = decision({ reply: 'OK' });
@@ -252,7 +464,7 @@ test('pending need_place expires after 30 minutes', async () => {
 
 test('ask with show_photos: one text part first, then the photos (distinct, max 3, only items with a photo)', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ actions: [addAction('attic box', ['star', 'tree skirt'], { use_photo: true })] });
   await w.send(A, 'christmas things', w.photo());
   for (const [i, place] of ['garage', 'cellar', 'shed'].entries()) {
@@ -282,7 +494,7 @@ test('ask with show_photos: one text part first, then the photos (distinct, max 
 
 test('if a photo cannot be prepared the text is still sent', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ actions: [addAction('shed', ['spade'], { use_photo: true })] });
   await w.send(A, 'spade', w.photo());
   const id = catalog(w.db, memberByChat(w, A).home_id)[0].id;
@@ -296,8 +508,8 @@ test('if a photo cannot be prepared the text is still sent', async () => {
 
 test('a question about someone else\'s home never shows their photos (show_photos ids are scoped)', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
-  await w.send(B, 'hi');
+  await w.send(A, 'START');
+  await w.send(B, 'START');
   w.brain.next = decision({ actions: [addAction('attic', ['secret'], { use_photo: true })] });
   await w.send(B, 'secret in the attic', w.photo());
   const secretId = catalog(w.db, memberByChat(w, B).home_id)[0].id;
@@ -311,7 +523,7 @@ test('a question about someone else\'s home never shows their photos (show_photo
 
 test('move, rename, delete and undo', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const home = memberByChat(w, A).home_id;
   w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
   await w.send(A, 'spade in the shed');
@@ -348,7 +560,7 @@ test('move, rename, delete and undo', async () => {
 
 test('several actions in one message are one undo step, and run in order', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const home = memberByChat(w, A).home_id;
   w.brain.next = decision({ actions: [addAction('shed', ['spade', 'rake'])] });
   await w.send(A, 'spade and rake in the shed');
@@ -370,8 +582,8 @@ test('several actions in one message are one undo step, and run in order', async
 
 test('items of another home cannot be moved, renamed or deleted; an unknown id gets the not-found reply', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
-  await w.send(B, 'hi');
+  await w.send(A, 'START');
+  await w.send(B, 'START');
   w.brain.next = decision({ actions: [addAction('attic', ['trunk'])] });
   await w.send(B, 'trunk in the attic');
   const homeB = memberByChat(w, B).home_id;
@@ -396,7 +608,7 @@ test('items of another home cannot be moved, renamed or deleted; an unknown id g
 
 test('a shared home: B sees what A saved, and the catalog names who added it', async () => {
   const w = await makeWorld();
-  const welcome = await w.send(A, 'hi');
+  const welcome = await w.send(A, 'START');
   const code = /JOIN ([A-Z]+-\d\d)/.exec(welcome.parts[0].value)[1];
   await w.send(B, `join ${code}`);
   w.brain.next = decision({ actions: [addAction('hall', ['umbrella'])] });
@@ -413,7 +625,7 @@ test('a shared home: B sees what A saved, and the catalog names who added it', a
 
 test('forget_all_request asks YES/NO; YES wipes items, photo rows and files', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ actions: [addAction('shed', ['spade'], { use_photo: true })] });
   await w.send(A, 'spade in the shed', w.photo());
   const file = w.media.saved[0].file;
@@ -440,7 +652,7 @@ test('forget_all_request asks YES/NO; YES wipes items, photo rows and files', as
 
 test('forget_all: NO keeps everything, any other message cancels, YES without a question goes to the brain', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const home = memberByChat(w, A).home_id;
   w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
   await w.send(A, 'spade in the shed');
@@ -466,9 +678,92 @@ test('forget_all: NO keeps everything, any other message cancels, YES without a 
   await w.cleanup();
 });
 
+test('isYes: a yes in many languages and phrasings, nothing else', () => {
+  const yes = [
+    'yes', 'YES', 'Yes!', 'yeah', 'yep', 'sure', 'confirm', 'y', 'yes please', 'yes, delete everything', 'yes I am sure',
+    'نعم', 'اي', 'أكيد', 'ايوه', 'أيوه', 'نعم من فضلك', 'نَعَم', 'طبعا',
+    'ja', 'Ja bitte', 'jawohl', 'ja, alles löschen', 'sí', 'si', 'sí, por favor', 'oui', 'oui merci', "oui, s'il vous plaît", 'sim', 'sim, por favor',
+    'да', 'да, пожалуйста', 'evet', 'tak', 'sì', '👍 yes',
+  ];
+  for (const t of yes) assert.equal(isYes(t), true, t);
+  const notYes = ['', 'no', 'nope', 'cancel', 'maybe', 'yesterday', 'yes but not the jackets', 'yes no', 'where is the drill?', 'לא', 'لا', 'nein', 'oui mais pas les clés', 'sure, but wait, move the drill first'];
+  for (const t of notYes) assert.equal(isYes(t), false, t);
+});
+
+test('isNo: a no in many languages and phrasings', () => {
+  const no = ['no', 'No!', 'nope', 'nah', 'n', 'cancel', 'stop', 'no thanks', 'لا', 'لأ', 'كلا', 'الغاء', 'إلغاء', 'nein', 'nein danke', 'non', 'non merci', 'nie', 'нет', 'não', 'hayır', 'annuler', 'abbrechen'];
+  for (const t of no) assert.equal(isNo(t), true, t);
+  const notNo = ['', 'yes', 'yeah', 'نعم', 'where is the drill?', 'nothing', 'north', 'maybe'];
+  for (const t of notNo) assert.equal(isNo(t), false, t);
+});
+
+test('forget everything: YES in many languages wipes, without the brain', async () => {
+  const yesWords = ['sure', 'yeah', 'confirm', 'yes please', 'نعم', 'اي', 'أكيد', 'ja', 'sí', 'oui', 'sim', 'да', 'evet'];
+  for (const word of yesWords) {
+    const w = await makeWorld();
+    await w.send(A, 'START');
+    w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
+    await w.send(A, 'spade in the shed');
+    w.brain.next = decision({ reply: 'Sure!', actions: [{ type: 'forget_all_request' }] });
+    await w.send(A, 'forget everything');
+    const callsBefore = w.brain.calls.length;
+    const r = await w.send(A, word);
+    assert.match(r.parts[0].value, /memory is now empty|فارغة/, `"${word}" confirms`);
+    assert.equal(w.brain.calls.length, callsBefore, `"${word}" never reaches the brain`);
+    assert.equal(countRows(w.db, 'items'), 0, `"${word}" wiped`);
+    await w.cleanup();
+  }
+});
+
+test('forget everything: NO in many languages keeps everything, without the brain', async () => {
+  const noWords = ['no', 'nope', 'cancel', 'لا', 'لأ', 'nein', 'non', 'nie', 'нет', 'no thanks'];
+  for (const word of noWords) {
+    const w = await makeWorld();
+    await w.send(A, 'START');
+    w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
+    await w.send(A, 'spade in the shed');
+    w.brain.next = decision({ reply: 'Sure!', actions: [{ type: 'forget_all_request' }] });
+    await w.send(A, 'forget everything');
+    const callsBefore = w.brain.calls.length;
+    const r = await w.send(A, word);
+    assert.match(r.parts[0].value, /kept everything|أبقيت/, `"${word}" cancels`);
+    assert.equal(w.brain.calls.length, callsBefore);
+    assert.equal(countRows(w.db, 'items'), 1, `"${word}" kept the item`);
+    assert.equal(getPending(w.db, memberByChat(w, A).id, w.clock.t), null);
+    await w.cleanup();
+  }
+});
+
+test('forget everything: anything that is not a clear yes cancels it and is answered normally', async () => {
+  for (const other of ['yes but not the jackets', 'maybe', 'where is the spade?', 'yes no']) {
+    const w = await makeWorld();
+    await w.send(A, 'START');
+    w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
+    await w.send(A, 'spade in the shed');
+    w.brain.next = decision({ reply: 'Sure!', actions: [{ type: 'forget_all_request' }] });
+    await w.send(A, 'forget everything');
+    w.brain.next = decision({ reply: 'Normal answer.' });
+    const r = await w.send(A, other);
+    assert.equal(r.parts[0].value, 'Normal answer.', other);
+    assert.equal(countRows(w.db, 'items'), 1, `"${other}" must not wipe`);
+    assert.equal(getPending(w.db, memberByChat(w, A).id, w.clock.t), null, 'the question is gone');
+    await w.cleanup();
+  }
+});
+
+test('a yes with no question pending is just a message for the brain', async () => {
+  const w = await makeWorld();
+  await w.send(A, 'START');
+  w.brain.next = decision({ reply: 'OK then.' });
+  const r = await w.send(A, 'ja');
+  assert.equal(r.parts[0].value, 'OK then.');
+  assert.equal(w.brain.calls.length, 1);
+  await w.cleanup();
+});
+
 test('Arabic YES wipes too, and the Arabic question is asked in Arabic', async () => {
   const w = await makeWorld();
-  await w.send(A, 'مرحبا');
+  await w.send(A, 'ابدأ');
   w.brain.next = decision({ lang: 'ar', actions: [addAction('الكراج', ['المقص'])] });
   await w.send(A, 'المقص في الكراج');
   w.brain.next = decision({ lang: 'ar', reply: 'حسناً', actions: [{ type: 'forget_all_request' }] });
@@ -493,7 +788,7 @@ test('group chats are ignored', async () => {
 
 test('brain error: a short try-again reply in English or Arabic, nothing saved', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = new Error('timeout');
   const en = await w.send(A, 'the keys are on the hook');
   assert.equal(en.parts.length, 1);
@@ -506,7 +801,7 @@ test('brain error: a short try-again reply in English or Arabic, nothing saved',
 
 test('a photo the model cannot read yet (NEEDS_CONVERSION): photo kept, asks for words, next text saves it with the photo', async () => {
   const w = await makeWorld({ convert: true });
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const r = await w.send(A, '', w.photo({ mime: 'image/heic' }));
   assert.equal(w.brain.calls.length, 0, 'no brain call without any words');
   assert.equal(r.parts.length, 1);
@@ -531,7 +826,7 @@ test('a photo the model cannot read yet (NEEDS_CONVERSION): photo kept, asks for
 
 test('NEEDS_CONVERSION with a caption: the brain is called with the caption and the stored photo can still be attached', async () => {
   const w = await makeWorld({ convert: true });
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('hall', ['umbrella'], { use_photo: true })] });
   await w.send(A, 'umbrella in the hall', w.photo({ mime: 'image/heic' }));
   assert.equal('image' in w.brain.calls[0], false);
@@ -542,7 +837,7 @@ test('NEEDS_CONVERSION with a caption: the brain is called with the caption and 
 
 test('an attachment that is not a photo, with no text, gets the help text and no brain call', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const r = await w.send(A, '', { media: [{ mime: 'text/vcard', url: 'u' }] });
   assert.match(r.parts[0].value, /Here's how I work/);
   assert.equal(w.brain.calls.length, 0);
@@ -552,7 +847,7 @@ test('an attachment that is not a photo, with no text, gets the help text and no
 
 test('a photo that cannot be downloaded gets a short retry reply', async () => {
   const w = await makeWorld({ failSave: true });
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const r = await w.send(A, 'in the drawer', w.photo());
   assert.match(r.parts[0].value, /send it again/);
   assert.equal(w.brain.calls.length, 0);
@@ -561,7 +856,7 @@ test('a photo that cannot be downloaded gets a short retry reply', async () => {
 
 test('only the first photo is read; the reply says so', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('shed', ['spade'], { use_photo: true })] });
   const two = { media: [{ mime: 'image/jpeg', url: 'u1' }, { mime: 'image/jpeg', url: 'u2' }] };
   const r = await w.send(A, 'spade', two);
@@ -573,7 +868,7 @@ test('only the first photo is read; the reply says so', async () => {
 test('every reply is exactly one text part followed only by media parts', async () => {
   const w = await makeWorld();
   const replies = [];
-  replies.push(await w.send(A, 'hi'));
+  replies.push(await w.send(A, 'START'));
   replies.push(await w.send(A, 'help'));
   w.brain.next = decision({ actions: [addAction('shed', ['spade'], { use_photo: true })] });
   replies.push(await w.send(A, 'spade', w.photo()));
@@ -589,7 +884,7 @@ test('every reply is exactly one text part followed only by media parts', async 
 
 test('an empty brain reply still produces a text part', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: '   ', actions: [addAction('shed', ['spade'])] });
   const r = await w.send(A, 'spade in the shed');
   assert.equal(r.parts[0].value, 'Done.');
@@ -598,7 +893,7 @@ test('an empty brain reply still produces a text part', async () => {
 
 test('two quick messages from one sender are handled one after the other', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   let release;
   const gate = new Promise((resolve) => (release = resolve));
   const seen = [];
@@ -623,7 +918,7 @@ test('two quick messages from one sender are handled one after the other', async
 
 test('the chat id is kept up to date and the brain gets the member name only when there is one', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.db.prepare('UPDATE members SET display_name = ?').run('Sam');
   w.brain.next = decision();
   await w.send(A, 'hello there', { chatId: 'chat_new' });
@@ -634,7 +929,7 @@ test('the chat id is kept up to date and the brain gets the member name only whe
 
 test('the brain language is remembered for fixed replies without letters', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ lang: 'ar' });
   await w.send(A, 'مرحبا كيف الحال');
   assert.equal(w.db.prepare('SELECT lang FROM members').get().lang, 'ar');
@@ -646,14 +941,14 @@ test('the brain language is remembered for fixed replies without letters', async
 test('a custom hash function decides the stored sender hash', async () => {
   const w = await makeWorld();
   w.deps.hash = (s) => `h:${s.length}`;
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   assert.equal(w.db.prepare('SELECT sender_hash FROM members').get().sender_hash, `h:${A.length}`);
   await w.cleanup();
 });
 
 test('the default hash is a stable HMAC and the raw handle is never stored', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   await w.send(A, 'help');
   const rows = w.db.prepare('SELECT sender_hash FROM members').all();
   assert.equal(rows.length, 1);
@@ -666,7 +961,7 @@ test('the default hash is a stable HMAC and the raw handle is never stored', asy
 
 test('a downloaded file that is not an image is discarded: no file on disk, no photo row, text still handled', async () => {
   const w = await makeWorld({ nonImage: true });
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: 'OK, noted.' });
   const r = await w.send(A, 'what is this?', w.photo({ mime: undefined }));
   assert.equal(r.parts[0].value, 'OK, noted.');
@@ -680,7 +975,7 @@ test('a downloaded file that is not an image is discarded: no file on disk, no p
 
 test('a non-image attachment with no text is discarded and gets the help text', async () => {
   const w = await makeWorld({ nonImage: true });
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   const r = await w.send(A, '', w.photo({ mime: undefined }));
   assert.match(r.parts[0].value, /Here's how I work/);
   assert.equal(w.brain.calls.length, 0);
@@ -691,7 +986,7 @@ test('a non-image attachment with no text is discarded and gets the help text', 
 
 test('a media module without discardSaved, or one whose discardSaved throws, does not break the reply', async () => {
   const w = await makeWorld({ nonImage: true });
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   delete w.media.discardSaved;
   w.brain.next = decision({ reply: 'Fine.' });
   const first = await w.send(A, 'a file', w.photo({ mime: undefined }));
@@ -712,7 +1007,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 test('uploadsEnabled: a photo saved on items starts uploading in the background, once per photo', async () => {
   const w = await makeWorld();
   w.deps.uploadsEnabled = true;
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('blue box', ['cables', 'charger'], { use_photo: true })] });
   const r = await w.send(A, 'in the blue box', w.photo());
   await settle();
@@ -724,7 +1019,7 @@ test('uploadsEnabled: a photo saved on items starts uploading in the background,
 
 test('no warm-up without the flag, without use_photo, or while the place is still unknown', async () => {
   const w = await makeWorld();
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ actions: [addAction('shed', ['spade'], { use_photo: true })] });
   await w.send(A, 'spade in the shed', w.photo());
   await settle();
@@ -750,7 +1045,7 @@ test('no warm-up without the flag, without use_photo, or while the place is stil
 test('a failing warm-up never changes the reply and never rejects unhandled', async () => {
   const w = await makeWorld({ failOutbound: true });
   w.deps.uploadsEnabled = true;
-  await w.send(A, 'hi');
+  await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('shed', ['spade'], { use_photo: true })] });
   let unhandled = null;
   const onUnhandled = (err) => (unhandled = err);

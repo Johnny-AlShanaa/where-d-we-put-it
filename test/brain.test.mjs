@@ -80,6 +80,55 @@ test('system prompt is identical on every call, so it can be cached', async () =
   assert.equal(client.calls[0].params.system[0].text, client.calls[1].params.system[0].text);
 });
 
+test('prompt: a place named in the message is saved at once, never confirmed', async () => {
+  const client = fakeClient(message(NONE));
+  await brainWith(client).think(INPUT);
+  const prompt = client.calls[0].params.system[0].text;
+  assert.match(prompt, /When MESSAGE names a place, save at once with add_items/);
+  assert.match(prompt, /Never ask the member to confirm a place they already gave/);
+  assert.match(prompt, /Should I save it under/, 'the wrong question is quoted so the model knows what not to ask');
+  assert.match(prompt, /bike pump on the second shelf in the garage/, 'the real failing message is the worked example');
+  // need_place stays, but only for a missing place
+  assert.match(prompt, /Use need_place only when no place is given/);
+  assert.match(prompt, /Never guess a place/);
+  assert.ok(prompt.indexOf('save at once with add_items') < prompt.indexOf('Use need_place only'));
+});
+
+test('prompt: one language per reply, items saved in another language are named naturally', async () => {
+  const client = fakeClient(message(NONE));
+  await brainWith(client).think(INPUT);
+  const prompt = client.calls[0].params.system[0].text;
+  assert.match(prompt, /Keep one language per reply/);
+  assert.match(prompt, /name it naturally in the reply language/);
+  assert.match(prompt, /"the notebook", not its Arabic name/);
+});
+
+test('prompt: undo is decided by meaning, in any language and wording, never by an exact word', async () => {
+  const client = fakeClient(message(NONE));
+  await brainWith(client).think(INPUT);
+  const prompt = client.calls[0].params.system[0].text;
+  assert.match(prompt, /any message, in any language and in any wording, that asks to reverse or cancel the member's last change is an undo action/i);
+  assert.match(prompt, /Never require an exact word/);
+  for (const phrase of ['oops, wrong', 'take that back', 'ارجع عن آخر تعديل', 'لا غلط رجّعها', 'rückgängig', 'deshacer', 'annule']) {
+    assert.ok(prompt.includes(phrase), `prompt shows the undo wording "${phrase}"`);
+  }
+  assert.match(prompt, /If the member gives the correct place instead of asking to undo, use move_item/);
+  assert.match(prompt, /If LAST ACTION is none, use none and say there is nothing to undo/);
+});
+
+test('prompt: still one static string with the cache marker, and the rest of the rules are intact', async () => {
+  const client = fakeClient(message(NONE));
+  await brainWith(client).think(INPUT);
+  await brainWith(client).think({ ...INPUT, text: 'I put the bike pump on the second shelf in the garage' });
+  const [a, b] = client.calls.map((c) => c.params.system);
+  assert.equal(a.length, 1);
+  assert.equal(a[0].text, b[0].text, 'nothing per-message is in the system prompt');
+  assert.deepEqual(a[0].cache_control, { type: 'ephemeral' });
+  for (const rule of ['REPLY RULES', 'SAVING', 'ASKING', 'CHANGING', 'forget_all_request', 'If PENDING is need_place']) {
+    assert.ok(a[0].text.includes(rule), `prompt still has "${rule}"`);
+  }
+});
+
 test('output schema is strict: every object closed, all eight action types present', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);

@@ -1,9 +1,11 @@
 // Protection for POST /api/brain: it reaches the real model, so strangers could spend API credit.
-// The route is off unless DEMO_API=1, and even then it has an in-memory rate limit.
+// The route is off unless DEMO_API=1, and even then it has in-memory rate limits: per address,
+// per web session and per day for the whole server.
 
 export const DEMO_PER_IP_LIMIT = 20;
 export const DEMO_WINDOW_MS = 10 * 60 * 1000;
 export const DEMO_DAILY_LIMIT = 300;
+export const DEMO_PER_SESSION_LIMIT = 30; // messages per session per UTC day
 
 /** True only when the env var DEMO_API is exactly "1". Read on every request. */
 export function demoApiEnabled(env = process.env) {
@@ -24,14 +26,25 @@ export function clientIp(req) {
 
 const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
+const secondsToMidnight = (day, t) => Math.max(1, Math.ceil((Date.parse(`${day}T00:00:00Z`) + 24 * 60 * 60 * 1000 - t) / 1000));
+
 /**
- * Per IP: `perIp` requests in any `windowMs`. Global: `daily` requests per UTC day.
- * Only allowed requests are counted, so a rejected one never uses up the shared budget.
- * @param {{perIp?: number, windowMs?: number, daily?: number, now?: () => number}} [opts]
- * @returns {{check: (ip: string) => {ok: true} | {ok: false, scope: 'ip' | 'day', retryAfterSec: number}}}
+ * Per IP: `perIp` requests in any `windowMs`. Per session key: `perSession` requests per UTC day.
+ * Global: `daily` requests per UTC day.
+ * Only allowed requests are counted, so a rejected one never uses up another budget.
+ * @param {{perIp?: number, windowMs?: number, daily?: number, perSession?: number, now?: () => number}} [opts]
+ * @returns {{check: (ip: string, sessionKey?: string) =>
+ *   {ok: true} | {ok: false, scope: 'ip' | 'session' | 'day', retryAfterSec: number}}}
  */
-export function createDemoGuard({ perIp = DEMO_PER_IP_LIMIT, windowMs = DEMO_WINDOW_MS, daily = DEMO_DAILY_LIMIT, now = Date.now } = {}) {
+export function createDemoGuard({
+  perIp = DEMO_PER_IP_LIMIT,
+  windowMs = DEMO_WINDOW_MS,
+  daily = DEMO_DAILY_LIMIT,
+  perSession = DEMO_PER_SESSION_LIMIT,
+  now = Date.now,
+} = {}) {
   const hits = new Map(); // ip -> request times (ms) inside the window
+  const sessions = new Map(); // session key -> { day, count }
   let day = utcDay(now());
   let dayCount = 0;
 
@@ -44,7 +57,7 @@ export function createDemoGuard({ perIp = DEMO_PER_IP_LIMIT, windowMs = DEMO_WIN
   }
 
   return {
-    check(ip) {
+    check(ip, sessionKey) {
       const t = now();
       const today = utcDay(t);
       if (today !== day) {
@@ -56,15 +69,23 @@ export function createDemoGuard({ perIp = DEMO_PER_IP_LIMIT, windowMs = DEMO_WIN
       if (times.length >= perIp) {
         return { ok: false, scope: 'ip', retryAfterSec: Math.max(1, Math.ceil((times[0] + windowMs - t) / 1000)) };
       }
+      const key = sessionKey ? String(sessionKey).slice(0, 80) : null;
+      const used = key && sessions.get(key)?.day === today ? sessions.get(key).count : 0;
+      if (key && used >= perSession) {
+        return { ok: false, scope: 'session', retryAfterSec: secondsToMidnight(today, t) };
+      }
       if (dayCount >= daily) {
-        const nextMidnight = Date.parse(`${today}T00:00:00Z`) + 24 * 60 * 60 * 1000;
-        return { ok: false, scope: 'day', retryAfterSec: Math.max(1, Math.ceil((nextMidnight - t) / 1000)) };
+        return { ok: false, scope: 'day', retryAfterSec: secondsToMidnight(today, t) };
       }
 
       times.push(t);
       hits.set(ip, times);
       dayCount++;
+      if (key) sessions.set(key, { day: today, count: used + 1 });
       if (hits.size > 1000) prune(t); // keeps memory small however many addresses show up
+      if (sessions.size > 5000) {
+        for (const [k, v] of sessions) if (v.day !== today) sessions.delete(k);
+      }
       return { ok: true };
     },
   };

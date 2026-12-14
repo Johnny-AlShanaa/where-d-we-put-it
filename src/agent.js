@@ -1,6 +1,9 @@
 // Orchestrator (docs/ARCHITECTURE.md, "Flow"): one inbound message in, one reply out.
 // Fixed commands (welcome, JOIN, HELP, YES/NO) never reach the AI. Everything else goes to
 // deps.brain.think() once, and the Decision it returns is executed here, in order.
+// A new sender whose first message is not a command or a plain greeting gets a home and the brain
+// answers that very message, with a one-line welcome (and the JOIN code) added after the answer.
+// No special first word is needed: START only exists because the companion page pre-fills it.
 import crypto from 'node:crypto';
 import { rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -44,17 +47,17 @@ const MAX_REPLY_CHARS = 2000;
 const COPY = {
   welcome: {
     en: (code) =>
-      `Hi! I'm your home's shared memory. Tell me where you put things, in a sentence or with a photo, and anyone in your home can ask me later: "where are the scissors?"\n\nTo add someone from your home, ask them to text me:\nJOIN ${code}\n\nSend HELP any time.`,
+      `Hi! I'm your home's shared memory. Just text me, in any language: tell me where you put things, in a sentence or with a photo, and anyone in your home can ask me later, like "where are the scissors?" Made a mistake? Say so in your own words and I'll undo it.\n\nTo add someone from your home, ask them to text me:\nJOIN ${code}`,
     ar: (code) =>
-      `أهلاً! أنا ذاكرة البيت المشتركة. أخبرني أين وضعت أغراضك، بجملة أو بصورة، ويستطيع أي شخص من بيتك أن يسألني لاحقاً: "أين المقص؟"\n\nلإضافة شخص من بيتك، اطلب منه أن يرسل لي:\nJOIN ${code}\n\nأرسل HELP في أي وقت.`,
+      `أهلاً! أنا ذاكرة البيت المشتركة. راسلني بأي لغة: أخبرني أين وضعت أغراضك، بجملة أو بصورة، ويستطيع أي شخص من بيتك أن يسألني لاحقاً: "أين المقص؟" وإذا أخطأت، قل ذلك بكلماتك وسأتراجع عن التعديل.\n\nلإضافة شخص من بيتك، اطلب منه أن يرسل لي:\nJOIN ${code}`,
   },
   welcomeBadCode: {
     en: "I couldn't find that invite code, so I started a new home for you.",
     ar: 'لم أجد رمز الدعوة هذا، لذلك أنشأت لك بيتاً جديداً.',
   },
-  welcomePhoto: {
-    en: "Your photo wasn't saved. Please send it again and tell me where you put it.",
-    ar: 'لم أحفظ صورتك. أرسلها مرة أخرى وأخبرني أين وضعت الغرض.',
+  welcomeLine: {
+    en: (code) => `Welcome! I've started your home's shared memory. Others at home can join by texting me: JOIN ${code}`,
+    ar: (code) => `أهلاً! بدأت ذاكرة بيتك المشتركة. لينضم آخرون من بيتك، يرسلون لي: JOIN ${code}`,
   },
   joined: {
     en: "You're in! You can now save things and find them together. Tell me where you put something, or ask me where it is. Send HELP for examples.",
@@ -70,9 +73,9 @@ const COPY = {
   },
   help: {
     en: (code) =>
-      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Fix a mistake: "move the scissors to the shed" or "undo".\n- To add someone from your home, they text me:\nJOIN ${code}\n- Say "forget everything" to wipe the memory (I'll ask first).`,
+      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- Say "forget everything" to wipe the memory (I'll ask first).`,
     ar: (code) =>
-      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- صحح خطأ: "انقل المقص إلى المخزن" أو "تراجع".\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
+      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
   },
   tryAgain: {
     en: "Sorry, I couldn't process that just now. Please try again in a moment.",
@@ -129,15 +132,89 @@ function pickLang(text, member) {
 
 const JOIN_RE = /^(?:join|انضمام|انضم)(?:[\s:]+(.*))?$/is;
 const CODE_SHAPE = /^[\p{L}]{2,20}(?:[\s_-]?\d{1,3})?$/u; // maple-42, maple 42, maple42, even a bare word
-const HELP_RE = /^(?:help|start|activate|menu|\?|مساعدة|ساعدني|ابدأ|ابدا)[\s.!؟?]*$/i;
-const YES_RE = /^(?:yes|yep|yeah|y|نعم|ايوه|أيوه|اي|آه)[\s.!؟?]*$/i;
-const NO_RE = /^(?:no|nope|n|cancel|لا|كلا|الغاء|إلغاء)[\s.!؟?]*$/i;
+export const HELP_RE = /^(?:help|start|activate|menu|\?|hilfe|ayuda|aide|ajuda|مساعدة|ساعدني|ابدأ|ابدا)[\s.!؟?]*$/i;
+
+// ---- deterministic word lists: greetings and the YES/NO of "forget everything" ----
+// No model is involved: the destructive confirmation and the first-contact welcome are plain word lists.
+
+/** Lowercase words of a message: punctuation and emoji gone, Arabic marks removed, alef forms unified. */
+function words(text) {
+  return String(text ?? '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/[^\p{L}\p{N}']+/gu, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean);
+}
+const wordSet = (list) => new Set(list.flatMap((entry) => words(entry).length ? [words(entry).join(' ')] : []));
+
+const GREETINGS = wordSet([
+  'hi', 'hello', 'hey', 'hiya', 'howdy', 'yo', 'good morning', 'good afternoon', 'good evening',
+  'hola', 'buenos dias', 'buenos días', 'buenas', 'buenas tardes', 'buenas noches',
+  'hallo', 'servus', 'moin', 'guten morgen', 'guten tag', 'guten abend', 'grüß gott',
+  'salut', 'bonjour', 'bonsoir', 'ciao', 'olá', 'ola', 'oi', 'bom dia', 'boa tarde', 'boa noite',
+  'привет', 'здравствуйте', 'merhaba', 'selam',
+  'مرحبا', 'مرحبتين', 'اهلا', 'اهلا وسهلا', 'اهلين', 'هلا', 'هلو', 'هاي', 'سلام',
+  'السلام عليكم', 'السلام عليكم ورحمة الله', 'السلام عليكم ورحمة الله وبركاته', 'صباح الخير', 'مساء الخير',
+]);
+const GREETING_TAIL = new Set([
+  'there', 'all', 'everyone', 'everybody', 'friend', 'alle', 'todos', 'todo', 'tout', 'le', 'monde', 'bot',
+  'بك', 'جميعا', 'يا', 'جماعة', 'صديقي',
+]);
+
+const WAVES = /[\u{1F44B}\u{1F91A}\u{270B}\u{1F590}\u{1F64B}]/u;
+
+/** True for a message that is only a greeting ("hi", "hola", "مرحبا", "hello there!", a wave emoji). */
+export function isGreeting(text) {
+  const w = words(text);
+  if (w.length === 0) return WAVES.test(String(text ?? '')); // emoji only: a wave is a greeting, nothing else is
+  if (w.length > 6) return false;
+  for (let n = w.length; n >= 1; n--) {
+    if (GREETINGS.has(w.slice(0, n).join(' ')) && w.slice(n).every((x) => GREETING_TAIL.has(x))) return true;
+  }
+  return false;
+}
+
+const YES_WORDS = wordSet([
+  'yes', 'yeah', 'yep', 'yup', 'yea', 'ya', 'y', 'sure', 'confirm', 'confirmed', 'absolutely', 'definitely',
+  'ja', 'jawohl', 'klar', 'gerne', 'sí', 'si', 'sì', 'claro', 'oui', 'ouais', 'sim', 'certo', 'да', 'ага',
+  'evet', 'tak', 'نعم', 'ايوه', 'ايوا', 'اي', 'ايه', 'اه', 'اكيد', 'طبعا', 'موافق', 'تاكيد',
+]);
+const YES_FILLER = new Set([
+  'please', 'pls', 'thanks', 'thank', 'you', 'do', 'it', 'delete', 'erase', 'wipe', 'everything', 'all', 'i', 'am', 'im',
+  "i'm", 'go', 'ahead', 'of', 'course', 'bitte', 'danke', 'löschen', 'loschen', 'alles', 'por', 'favor', 'gracias',
+  'borrar', 'todo', "s'il", 'vous', 'plait', 'plaît', 'merci', 'tout', 'supprimer', 'obrigado', 'obrigada', 'apagar',
+  'tudo', 'пожалуйста', 'спасибо', 'удалить', 'всё', 'все', 'من', 'فضلك', 'لو', 'سمحت', 'امسح', 'احذف', 'كل', 'شي',
+  'شيء', 'الكل', 'شكرا',
+]);
+const NO_WORDS = wordSet([
+  'no', 'nope', 'nah', 'n', 'cancel', 'stop', 'never', 'nein', 'nee', 'non', 'nie', 'нет', 'não', 'nao',
+  'hayır', 'hayir', 'yok', 'annuler', 'abbrechen', 'cancelar', 'cancela',
+  'لا', 'كلا', 'الغاء', 'الغي', 'الغيها', 'لاء',
+]);
+
+/** A yes in many languages: a yes word, then at most polite filler ("yes please", "ja bitte", "sí, por favor"). */
+export function isYes(text) {
+  const w = words(text);
+  if (w.length === 0 || w.length > 6 || !YES_WORDS.has(w[0])) return false;
+  return w.slice(1).every((x) => YES_WORDS.has(x) || YES_FILLER.has(x));
+}
+
+/** A no in many languages: it starts with a no word ("no", "nein danke", "لا"). */
+export function isNo(text) {
+  const w = words(text);
+  return w.length > 0 && w.length <= 8 && NO_WORDS.has(w[0]);
+}
 
 /**
  * Returns the typed code ('' if none) when the text is a JOIN command, else null.
  * Sentences such as "join the party" are not commands and go to the brain.
  */
-function parseJoin(text) {
+export function parseJoin(text) {
   const m = JOIN_RE.exec(text);
   if (!m) return null;
   const code = (m[1] ?? '').trim();
@@ -234,9 +311,20 @@ async function processMessage(msg, deps) {
   const text = String(msg.text || '').trim();
   const mediaParts = Array.isArray(msg.media) ? msg.media : [];
 
-  // 1. Unknown sender: a new home, a welcome and the invite code (or a direct JOIN).
-  let member = getMemberBySender(db, senderHash);
-  if (!member) return onboard(db, { msg, senderHash, text, hasMedia: mediaParts.length > 0, now });
+  // 1. Unknown sender. START, HELP, an empty message or JOIN get the fixed welcome (or join straight
+  //    away). Anything else gets a new home and is then answered like a message from a known member.
+  const known = getMemberBySender(db, senderHash);
+  if (known) return converse(msg, deps, { member: known, text, mediaParts, now });
+
+  const started = onboard(db, { msg, senderHash, text, hasMedia: mediaParts.length > 0, now });
+  if (started.reply) return started.reply;
+  const answer = await converse(msg, deps, { member: started.member, text, mediaParts, now });
+  return withWelcomeLine(answer, started.home.invite_code, pickLang(text, started.member));
+}
+
+/** The normal path for a member (known, or just created by onboard): commands first, then one brain call. */
+async function converse(msg, deps, { member, text, mediaParts, now }) {
+  const { db } = deps;
 
   if (msg.chatId && msg.chatId !== member.chat_id) {
     setMemberChat(db, member.id, msg.chatId);
@@ -249,14 +337,14 @@ async function processMessage(msg, deps) {
   let pending = getPending(db, member.id, now);
 
   if (pending?.kind === 'confirm_forget') {
-    if (YES_RE.test(text)) {
+    if (isYes(text)) {
       const paths = forgetAll(db, home.id);
       await deletePhotoFiles(paths, deps.dataDir);
       return reply(call(COPY.forgotten, lang));
     }
     clearPending(db, member.id); // NO, or any other message, cancels the question
     pending = null;
-    if (NO_RE.test(text)) return reply(call(COPY.forgetCancelled, lang));
+    if (isNo(text)) return reply(call(COPY.forgetCancelled, lang));
   }
 
   const joinCode = parseJoin(text);
@@ -368,22 +456,38 @@ async function processMessage(msg, deps) {
   return { parts, summary: value };
 }
 
-/** First message of an unknown sender: new home as owner, or straight into a home with JOIN <CODE>. */
+/**
+ * First message of an unknown sender: always a new home with this sender as owner.
+ * @returns {{reply: object} | {home: object, member: object}}
+ *   reply: START, HELP, an empty message or JOIN <CODE> (straight into that home) are answered here.
+ *   home and member: any other first message, which the caller answers through the normal path.
+ */
 function onboard(db, { msg, senderHash, text, hasMedia, now }) {
   const lang = pickLang(text, null);
   return transaction(db, () => {
     const { home, member } = createHomeFor(db, { senderHash, chatId: msg.chatId, lang, now });
     const code = parseJoin(text);
+    // START, HELP, an empty message or a plain greeting (any language) get the full welcome. With a photo
+    // attached the message is never "plain": it is answered, and the photo is saved or asked about.
+    const plainWelcome = !hasMedia && (!text || HELP_RE.test(text) || isGreeting(text));
+    if (code === null && !plainWelcome) return { home, member };
+
     let intro = '';
     if (code !== null) {
       const result = code ? joinHome(db, member, code, { now }) : { ok: false };
-      if (result.ok) return reply(call(COPY.joined, lang));
+      if (result.ok) return { reply: reply(call(COPY.joined, lang)) };
       intro = `${call(COPY.welcomeBadCode, lang)}\n\n`;
     }
-    let value = intro + call(COPY.welcome, lang, home.invite_code);
-    if (hasMedia) value += `\n\n${call(COPY.welcomePhoto, lang)}`;
-    return reply(value);
+    return { reply: reply(intro + call(COPY.welcome, lang, home.invite_code)) };
   });
+}
+
+/** Add the one-line welcome (with the JOIN code) after the answer, in the same text part. */
+function withWelcomeLine(answer, code, lang) {
+  const first = answer?.parts?.[0];
+  if (first?.type !== 'text' || first.value.includes(`JOIN ${code}`)) return answer; // HELP already shows the code
+  const value = `${first.value}\n\n${call(COPY.welcomeLine, lang, code)}`;
+  return { ...answer, parts: [{ ...first, value }, ...answer.parts.slice(1)], summary: value };
 }
 
 /**

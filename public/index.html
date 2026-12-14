@@ -3,17 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1e5a46">
 <title>Where'd We Put It? Your home's shared memory, by iMessage</title>
 <meta name="description" content="Text a photo of a box and where it lives. Anyone at home can ask later and get the place and the photo back. No app.">
+<link rel="icon" href="data:,">
 {{MS_TRACKER}}
 <style>
   :root {
-    --bg: #fbf7f1;
-    --ink: #1f2a2e;
-    --muted: #5b676b;
-    --accent: #0a7cff;
-    --card: #ffffff;
-    --line: #e7dfd3;
+    --bg: #fbf6ee;
+    --card: #fffdf9;
+    --ink: #1d2b27;
+    --muted: #56635e;
+    --line: #eadfce;
+    --pine: #1e5a46;
+    --berry: #a8232b;
+    --gold: #c8923a;
+    --sand: #efe7da;
+    --focus: #1b4fd6;
   }
   * { box-sizing: border-box; }
   body {
@@ -23,66 +29,287 @@
     color: var(--ink);
     line-height: 1.5;
   }
-  main { max-width: 560px; margin: 0 auto; padding: 48px 20px 64px; }
-  h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.02em; }
-  .lead { font-size: 1.1rem; color: var(--muted); margin: 0 0 28px; }
+  main { max-width: 960px; margin: 0 auto; padding: 22px 20px 56px; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .skip { position: absolute; left: 12px; top: -60px; background: #fff; color: var(--ink); padding: 8px 12px; border-radius: 8px; z-index: 5; }
+  .skip:focus { top: 8px; }
+
+  .lights { position: relative; display: flex; justify-content: space-between; padding: 0 4px; margin: 0 0 22px; }
+  .lights::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: var(--line); }
+  .lights i { position: relative; width: 10px; height: 14px; margin-top: 4px; border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%; background: var(--berry); }
+  .lights i:nth-child(4n+2) { background: var(--gold); }
+  .lights i:nth-child(4n+3) { background: var(--pine); }
+  .lights i:nth-child(4n) { background: #2f7ea1; }
+  @media (prefers-reduced-motion: no-preference) {
+    .lights i { animation: glow 3.2s ease-in-out infinite; }
+    .lights i:nth-child(3n+2) { animation-delay: -1s; }
+    .lights i:nth-child(3n) { animation-delay: -2.1s; }
+    @keyframes glow { 50% { opacity: 0.55; } }
+  }
+
+  .hero { max-width: 640px; }
+  h1 { font-size: clamp(2rem, 6.4vw, 2.8rem); line-height: 1.12; margin: 0 0 12px; letter-spacing: -0.02em; }
+  .lead { font-size: 1.1rem; color: var(--muted); margin: 0 0 24px; }
   .start {
     display: block;
+    width: 100%;
+    max-width: 380px;
     text-align: center;
-    background: var(--accent);
+    background: var(--berry);
     color: #fff;
     text-decoration: none;
-    font-weight: 600;
+    font-weight: 700;
     font-size: 1.15rem;
     padding: 16px 20px;
     border-radius: 14px;
-    box-shadow: 0 6px 18px rgba(10, 124, 255, 0.25);
+    box-shadow: 0 6px 18px rgba(168, 35, 43, 0.25);
   }
   .start:active { transform: translateY(1px); }
-  .note { font-size: 0.9rem; color: var(--muted); margin: 10px 0 36px; text-align: center; }
-  .chat {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 18px;
-    padding: 18px;
-    margin-bottom: 32px;
+  .note { font-size: 0.92rem; color: var(--muted); margin: 10px 0 30px; }
+
+  .cols { display: grid; gap: 18px; margin-bottom: 30px; }
+  @media (min-width: 860px) { .cols { grid-template-columns: 1.15fr 1fr; align-items: start; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px; min-width: 0; }
+  h2 { font-size: 1.2rem; margin: 0 0 4px; color: var(--pine); }
+  .sub { font-size: 0.92rem; color: var(--muted); margin: 0 0 12px; }
+
+  .log { height: 270px; overflow-y: auto; padding: 4px 8px 4px 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .b { max-width: 86%; padding: 9px 13px; border-radius: 18px; margin: 7px 0; font-size: 0.98rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .me { background: var(--pine); color: #fff; margin-left: auto; border-bottom-right-radius: 6px; }
+  .bot { background: var(--sand); color: var(--ink); border-bottom-left-radius: 6px; }
+  .err { border: 1px solid var(--berry); }
+  .typing { display: flex; gap: 5px; width: 62px; padding: 14px 15px; }
+  .typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  @media (prefers-reduced-motion: no-preference) {
+    .typing span { animation: dot 1.1s ease-in-out infinite; }
+    .typing span:nth-child(2) { animation-delay: 0.15s; }
+    .typing span:nth-child(3) { animation-delay: 0.3s; }
+    @keyframes dot { 50% { transform: translateY(-4px); opacity: 0.5; } }
   }
-  .bubble { max-width: 82%; padding: 9px 13px; border-radius: 18px; margin: 6px 0; font-size: 0.98rem; }
-  .me { background: var(--accent); color: #fff; margin-left: auto; border-bottom-right-radius: 6px; }
-  .bot { background: #e9e9eb; color: #111; border-bottom-left-radius: 6px; }
-  .who { font-size: 0.75rem; color: var(--muted); margin: 14px 0 0; }
-  h2 { font-size: 1.15rem; margin: 0 0 10px; }
-  ol { padding-left: 22px; margin: 0 0 28px; }
-  li { margin: 6px 0; }
-  footer { font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 18px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .chip { font: inherit; font-size: 0.9rem; background: #fff; color: var(--pine); border: 1px solid var(--pine); border-radius: 999px; padding: 8px 13px; min-height: 40px; cursor: pointer; }
+  .chip:hover { background: #eaf3ee; }
+  form { display: flex; gap: 8px; }
+  input[type="text"] { flex: 1; min-width: 0; font: inherit; font-size: 1rem; padding: 11px 14px; min-height: 46px; border: 1px solid #b9ad9a; border-radius: 12px; background: #fff; color: var(--ink); }
+  .send { font: inherit; font-weight: 700; background: var(--pine); color: #fff; border: 0; border-radius: 12px; padding: 0 20px; min-height: 46px; cursor: pointer; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; font-weight: 600; color: var(--berry); margin-left: 8px; vertical-align: middle; }
+  .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--berry); }
+  .live.off { color: var(--muted); }
+  .live.off i { background: #a79c8b; }
+  @media (prefers-reduced-motion: no-preference) { .live:not(.off) i { animation: glow 1.6s ease-in-out infinite; } }
+  .mirror { list-style: none; margin: 0; padding: 0; }
+  .mirror li { margin: 10px 0; display: flex; flex-direction: column; }
+  .mirror li.in { align-items: flex-end; }
+  .mirror li.out { align-items: flex-start; }
+  .cap { font-size: 0.75rem; color: var(--muted); margin: 0 6px 2px; }
+  .empty { margin: 6px 0 0; padding: 14px; border: 1px dashed #c9bda9; border-radius: 12px; color: var(--muted); font-size: 0.94rem; }
+
+  .how { max-width: 640px; }
+  ol.steps { padding-left: 22px; margin: 6px 0 26px; }
+  ol.steps li { margin: 8px 0; }
+  footer { max-width: 640px; font-size: 0.86rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 16px; }
 </style>
 </head>
 <body>
+<a class="skip" href="#try">Skip to the live demo</a>
 <main>
-  <h1>Where'd we put the tree lights?</h1>
-  <p class="lead">Your home's shared memory, inside iMessage. Text a photo of a box and where it lives. Later, anyone at home just asks, and gets the place and the photo back.</p>
+  <header class="hero">
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <h1>Where'd we put the tree lights?</h1>
+    <p class="lead">Your home's shared memory, inside iMessage. Text a photo of a box and where it lives. Later, anyone at home just asks, and gets the place and the photo back.</p>
 
-  <a class="start" href="sms:{{LINQ_NUMBER}}?&amp;body=START">Text START to begin</a>
-  <p class="note">Opens Messages on your iPhone. Works with iMessage, no app and no sign-up.</p>
+    <a class="start" href="sms:{{LINQ_NUMBER}}?&body=START">Text START to begin</a>
+    <p class="note">Opens Messages on your iPhone. No app, no sign-up.<span id="numline"> On a computer? Text anything to <strong id="num">{{LINQ_NUMBER}}</strong> from your phone, or try it right below.</span></p>
+  </header>
 
-  <div class="chat" aria-label="Example conversation">
-    <div class="bubble me">📷 Christmas lights, blue box, top shelf in the garage</div>
-    <div class="bubble bot">Saved: tree lights, blue box, garage top shelf.</div>
-    <p class="who">Three weeks later, someone else at home:</p>
-    <div class="bubble me">where are the tree lights?</div>
-    <div class="bubble bot">Garage, top shelf, blue box. Here's the photo from when it was put away. 📷</div>
+  <div class="cols">
+    <section class="card" id="try" aria-labelledby="try-h">
+      <h2 id="try-h">Try it here</h2>
+      <p class="sub">A sample home with a few things already saved. Ask in any language, or tell me where you put something.</p>
+      <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation with the bot">
+        <div class="b bot">Hi! This sample home has a few things saved. Ask me where something is, or tell me where you put something.</div>
+      </div>
+      <div class="chips" role="group" aria-label="Suggestions">
+        <button type="button" class="chip">Where are the Christmas lights?</button>
+        <button type="button" class="chip">The drill is now in the garage</button>
+        <button type="button" class="chip">¿Dónde están los pasaportes?</button>
+      </div>
+      <form id="form" autocomplete="off">
+        <label class="sr" for="msg">Your message</label>
+        <input id="msg" type="text" maxlength="500" placeholder="Ask or tell me something" enterkeyhint="send">
+        <button id="send" class="send" type="submit">Send</button>
+      </form>
+    </section>
+
+    <section class="card" aria-labelledby="live-h">
+      <h2 id="live-h">Live from iMessage <span class="live" id="state"><i></i><span id="statetext">live</span></span></h2>
+      <p class="sub">The last 5 real messages, with phone numbers and e-mails hidden. Updates every 5 seconds.</p>
+      <ul id="mirror" class="mirror" aria-label="Last 5 messages"></ul>
+      <p id="empty" class="empty">Nothing here yet. Text the number above and watch your message appear.</p>
+    </section>
   </div>
 
-  <h2>How it works</h2>
-  <ol>
-    <li>Tap the button and send START.</li>
-    <li>Snap a photo of a box or a shelf and say where it is, in any language.</li>
-    <li>Ask anytime: "where's the drill?", "¿dónde están los adornos?", "وين أغراض العيد؟"</li>
-  </ol>
+  <section class="how" aria-labelledby="how-h">
+    <h2 id="how-h">How it works</h2>
+    <ol class="steps">
+      <li>Tap the button and send the message that is ready for you. That's the whole setup, any first message works.</li>
+      <li>Snap a photo of a box or a shelf and say where it is, in any language.</li>
+      <li>Ask anytime: "where's the drill?", "¿dónde están los adornos?", "<bdi lang="ar">وين أغراض العيد؟</bdi>"</li>
+    </ol>
+  </section>
 
   <footer>
-    Your photos and messages are used only to answer your household. Phone numbers are never shown on this page or in our logs.
+    Your photos and messages are used only to answer your household. Phone numbers are never shown on this page or in our logs. The web tester runs on a sample home that is deleted after 24 hours.
   </footer>
 </main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const log = $('log'), input = $('msg'), send = $('send'), form = $('form');
+  const chips = document.querySelectorAll('.chip');
+
+  if (!$('num').textContent.trim()) $('numline').hidden = true;
+
+  // ---- one random session per browser, so the sample home is yours ----
+  const SESSION_RE = /^[A-Za-z0-9_-]{8,40}$/;
+  const newSession = () => 's' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, '0')).join('');
+  let session = null;
+  try {
+    session = localStorage.getItem('wwpi_session');
+    if (!SESSION_RE.test(session || '')) {
+      session = newSession();
+      localStorage.setItem('wwpi_session', session);
+    }
+  } catch (e) {
+    session = session || newSession();
+  }
+
+  // ---- web tester ----
+  let busy = false;
+  const setBusy = (v) => {
+    busy = v;
+    send.disabled = v;
+    chips.forEach((c) => (c.disabled = v));
+    log.setAttribute('aria-busy', String(v));
+  };
+  const bubble = (cls, text) => {
+    const d = document.createElement('div');
+    d.className = 'b ' + cls;
+    d.textContent = text;
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  };
+  const typing = () => {
+    const d = document.createElement('div');
+    d.className = 'b bot typing';
+    d.setAttribute('aria-label', 'Typing');
+    for (let i = 0; i < 3; i++) d.appendChild(document.createElement('span'));
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  };
+
+  function ask(raw) {
+    const text = (raw || '').trim();
+    if (!text || busy) return;
+    bubble('me', text);
+    input.value = '';
+    setBusy(true);
+    const wait = typing();
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 25000);
+    fetch('/api/brain', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, session }),
+      signal: ctl.signal,
+    })
+      .then((res) => {
+        if (res.status === 404) throw { friendly: 'The web tester is switched off right now. Text the number above to try the real thing.' };
+        if (res.status === 429) throw { friendly: "That's a lot of messages for now. Give it a minute and try again." };
+        if (!res.ok) throw {};
+        return res.json();
+      })
+      .then((data) => {
+        wait.remove();
+        bubble('bot', data && data.reply ? data.reply : 'I have nothing to add to that. Try asking where something is.');
+      })
+      .catch((err) => {
+        wait.remove();
+        bubble('bot err', (err && err.friendly) || 'Something went wrong. Please try again in a moment.');
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        setBusy(false);
+      });
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    ask(input.value);
+    input.focus();
+  });
+  chips.forEach((c) => c.addEventListener('click', () => ask(c.textContent)));
+
+  // ---- live mirror of the last 5 redacted turns ----
+  const mirror = $('mirror'), empty = $('empty'), state = $('state'), stateText = $('statetext');
+  let turns = [];
+
+  const ago = (iso) => {
+    const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
+    if (!Number.isFinite(s)) return '';
+    if (s < 5) return 'just now';
+    if (s < 60) return s + ' s ago';
+    const m = Math.round(s / 60);
+    if (m < 60) return m + ' min ago';
+    const h = Math.round(m / 60);
+    return h < 24 ? h + ' h ago' : Math.round(h / 24) + ' d ago';
+  };
+
+  function paint() {
+    mirror.textContent = '';
+    empty.hidden = turns.length > 0;
+    for (const t of turns.slice().reverse()) {
+      const li = document.createElement('li');
+      li.className = t.direction === 'out' ? 'out' : 'in';
+      const cap = document.createElement('span');
+      cap.className = 'cap';
+      cap.textContent = (t.direction === 'out' ? 'Bot' : String(t.who || 'someone').slice(0, 8)) + ' · ' + ago(t.at);
+      const b = document.createElement('div');
+      b.className = 'b ' + (t.direction === 'out' ? 'bot' : 'me');
+      const photo = t.media > 0 ? '📷' : '';
+      b.textContent = [photo, t.text].filter(Boolean).join(' ') || '…';
+      li.append(cap, b);
+      mirror.appendChild(li);
+    }
+  }
+
+  function setState(ok) {
+    state.classList.toggle('off', !ok);
+    stateText.textContent = ok ? 'live' : 'reconnecting';
+  }
+
+  function poll() {
+    if (document.hidden) return;
+    fetch('/api/turns', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => {
+        turns = Array.isArray(d && d.turns) ? d.turns.slice(0, 5) : [];
+        setState(true);
+        paint();
+      })
+      .catch(() => setState(false));
+  }
+  setInterval(poll, 5000);
+  document.addEventListener('visibilitychange', poll);
+  poll();
+})();
+</script>
 </body>
 </html>
