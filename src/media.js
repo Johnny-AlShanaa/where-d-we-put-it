@@ -1,0 +1,299 @@
+// Media module: photos in (download from Linq, store privately) and out (Linq attachment upload).
+//
+// What the Linq docs say (read 2026-12-14):
+//
+// Pre-upload an attachment
+//   POST https://api.linqapp.com/api/partner/v3/attachments, Bearer API key, JSON body
+//   { filename, content_type, size_bytes }. size_bytes max 104857600 (100 MB). content_type is an
+//   enum: image/jpeg, png, gif, heic, heif, tiff, bmp, webp, ... plus video, audio and documents.
+//   (The prose says WebP is unsupported while the enum lists image/webp: unresolved, see report.)
+//   Response: { attachment_id, upload_url, download_url, http_method: 'PUT', expires_at, required_headers }.
+//   upload_url is presigned and valid 15 minutes (expires_at is that moment, not the attachment's).
+//   Then PUT the raw bytes (no JSON, no multipart) to upload_url with required_headers exactly as
+//   returned (typically Content-Type and Content-Length); the body must be exactly size_bytes long.
+//   Docs: https://docs.linqapp.com/channel/imessage/api/resources/attachments/methods/create/index.md
+//         https://docs.linqapp.com/channel/imessage/guides/messaging/attachments/index.md
+//
+// Send a pre-uploaded file
+//   Message part { type: 'media', attachment_id }. MIME type is inferred server side. Pre-uploaded
+//   attachments are exempt from the 40-parts cap of public-URL media (100 parts per message overall).
+//   A send right after the upload can fail with error 2007 "attachment not ready" (HTTP 404):
+//   wait a few seconds and retry.
+//   Docs: https://docs.linqapp.com/channel/imessage/guides/messaging/sending-messages/index.md
+//         https://docs.linqapp.com/channel/imessage/error/codes/2xxx/2007/index.md
+//
+// How long an attachment_id stays valid
+//   Default (persistent tier): until DELETE /v3/attachments/{id}; it never expires on its own.
+//   Ephemeral tier (opt in through Linq support): bytes removed about 24 to 48 hours after upload.
+//   We cannot see which tier the account is on, so the cache below assumes the shorter case.
+//
+// Inbound media
+//   A media part carries id, url, mime_type, size_bytes, filename. The url points to cdn.linqapp.com.
+//   Persistent tier: long-lived URL that does not expire. Ephemeral tier: pre-signed URL with a
+//   15 minute TTL (fresh one via GET /v3/attachments/{id}). Zero-day-retention lines: single use,
+//   a second download gives 404 (code 2003). So the "about 24 h" belief is wrong in both directions.
+//   The docs do NOT say whether the CDN download needs an Authorization header; the 2026-02-03
+//   webhook examples show a ?signature= query on the url, which suggests none. We download without
+//   the key first, and retry once with the Bearer key only on 401/403 and only for cdn.linqapp.com.
+//   iMessage HEIC, HEIF and TIFF arrive already converted to JPEG, so HEIC should be rare inbound.
+//   Docs: https://docs.linqapp.com/channel/imessage/guides/messaging/attachments/index.md
+//         https://docs.linqapp.com/channel/imessage/guides/platform/zero-day-retention/index.md
+//         https://docs.linqapp.com/channel/imessage/guides/webhooks/events/index.md
+//
+// Photos are private: files live under DATA_DIR/photos and we never build a public URL for them.
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { uploadAttachment } from './linq.js';
+
+export const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024;
+export const DOWNLOAD_TIMEOUT_MS = 15_000;
+// Cached attachment ids are trusted for 20 h (ephemeral tier removes bytes after 24 h at the earliest)
+// and are not reused in the last 10 minutes of that window.
+export const UPLOAD_TTL_MS = 20 * 60 * 60 * 1000;
+export const UPLOAD_SAFETY_MS = 10 * 60 * 1000;
+
+const MODEL_MIMES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+
+const TYPES = {
+  jpeg: { mime: 'image/jpeg', ext: 'jpg', isImage: true },
+  png: { mime: 'image/png', ext: 'png', isImage: true },
+  gif: { mime: 'image/gif', ext: 'gif', isImage: true },
+  webp: { mime: 'image/webp', ext: 'webp', isImage: true },
+  heic: { mime: 'image/heic', ext: 'heic', isImage: true },
+  heif: { mime: 'image/heif', ext: 'heif', isImage: true },
+  unknown: { mime: 'application/octet-stream', ext: 'bin', isImage: false },
+};
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs']);
+const HEIF_BRANDS = new Set(['mif1', 'msf1', 'heif']);
+const AVIF_BRANDS = new Set(['avif', 'avis']);
+
+// Errors carry a string `code` (NOT_FOUND, NEEDS_CONVERSION, TOO_LARGE, TIMEOUT, DOWNLOAD_FAILED, ...).
+class MediaError extends Error {
+  constructor(code, message, cause) {
+    super(message, cause ? { cause } : undefined);
+    this.name = 'MediaError';
+    this.code = code;
+  }
+}
+
+function fail(code, message, cause) {
+  return new MediaError(code, message, cause);
+}
+
+/**
+ * Detect the real file type from magic bytes (the mime type a sender claims is never trusted).
+ * @param {Buffer} buf
+ * @returns {{mime: string, ext: string, isImage: boolean}}
+ */
+export function detectType(buf) {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return TYPES.jpeg;
+  if (buf.length >= 8 && buf.subarray(0, 8).equals(PNG_SIGNATURE)) return TYPES.png;
+  if (buf.length >= 6) {
+    const sig = buf.toString('latin1', 0, 6);
+    if (sig === 'GIF87a' || sig === 'GIF89a') return TYPES.gif;
+  }
+  if (buf.length >= 12) {
+    if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return TYPES.webp;
+    if (buf.toString('latin1', 4, 8) === 'ftyp') {
+      const boxSize = buf.readUInt32BE(0);
+      const end = Math.min(buf.length, boxSize >= 16 ? boxSize : 64, 256);
+      const brands = [buf.toString('latin1', 8, 12)];
+      for (let i = 16; i + 4 <= end; i += 4) brands.push(buf.toString('latin1', i, i + 4));
+      if (brands.some((b) => HEIC_BRANDS.has(b))) return TYPES.heic;
+      if (brands.some((b) => AVIF_BRANDS.has(b))) return TYPES.unknown;
+      if (brands.some((b) => HEIF_BRANDS.has(b))) return TYPES.heif;
+    }
+  }
+  return TYPES.unknown;
+}
+
+function isLinqCdn(url) {
+  return url.hostname === 'cdn.linqapp.com';
+}
+
+async function readCapped(res, maxBytes) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const whole = Buffer.from(await res.arrayBuffer());
+    if (whole.length > maxBytes) throw fail('TOO_LARGE', `download is larger than ${maxBytes} bytes`);
+    return whole;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw fail('TOO_LARGE', `download is larger than ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function download(rawUrl, { timeoutMs, maxBytes }) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw fail('BAD_URL', 'media part has no valid url');
+  }
+  if (url.protocol !== 'https:') throw fail('BAD_URL', 'media url must be https');
+
+  // Error messages carry the host only: media urls can hold signed query strings.
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    let res = await fetch(url, { headers: { Accept: '*/*' }, signal });
+    if ((res.status === 401 || res.status === 403) && isLinqCdn(url) && process.env.LINQ_API_KEY) {
+      await res.body?.cancel?.().catch(() => {});
+      res = await fetch(url, { headers: { Accept: '*/*', Authorization: `Bearer ${process.env.LINQ_API_KEY}` }, signal });
+    }
+    if (!res.ok) {
+      await res.body?.cancel?.().catch(() => {});
+      throw fail('DOWNLOAD_FAILED', `download from ${url.host} -> HTTP ${res.status}`);
+    }
+    const declared = Number(res.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await res.body?.cancel?.().catch(() => {});
+      throw fail('TOO_LARGE', `download is ${declared} bytes, limit ${maxBytes}`);
+    }
+    const buf = await readCapped(res, maxBytes);
+    if (buf.length === 0) throw fail('DOWNLOAD_FAILED', `download from ${url.host} was empty`);
+    return buf;
+  } catch (err) {
+    if (err instanceof MediaError) throw err;
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') {
+      throw fail('TIMEOUT', `download from ${url.host} timed out after ${timeoutMs} ms`, err);
+    }
+    throw fail('DOWNLOAD_FAILED', `download from ${url.host} failed: ${err.message}`, err);
+  }
+}
+
+/**
+ * Download an inbound media part and store it privately.
+ * Does not touch the photos table: the caller inserts the row from the returned fields.
+ * Non-image files are stored too (isImage false); the caller may remove them with discardSaved.
+ * @param {{id?: string, url: string, mime?: string, size?: number, filename?: string}} part from linq.parseInbound
+ * @param {{db?: unknown, homeId: string, dataDir: string, timeoutMs?: number, maxBytes?: number}} opts
+ * @returns {Promise<{photoId: string, path: string, mime: string, size: number, isImage: boolean}>}
+ */
+export async function saveInbound(part, { homeId, dataDir, timeoutMs = DOWNLOAD_TIMEOUT_MS, maxBytes = MAX_DOWNLOAD_BYTES } = {}) {
+  if (!part?.url) throw fail('BAD_URL', 'media part has no url');
+  if (!dataDir) throw new Error('saveInbound: dataDir is required');
+  if (typeof homeId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(homeId)) throw fail('BAD_HOME', 'saveInbound: invalid homeId');
+  if (Number.isFinite(part.size) && part.size > maxBytes) {
+    throw fail('TOO_LARGE', `media part reports ${part.size} bytes, limit ${maxBytes}`);
+  }
+
+  const buf = await download(part.url, { timeoutMs, maxBytes });
+  const type = detectType(buf);
+
+  const photoId = crypto.randomUUID();
+  const dir = path.resolve(dataDir, 'photos', homeId);
+  const finalPath = path.join(dir, `${photoId}.${type.ext}`);
+  const tmpPath = `${finalPath}.${crypto.randomUUID()}.tmp`;
+  await fs.mkdir(dir, { recursive: true });
+  try {
+    await fs.writeFile(tmpPath, buf, { flag: 'wx', mode: 0o600 });
+    await fs.rename(tmpPath, finalPath);
+  } catch (err) {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
+  return { photoId, path: finalPath, mime: type.mime, size: buf.length, isImage: type.isImage };
+}
+
+/** Remove a file written by saveInbound that the caller decided not to keep. */
+export async function discardSaved(saved) {
+  if (saved?.path) await fs.rm(saved.path, { force: true });
+}
+
+function getPhotoRow(db, photoId) {
+  const row = db.prepare('SELECT id, home_id, path, mime, size FROM photos WHERE id = ?').get(photoId);
+  if (!row) throw fail('NOT_FOUND', `photo ${photoId} not found`);
+  return row;
+}
+
+async function readPhotoFile(row) {
+  try {
+    return await fs.readFile(row.path);
+  } catch (err) {
+    if (err.code === 'ENOENT') throw fail('NOT_FOUND', `file of photo ${row.id} is missing`, err);
+    throw err;
+  }
+}
+
+/**
+ * Read a stored photo in a format the model accepts (jpeg, png, webp, gif).
+ * HEIC and HEIF throw an Error with code 'NEEDS_CONVERSION'; a missing row or file throws 'NOT_FOUND'.
+ * @returns {Promise<{data: Buffer, mime: string}>}
+ */
+export async function loadForModel(photoId, { db }) {
+  const row = getPhotoRow(db, photoId);
+  const data = await readPhotoFile(row);
+  const sniffed = detectType(data);
+  if (sniffed === TYPES.heic || sniffed === TYPES.heif) {
+    throw fail('NEEDS_CONVERSION', `photo ${photoId} is ${sniffed.mime}, conversion not implemented`);
+  }
+  if (MODEL_MIMES.has(sniffed.mime)) return { data, mime: sniffed.mime };
+  // Bytes with no known signature: fall back to the type recorded at save time.
+  if (MODEL_MIMES.has(row.mime)) return { data, mime: row.mime };
+  throw fail('UNSUPPORTED_TYPE', `photo ${photoId} is not an image the model accepts`);
+}
+
+const cacheReady = new WeakSet();
+const inFlight = new WeakMap();
+
+function ensureCacheTable(db) {
+  if (cacheReady.has(db)) return;
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS photo_uploads (photo_id TEXT PRIMARY KEY, attachment_id TEXT, expires_at INTEGER)',
+  );
+  cacheReady.add(db);
+}
+
+/**
+ * Turn a stored photo into a Linq media part. The file is uploaded once and the attachment id is
+ * cached in photo_uploads (expires_at in epoch ms) until shortly before it may expire.
+ * @param {string} photoId
+ * @param {{db: import('node:sqlite').DatabaseSync, now?: number, ttlMs?: number}} opts
+ * @returns {Promise<{type: 'media', attachment_id: string}>}
+ */
+export async function toOutboundPart(photoId, { db, now = Date.now(), ttlMs = UPLOAD_TTL_MS }) {
+  const row = getPhotoRow(db, photoId);
+  ensureCacheTable(db);
+
+  const cached = db.prepare('SELECT attachment_id, expires_at FROM photo_uploads WHERE photo_id = ?').get(photoId);
+  if (cached?.attachment_id && cached.expires_at > now + UPLOAD_SAFETY_MS) {
+    return { type: 'media', attachment_id: cached.attachment_id };
+  }
+
+  let pending = inFlight.get(db);
+  if (!pending) inFlight.set(db, (pending = new Map()));
+  let upload = pending.get(photoId);
+  if (!upload) {
+    upload = (async () => {
+      const data = await readPhotoFile(row);
+      const sniffed = detectType(data);
+      const contentType = sniffed.isImage ? sniffed.mime : row.mime || sniffed.mime;
+      const { attachmentId } = await uploadAttachment({
+        filename: `${photoId}${path.extname(row.path)}`,
+        contentType,
+        data,
+      });
+      db.prepare('INSERT OR REPLACE INTO photo_uploads (photo_id, attachment_id, expires_at) VALUES (?, ?, ?)').run(
+        photoId,
+        attachmentId,
+        now + ttlMs,
+      );
+      return attachmentId;
+    })().finally(() => pending.delete(photoId));
+    pending.set(photoId, upload);
+  }
+  return { type: 'media', attachment_id: await upload };
+}

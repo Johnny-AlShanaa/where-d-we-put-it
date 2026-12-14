@@ -94,3 +94,38 @@ export function parseInbound(event) {
       .map((p) => ({ id: p.id, url: p.url, mime: p.mime_type, size: p.size_bytes, filename: p.filename })),
   };
 }
+
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+
+/**
+ * Pre-upload a file so it can be sent as {type:'media', attachment_id}.
+ * Step 1: POST /attachments {filename, content_type, size_bytes} -> upload_url + required_headers.
+ * Step 2: PUT the raw bytes to upload_url with required_headers exactly as returned.
+ * The upload URL is presigned: no Authorization header is sent to it.
+ * @param {{filename: string, contentType: string, data: Buffer|Uint8Array}} file
+ * @returns {Promise<{attachmentId: string, downloadUrl: string|null}>}
+ */
+export async function uploadAttachment({ filename, contentType, data }) {
+  if (!filename || !contentType) throw new Error('uploadAttachment: filename and contentType are required');
+  if (!(data instanceof Uint8Array) || data.length === 0) throw new Error('uploadAttachment: data must be a non-empty Buffer');
+  if (data.length > MAX_UPLOAD_BYTES) throw new Error('uploadAttachment: file is larger than 100 MB');
+
+  const slot = await linqFetch('POST', '/attachments', {
+    filename,
+    content_type: contentType,
+    size_bytes: data.length,
+  });
+  if (!slot?.attachment_id || !slot?.upload_url) throw new Error('Linq POST /attachments: response has no attachment_id or upload_url');
+
+  const res = await fetch(slot.upload_url, {
+    method: slot.http_method || 'PUT',
+    headers: slot.required_headers ?? { 'Content-Type': contentType },
+    body: data,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Linq attachment upload -> ${res.status}: ${text.slice(0, 200)}`);
+  }
+  return { attachmentId: slot.attachment_id, downloadUrl: slot.download_url ?? null };
+}
