@@ -41,6 +41,7 @@ function setup({ replyText = 'Saved in the garage. Call 415 555 0123 if lost.', 
     ping: (sender) => pings.push(sender),
     log: (line) => logs.push(line),
     now: () => clock.t,
+    coalesceMs: 0, // these tests are about logging, not about waiting for more parts (see inbound-coalesce.test.mjs)
   });
   return { processInbound, logs, recorded, pings, clock, calls };
 }

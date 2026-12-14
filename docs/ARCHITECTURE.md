@@ -11,6 +11,7 @@ Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
              -> src/linq.js sendToChat(chatId, parts)
 ```
 
+- A photo with a caption arrives as two `message.received` events about a second apart, in either order. `inbound.js` buffers the parts per chat and sender and merges them into one message (text joined with a line break, photos concatenated, ids from the first part) once no part has come for `COALESCE_MS` (default 2000), or `COALESCE_MAX_MS` (default 5000) after the first part at the latest; 0 turns the waiting off. One chat is handled one turn at a time (the next batch waits until the previous reply is sent, so replies keep their order); chats do not wait for each other. A group chat is never buffered.
 - Linq waits 10 s for the 200 and delivers at least once: server.js already dedupes by event id.
 - The whole reply must reach the user in under 15 s. Brain timeout: 10 s.
 - Linq rule: no two text parts in a row. Agent replies are one text part, then 0 to 3 media parts.
@@ -30,7 +31,7 @@ Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
 | `src/agent.js` | core | orchestrator: commands, calls brain, runs actions, builds reply parts |
 | `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` only when `DEMO_API=1`, `GET /brand/*` from `public/brand` only, the base URL for the page's share tags (`PUBLIC_URL`) |
 | `src/brand.js` | core | the `/brand/` file rules (`brandFilePath`, `serveBrand`) and the sanitized base URL (`safeBaseUrl`, `publicBaseUrl`) |
-| `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log) and the safe log lines |
+| `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log), the per chat buffer that merges parts, the one turn at a time queue per chat, and the safe log lines |
 | `src/demo.js` | core | the web sandbox behind `POST /api/brain`: its own in-memory homes, sample items, cleanup |
 | `src/deliver.js` | core | sends a reply; if it fails with photos, sends the text part alone once |
 | `src/demo-guard.js` | core | `DEMO_API` switch and in-memory rate limits (20 per IP per 10 min, 30 per web session per UTC day, 300 per UTC day) |

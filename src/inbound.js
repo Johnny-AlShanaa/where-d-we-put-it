@@ -5,12 +5,37 @@
 // count and, for the answer, the total milliseconds from webhook receipt until the send finished.
 // Never the text itself, never a phone number. The redacted text goes only to the turns mirror in
 // the database (logTurn), which GET /api/turns serves.
+//
+// A photo with a caption reaches us as two webhook events about a second apart, in either order.
+// So a message is not handled at once: it waits in a small buffer per chat and sender, and the parts
+// that arrive close together are merged into one message (text joined, photos collected). After
+// that, one chat is handled one turn at a time, so replies keep their order and a later turn sees
+// what the earlier one saved.
 import { parseInbound } from './linq.js';
 import { logTurn } from './store.js';
 import { pseudonym, redact } from './privacy.js';
 import { pingTelemetry } from './telemetry.js';
 import { handleInbound } from './agent.js';
 import { deliverReply } from './deliver.js';
+
+/** Quiet time after the last part before the batch is handled. */
+export const DEFAULT_COALESCE_MS = 2000;
+/** The longest a batch may wait, counted from its first part, however many parts keep coming. */
+export const DEFAULT_COALESCE_MAX_MS = 5000;
+
+/**
+ * A wait time in milliseconds from an env value or an option: a whole number of 0 or more, else the
+ * fallback. 0 is valid and means no waiting.
+ * @param {unknown} value
+ * @param {number} fallback
+ * @returns {number}
+ */
+export function parseWaitMs(value, fallback) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+  if (typeof value !== 'string') return fallback;
+  const text = value.trim();
+  return /^\d{1,9}$/.test(text) ? Number(text) : fallback;
+}
 
 /**
  * A failure as one safe log phrase. An error answered by another service (it has a status) may quote
@@ -30,10 +55,33 @@ export function turnLine({ who, direction, text = '', media = 0, ms }) {
 }
 
 /**
+ * Merge the parts of one batch into the single message the agent sees: text parts joined with a
+ * line break in arrival order (empty ones skipped), photos in arrival order, and eventId, chatId,
+ * sender, service and isGroup from the first part. One part is returned as it is.
+ * @param {object[]} parts parsed messages (see parseInbound), at least one
+ */
+export function mergeParts(parts) {
+  const [first] = parts;
+  if (parts.length === 1) return first;
+  return {
+    ...first,
+    text: parts.map((p) => p.text).filter(Boolean).join('\n'),
+    media: parts.flatMap((p) => p.media ?? []),
+  };
+}
+
+/**
  * @param {{agentDeps: object, handle?: Function, deliver?: Function, record?: Function,
- *          ping?: Function, log?: (line: string) => void, now?: () => number}} opts
- *   Everything but agentDeps is injectable for tests.
+ *          ping?: Function, log?: (line: string) => void, now?: () => number,
+ *          coalesceMs?: number, coalesceMaxMs?: number,
+ *          setTimer?: (fn: () => void, ms: number) => unknown, clearTimer?: (timer: unknown) => void}} opts
+ *   Everything but agentDeps is injectable for tests. `coalesceMs` and `coalesceMaxMs` default to the
+ *   env values COALESCE_MS (2000) and COALESCE_MAX_MS (5000); an invalid or negative value falls back
+ *   to the default, 0 means no waiting. `setTimer` and `clearTimer` default to setTimeout and clearTimeout.
  * @returns {(event: object, receivedAt?: number) => Promise<void>}
+ *   The returned function resolves when the batch the event belongs to has been handled and answered.
+ *   If that fails, the promise of the batch's first event rejects (the caller logs it once); the
+ *   other events of the same batch just resolve when it is over.
  */
 export function createInboundProcessor({
   agentDeps,
@@ -43,7 +91,56 @@ export function createInboundProcessor({
   ping = pingTelemetry,
   log = console.log,
   now = Date.now,
+  coalesceMs = process.env.COALESCE_MS,
+  coalesceMaxMs = process.env.COALESCE_MAX_MS,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
 }) {
+  const quietMs = parseWaitMs(coalesceMs, DEFAULT_COALESCE_MS);
+  const maxMs = parseWaitMs(coalesceMaxMs, DEFAULT_COALESCE_MAX_MS);
+
+  /** Open buffers by `chatId + sender`: parts still waiting for more. */
+  const buffers = new Map();
+  /** The last batch of each chat that has not finished yet, so the next one can wait for it. */
+  const tails = new Map();
+
+  /** Handle one merged batch: the agent, then the send, then the outbound log lines. */
+  async function runBatch(msg, firstReceivedAt) {
+    const who = pseudonym(msg.sender);
+    const reply = await handle(msg, agentDeps);
+    if (!reply) return;
+    // If the photos make the send fail, the text goes out alone: the answer is never lost.
+    const { mediaSent } = await deliver(msg.chatId, reply.parts);
+    record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
+    log(turnLine({ who, direction: 'out', text: reply.summary, media: mediaSent, ms: now() - firstReceivedAt }));
+  }
+
+  /** Queue a batch behind the unfinished one of the same chat. Different chats never wait for each other. */
+  function enqueue(chatId, msg, firstReceivedAt) {
+    const run = (tails.get(chatId) ?? Promise.resolve()).then(() => runBatch(msg, firstReceivedAt));
+    // The queue only waits for the batch to end, whatever the outcome: an error must not block the chat.
+    const tail = run.then(
+      () => {},
+      () => {},
+    );
+    tails.set(chatId, tail);
+    tail.then(() => {
+      if (tails.get(chatId) === tail) tails.delete(chatId);
+    });
+    return run;
+  }
+
+  /** Close a buffer: stop its timers, merge its parts and queue the result. */
+  function flush(key) {
+    const batch = buffers.get(key);
+    if (!batch) return;
+    buffers.delete(key);
+    clearTimer(batch.quietTimer);
+    clearTimer(batch.maxTimer);
+    const msg = mergeParts(batch.parts);
+    enqueue(msg.chatId, msg, batch.firstReceivedAt).then(batch.done.resolve, batch.done.reject);
+  }
+
   return async function processInbound(event, receivedAt = now()) {
     const msg = parseInbound(event);
     if (!msg.chatId || !msg.sender) return;
@@ -54,11 +151,23 @@ export function createInboundProcessor({
 
     if (msg.isGroup) return; // group chats come later
 
-    const reply = await handle(msg, agentDeps);
-    if (!reply) return;
-    // If the photos make the send fail, the text goes out alone: the answer is never lost.
-    const { mediaSent } = await deliver(msg.chatId, reply.parts);
-    record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
-    log(turnLine({ who, direction: 'out', text: reply.summary, media: mediaSent, ms: now() - receivedAt }));
+    // No waiting: handle it now (still one turn at a time per chat).
+    if (quietMs === 0 || maxMs === 0) return enqueue(msg.chatId, msg, receivedAt);
+
+    const key = `${msg.chatId}\u0000${msg.sender}`;
+    let batch = buffers.get(key);
+    const isFirst = !batch;
+    if (isFirst) {
+      batch = { parts: [], firstReceivedAt: receivedAt, quietTimer: undefined, maxTimer: undefined, done: Promise.withResolvers() };
+      batch.maxTimer = setTimer(() => flush(key), maxMs);
+      buffers.set(key, batch);
+    } else {
+      clearTimer(batch.quietTimer);
+    }
+    batch.parts.push(msg);
+    batch.quietTimer = setTimer(() => flush(key), quietMs);
+
+    // The first event owns the outcome (so a failure is reported once), the others just wait for the end.
+    return isFirst ? batch.done.promise : batch.done.promise.then(() => {}, () => {});
   };
 }
