@@ -1,0 +1,160 @@
+# Architecture v1 (contract between modules)
+
+This file is the contract the modules are built against. Change it first, then the code.
+
+## Flow
+
+```
+Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
+             -> src/agent.js handleInbound(msg, deps)    (async, after the 200)
+             -> returns { parts, summary }
+             -> src/linq.js sendToChat(chatId, parts)
+```
+
+- Linq waits 10 s for the 200 and delivers at least once: server.js already dedupes by event id.
+- The whole reply must reach the user in under 15 s. Brain timeout: 10 s.
+- Linq rule: no two text parts in a row. Agent replies are one text part, then 0 to 3 media parts.
+- A send with media right after an upload can fail with Linq error 2007 (attachment not ready): `sendToChat` waits 2.5 s and retries, at most 2 times. Errors carry `status` and the parsed `body`.
+- `deps.uploadsEnabled` (server.js sets it when `LINQ_API_KEY` is set): photos saved on items are uploaded in the background so the later reply with the photo is fast.
+
+## Modules and owners
+
+| File | Owner | What |
+|---|---|---|
+| `src/store.js` | core | SQLite connection (`export const db`), schema for homes, members, items, history, photos, pending, undo |
+| `src/core/homes.js` | core | homes, members, invite codes, join |
+| `src/core/items.js` | core | items, places, history, undo, pending state, catalog for the brain |
+| `src/agent.js` | core | orchestrator: commands, calls brain, runs actions, builds reply parts |
+| `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` only when `DEMO_API=1` |
+| `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log) and the safe log lines |
+| `src/demo.js` | core | the web sandbox behind `POST /api/brain`: its own in-memory homes, sample items, cleanup |
+| `src/deliver.js` | core | sends a reply; if it fails with photos, sends the text part alone once |
+| `src/demo-guard.js` | core | `DEMO_API` switch and in-memory rate limits (20 per IP per 10 min, 30 per web session per UTC day, 300 per UTC day) |
+| `src/brain.js` | brain | AI model calls (Anthropic SDK), prompt, structured output |
+| `src/media.js` | media | photos in (download, store) and out (Linq attachment upload) |
+| `src/linq.js` | media | may add `uploadAttachment`; keep existing exports unchanged |
+
+Each module is tested with `node:test` and no network: fake brain, mocked `fetch`, in-memory SQLite.
+
+## Data model (SQLite, owned by core)
+
+```
+homes(id TEXT PK, name TEXT, invite_code TEXT UNIQUE, created_at INTEGER)
+members(id TEXT PK, home_id TEXT, sender_hash TEXT UNIQUE, chat_id TEXT,
+        display_name TEXT NULL, role TEXT CHECK(role IN ('owner','member')),
+        lang TEXT NULL, joined_at INTEGER)
+items(id TEXT PK, home_id TEXT, name TEXT, description TEXT, place TEXT,
+      tags TEXT /* JSON array */, seasonal TEXT NULL, photo_id TEXT NULL,
+      added_by TEXT /* member id */, created_at INTEGER, updated_at INTEGER,
+      deleted_at INTEGER NULL)
+item_history(id INTEGER PK, item_id TEXT, action TEXT /* add|move|rename|delete|restore */,
+             from_place TEXT NULL, to_place TEXT NULL, by_member TEXT, at INTEGER)
+photos(id TEXT PK, home_id TEXT, path TEXT, mime TEXT, size INTEGER, created_at INTEGER)
+pending(member_id TEXT PK, kind TEXT /* need_place|confirm_forget */, payload TEXT /* JSON */,
+        created_at INTEGER)            -- ignored after 30 minutes
+undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
+         summary TEXT, at INTEGER)     -- last action per member can be undone
+```
+
+- `sender_hash` = HMAC-SHA256(TURNS_SALT, sender handle in E.164). Raw phone numbers are never stored.
+- `chat_id` is kept so the bot can answer in the same chat later.
+- Ids: `crypto.randomUUID()`.
+
+## Commands handled without the AI (agent.js)
+
+- **First message from an unknown sender**: always creates a home and makes them owner. No special first word is needed.
+  - START, HELP, an empty message or a plain greeting in any language ("hi", "hola", "مرحبا"): the full welcome with the invite code, no brain. No links and no media in it.
+  - `JOIN <CODE>`: joins that home straight away (a wrong code gets the bad-code note plus the welcome).
+  - Anything else, with or without a photo: the message is processed through the brain in the same turn (a photo is saved first), and a one-line welcome with the JOIN code is added after the brain reply, in the same text part. If the reply already shows the JOIN code (the help text), nothing is added.
+- **`JOIN <CODE>`** (case-insensitive, e.g. `join maple-42`): join that home. If the sender is alone in an empty home, that home is deleted. Wrong code: friendly error.
+- **`HELP`** (also `?`, START, hilfe, ayuda, aide, ajuda, مساعدة): short how-to. The welcome and help texts never ask for a fixed word; they describe undo as "say it in your own words, in any language".
+- **Undo** has no command word: the brain decides by meaning, in any language and wording (see the prompt), and returns an `undo` action.
+- **Yes / no** while a `confirm_forget` is pending: deterministic word lists in agent.js (`isYes`, `isNo`), never the model. A yes is a yes word in many languages (yes, yeah, sure, confirm, نعم, اي, أكيد, ja, sí, oui, sim, да, evet, tak) plus at most polite filler ("yes please", "ja bitte"). A no starts with a no word (no, nope, cancel, لا, لأ, nein, non, nie, нет, não, hayır). Anything else cancels the question and is answered normally.
+- Invite codes: `WORD-NN` (a list of about 100 short, easy English words, two digits), unique, case-insensitive.
+- Fixed replies come in English and Arabic (Arabic script in the message means Arabic), everything else in English.
+
+## Web sandbox (src/demo.js, `POST /api/brain`)
+
+- Only when `DEMO_API=1`; otherwise 404. Request `{text | message, session?}`, answer `{reply, photos: []}`.
+- `session` matching `^[A-Za-z0-9_-]{8,40}$` gives the sender `demo:<session>`, anything else `demo:anon`. The home is created on first use and seeded with 8 sample items (no photos, English and German).
+- Demo homes live in their own in-memory SQLite database, not in the real one. A real sender cannot join one and a web visitor cannot reach a real home (JOIN is answered with a fixed note and the codes live in different databases). Homes older than 24 hours are deleted lazily on demo requests (at most once a minute), and at most 500 homes are kept.
+- Empty text, `?` or HELP: a fixed help reply, no brain call. Linq is never called, demo turns are not written to `turns` (so not in `GET /api/turns`) and never pinged to the user counter.
+- Limits: 20 per IP per 10 minutes, 30 per session per UTC day (sessions without a valid id are limited per IP), 300 per UTC day for everyone. A refused request counts against nothing.
+
+## Logging
+
+- The console shows per Linq message only: `[turn] who=<pseudonym> dir=in|out len=<n> media=<n>` and, for the answer, `ms=<total from webhook receipt to send finished>`. Web sandbox: `[demo] who=<pseudonym> len=<n> ms=<n>`. Never message text, never phone numbers. Errors from other services are logged by status only.
+- The redacted mirror (`logTurn`, `GET /api/turns`) is separate and unchanged: it holds redacted text of real turns only.
+
+## Brain contract (src/brain.js)
+
+```js
+export function createBrain({ apiKey, model, timeoutMs = 10000 }) // returns { think }
+export function createFakeBrain(handler)                         // handler(input) -> Decision, for tests
+
+think(input) -> Promise<Decision>
+
+input = {
+  text: string,                              // may be ''
+  image?: { data: Buffer, mime: 'image/jpeg'|'image/png'|'image/webp'|'image/gif' },
+  catalog: [{ id, name, description, place, tags, seasonal, added_by_name, updated_at }],
+  places: string[],                          // distinct places already used in this home
+  pending?: { kind, payload },               // e.g. need_place with the items waiting for a place
+  lastAction?: { summary: string },          // what undo would revert
+  memberName?: string,
+}
+
+Decision = {
+  lang: string,              // language of the user's message, BCP-47 ('en', 'ar', 'de', ...)
+  reply: string,             // what to send, written in `lang`, plain text, max 600 chars, no markdown
+  actions: Action[],         // run in order by agent.js
+  show_photos: string[],     // item ids whose photos go back with the reply (max 3)
+}
+
+Action =
+  | { type: 'add_items', place: string, use_photo: boolean,
+      items: [{ name: string, description?: string, tags?: string[], seasonal?: string|null }] }
+  | { type: 'need_place', items: [...same item shape] }   // place missing: agent stores pending, reply asks where
+  | { type: 'move_item', item_id: string, new_place: string }
+  | { type: 'rename_item', item_id: string, new_name: string }
+  | { type: 'delete_item', item_id: string }
+  | { type: 'undo' }
+  | { type: 'forget_all_request' }                       // agent asks for YES/NO
+  | { type: 'none' }
+```
+
+- One model call per message. A photo is sent once, at save time; later searches use the saved text only.
+- A photo of an open box: one `add_items` with every visible item, same place.
+- Questions ("where is ...", "what's in the garage", "all the Christmas stuff") are answered from `catalog` inside `reply`, with matching ids in `show_photos`.
+- `seasonal`: e.g. `christmas`, `summer`, or null.
+- The brain must never invent items or places that are not in the catalog or the message.
+- When the message names a place, the brain saves with `add_items` at once and never asks to confirm it; `need_place` is only for a missing place.
+- One language per reply: items and places saved in another language are named naturally in the reply language (what is stored does not change).
+- Any message that asks to reverse the member's last change, in any language and wording, is an `undo` action.
+- On timeout or error, `think` throws; agent.js sends a short "try again" reply.
+- Model id comes only from the env var `AI_MODEL`. It is never written in the code or in committed files.
+
+## Media contract (src/media.js)
+
+```js
+export async function saveInbound(part, { db, homeId, dataDir })
+  // part = { id, url, mime, size, filename } from linq.parseInbound
+  // downloads (max 10 MB, 15 s timeout), stores DATA_DIR/photos/<homeId>/<photoId>.<ext>
+  // -> { photoId, path, mime, size, isImage }
+export async function loadForModel(photoId, { db })
+  // -> { data: Buffer, mime } in a format the model accepts (jpeg, png, webp, gif)
+  // HEIC: decided after the first live test; until then throw an Error with code 'NEEDS_CONVERSION'
+export async function toOutboundPart(photoId, { db })
+  // uploads the file to Linq once (POST /v3/attachments, see Linq docs), caches the attachment id
+  // until it expires -> { type: 'media', attachment_id }
+```
+
+- Photos are private: never a public URL, never served by our web server in v1.
+- media.js may create its own cache table (`photo_uploads`) on the `db` it is given.
+
+## Rules for every change
+
+- Node 22, ESM, no TypeScript, no build step. Only extra dependency allowed: `@anthropic-ai/sdk`.
+- No em or en dash characters in any file.
+- No secrets, phone numbers or real personal data in code, tests or logs.
+- `npm test` passes before a change is handed over.
