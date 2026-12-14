@@ -103,12 +103,61 @@ test('a plain greeting as the first message, in any language, gets the full welc
     const w = await makeWorld();
     const r = await w.send(A, first);
     assert.equal(w.brain.calls.length, 0, `greeting "${first}" does not use the brain`);
-    assert.match(r.parts[0].value, /shared memory|ذاكرة البيت/, `greeting "${first}"`);
+    assert.match(r.parts[0].value, /shared memory|ذاكرة البيت|gemeinsame Gedächtnis|memoria compartida|mémoire partagée/, `greeting "${first}"`);
     assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
     assert.equal(countRows(w.db, 'homes'), 1);
     assert.equal(r.parts.length, 1);
     await w.cleanup();
   }
+});
+
+test('a greeting or help word is a language signal: the first welcome comes in the language of the message', async () => {
+  const cases = {
+    en: ['hi', 'Hello!', 'hiya', 'Good morning', 'Good evening', 'hey there'],
+    de: ['Hallo', 'hallo!', 'Moin', 'Servus', 'Guten Morgen', 'Guten Tag', 'guten abend', 'Hilfe'],
+    es: ['hola', 'Hola!', 'Buenos días', 'buenas tardes', 'buenas noches', 'Ayuda'],
+    fr: ['bonjour', 'Bonjour !', 'Bonsoir', 'salut', 'coucou', 'Aide'],
+    ar: ['مرحبا'],
+  };
+  const welcome = {
+    en: /Hi! I'm your home's shared memory/,
+    de: /Hallo! Ich bin das gemeinsame Gedächtnis deines Zuhauses/,
+    es: /¡Hola! Soy la memoria compartida de tu hogar/,
+    fr: /Bonjour ! Je suis la mémoire partagée de ta maison/,
+    ar: /أنا ذاكرة البيت المشتركة/,
+  };
+  for (const [lang, list] of Object.entries(cases)) {
+    for (const first of list) {
+      const w = await makeWorld();
+      const r = await w.send(A, first);
+      assert.match(r.parts[0].value, welcome[lang], `first message "${first}"`);
+      assert.equal(w.brain.calls.length, 0, `"${first}" does not use the brain`);
+      assert.equal(w.db.prepare('SELECT lang FROM members').get().lang, lang, `"${first}" is remembered as ${lang}`);
+      await w.cleanup();
+    }
+  }
+});
+
+test('words every language uses (hey, ciao) are no signal: the welcome stays English', async () => {
+  for (const first of ['hey', 'ciao', 'Hey!']) {
+    const w = await makeWorld();
+    const r = await w.send(A, first);
+    assert.match(r.parts[0].value, /Hi! I'm your home's shared memory/, first);
+    await w.cleanup();
+  }
+});
+
+test('a new sender with only a photo is answered through the brain with the welcome line after it, as before', async () => {
+  const w = await makeWorld();
+  w.brain.next = decision({ reply: 'I can see a box. Where is it?', actions: [{ type: 'need_place', items: [{ name: 'box' }] }] });
+  const r = await w.send(A, '', w.photo());
+  assert.equal(w.brain.calls.length, 1);
+  assert.ok(w.brain.calls[0].image);
+  assert.equal(w.media.saved.length, 1);
+  assert.match(r.parts[0].value, /^I can see a box\. Where is it\?\n\nWelcome! I've started your home's shared memory\..*JOIN [A-Z]+-\d\d$/s);
+  assert.equal(countRows(w.db, 'homes'), 1);
+  assert.equal(memberByChat(w, A).role, 'owner');
+  await w.cleanup();
 });
 
 test('an Arabic greeting gets the Arabic welcome', async () => {

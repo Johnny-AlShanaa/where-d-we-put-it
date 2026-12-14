@@ -11,7 +11,7 @@ import path from 'node:path';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2; // 2: members.preferred_lang and the invites table
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS processed_events (
@@ -46,9 +46,21 @@ const SCHEMA = `
     display_name TEXT,
     role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
     lang TEXT,
+    preferred_lang TEXT,
     joined_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS members_home ON members (home_id);
+
+  CREATE TABLE IF NOT EXISTS invites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    home_id TEXT NOT NULL,
+    sender_hash TEXT NOT NULL UNIQUE,
+    lang TEXT NOT NULL,
+    name TEXT,
+    hint TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS invites_home ON invites (home_id);
 
   CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
@@ -105,6 +117,19 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS undo_member ON undo_log (member_id);
 `;
 
+/** Column names of a table. */
+function columnNames(d, table) {
+  return d.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+}
+
+/** Bring a database made by an older version up to date. Safe to run on every open. */
+function migrate(d) {
+  // v2: a member's default language (the invites table is created by SCHEMA, which is idempotent).
+  if (!columnNames(d, 'members').includes('preferred_lang')) {
+    d.exec('ALTER TABLE members ADD COLUMN preferred_lang TEXT');
+  }
+}
+
 /**
  * Open (and create or migrate) a database.
  * @param {string} [file] path to the database file, or ':memory:' for tests
@@ -116,6 +141,7 @@ export function openDb(file = path.join(DATA_DIR, 'app.db')) {
   const d = new DatabaseSync(file);
   if (!inMemory) d.exec('PRAGMA journal_mode = WAL;');
   d.exec(SCHEMA);
+  migrate(d);
   const { user_version: version } = d.prepare('PRAGMA user_version').get();
   if (version < SCHEMA_VERSION) d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   return d;

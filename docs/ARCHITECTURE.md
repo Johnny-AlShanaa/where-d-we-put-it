@@ -22,7 +22,10 @@ Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
 | File | Owner | What |
 |---|---|---|
 | `src/store.js` | core | SQLite connection (`export const db`), schema for homes, members, items, history, photos, pending, undo |
-| `src/core/homes.js` | core | homes, members, invite codes, join |
+| `src/core/homes.js` | core | homes, members, invite codes, join, a member's preferred language |
+| `src/core/invites.js` | core | contacts added in advance: `normalizeContact`, `addInvite`, `listInvites`, `removeInvite`, `claimInvite`, the sender hash |
+| `src/lang.js` | core | the offline language detector and the reply language order (`detectLang`, `resolveLang`) |
+| `scripts/invite.mjs` | core | owner CLI: add, list and remove invites by hand until the dashboard exists |
 | `src/core/items.js` | core | items, places, history, undo, pending state, catalog for the brain |
 | `src/agent.js` | core | orchestrator: commands, calls brain, runs actions, builds reply parts |
 | `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` only when `DEMO_API=1` |
@@ -42,7 +45,12 @@ Each module is tested with `node:test` and no network: fake brain, mocked `fetch
 homes(id TEXT PK, name TEXT, invite_code TEXT UNIQUE, created_at INTEGER)
 members(id TEXT PK, home_id TEXT, sender_hash TEXT UNIQUE, chat_id TEXT,
         display_name TEXT NULL, role TEXT CHECK(role IN ('owner','member')),
-        lang TEXT NULL, joined_at INTEGER)
+        lang TEXT NULL /* last detected language */,
+        preferred_lang TEXT NULL /* default language: en|ar|de|es|fr, set by the home owner */,
+        joined_at INTEGER)
+invites(id INTEGER PK, home_id TEXT, sender_hash TEXT UNIQUE, lang TEXT /* en|ar|de|es|fr */,
+        name TEXT NULL, hint TEXT /* last 2 digits, or first letter + domain; never the contact */,
+        created_at INTEGER)         -- a new invite for the same contact replaces the older one
 items(id TEXT PK, home_id TEXT, name TEXT, description TEXT, place TEXT,
       tags TEXT /* JSON array */, seasonal TEXT NULL, photo_id TEXT NULL,
       added_by TEXT /* member id */, created_at INTEGER, updated_at INTEGER,
@@ -56,12 +64,15 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
          summary TEXT, at INTEGER)     -- last action per member can be undone
 ```
 
-- `sender_hash` = HMAC-SHA256(TURNS_SALT, sender handle in E.164). Raw phone numbers are never stored.
+- `sender_hash` = HMAC-SHA256(TURNS_SALT, the normalized contact of the sender handle). Raw phone numbers and e-mails are never stored.
+- Normalized contact (`normalizeContact`): a phone number as E.164 (spaces, dots, hyphens and parentheses removed, a leading `00` becomes `+`, `+` and 8 to 15 digits), an e-mail trimmed and lowercased, anything else is invalid. Inbound Linq handles already are E.164 or an e-mail, so a phone handle hashes exactly as before; a handle that is neither (for example `demo:<session>`) is hashed as it is. Members stored before this rule (an e-mail with capital letters hashed raw) are still found: the agent also tries the hash of the raw handle.
+- Databases made by an older version are migrated when opened (`PRAGMA table_info` first, then `ALTER TABLE`; `user_version` is 2).
 - `chat_id` is kept so the bot can answer in the same chat later.
 - Ids: `crypto.randomUUID()`.
 
 ## Commands handled without the AI (agent.js)
 
+- **First message from an invited contact** (a row in `invites` with their hash): they become a member of the invite's home (no new home, no JOIN code), with `preferred_lang` and the display name taken from the invite, and the invite is deleted, all in one transaction. START, HELP, a greeting or an empty message (no text and no attachment), or `JOIN <their own home's code>`: the full invited welcome (it says they were added to their home's memory), no brain. Anything else, a photo with no text included, goes through the brain like a message from any member (the photo is saved, the reply is in the default language when there are no words), with a one-line invited welcome added after the reply. Language: the message language, else the invite language.
 - **First message from an unknown sender**: always creates a home and makes them owner. No special first word is needed.
   - START, HELP, an empty message or a plain greeting in any language ("hi", "hola", "مرحبا"): the full welcome with the invite code, no brain. No links and no media in it.
   - `JOIN <CODE>`: joins that home straight away (a wrong code gets the bad-code note plus the welcome).
@@ -71,7 +82,22 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
 - **Undo** has no command word: the brain decides by meaning, in any language and wording (see the prompt), and returns an `undo` action.
 - **Yes / no** while a `confirm_forget` is pending: deterministic word lists in agent.js (`isYes`, `isNo`), never the model. A yes is a yes word in many languages (yes, yeah, sure, confirm, نعم, اي, أكيد, ja, sí, oui, sim, да, evet, tak) plus at most polite filler ("yes please", "ja bitte"). A no starts with a no word (no, nope, cancel, لا, لأ, nein, non, nie, нет, não, hayır). Anything else cancels the question and is answered normally.
 - Invite codes: `WORD-NN` (a list of about 100 short, easy English words, two digits), unique, case-insensitive.
-- Fixed replies come in English and Arabic (Arabic script in the message means Arabic), everything else in English.
+- Fixed replies come in English, Arabic, German, Spanish and French (the `COPY` table in agent.js: every entry has all five, the command word stays `JOIN`). A language without a copy falls back to English.
+
+## Reply language
+
+One order for every reply, fixed copies and the brain (`resolveLang` in src/lang.js):
+
+1. the language of the message text, when it has a real signal (`detectLang`): Arabic script means `ar`; Latin text is scored with common short words of en, de, es and fr (shared words count for each language they belong to, split between them), and a tie or no hit is no signal. Greetings and the help word of a language are a signal (hi, hallo, hola, bonjour, hilfe, ayuda, aide ...), words every language uses (hey, ciao) are listed under all of them and cancel out. Commands and codes (`JOIN TEA-31`, `START`, `HELP`, `?`) and emoji only have no signal;
+2. else `members.preferred_lang` (the default the home owner set);
+3. else `members.lang` (the last detected language: the brain's `lang` is saved there after every reply);
+4. else `en`.
+
+The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFAULT LANGUAGE` line in the user turn, never in the cached system prompt). Rule in the prompt: reply in the language of the message; when the message has no words, reply in DEFAULT LANGUAGE.
+
+## Invites (until the dashboard exists)
+
+`node --env-file=.env scripts/invite.mjs add|list|remove --home <invite code> ...` (same `DATA_DIR` and `TURNS_SALT` as the server). It never prints a contact or a hash, only the hint.
 
 ## Web sandbox (src/demo.js, `POST /api/brain`)
 
@@ -102,10 +128,11 @@ input = {
   pending?: { kind, payload },               // e.g. need_place with the items waiting for a place
   lastAction?: { summary: string },          // what undo would revert
   memberName?: string,
+  defaultLang?: string,                      // member's default reply language (preferred, else last detected, else 'en')
 }
 
 Decision = {
-  lang: string,              // language of the user's message, BCP-47 ('en', 'ar', 'de', ...)
+  lang: string,              // language of the reply: the user's message, or defaultLang when it has no words (BCP-47)
   reply: string,             // what to send, written in `lang`, plain text, max 600 chars, no markdown
   actions: Action[],         // run in order by agent.js
   show_photos: string[],     // item ids whose photos go back with the reply (max 3)

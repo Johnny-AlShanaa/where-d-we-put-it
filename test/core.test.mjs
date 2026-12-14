@@ -50,10 +50,10 @@ test('openDb creates every table of the contract, and can be opened twice', () =
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all()
     .map((r) => r.name);
-  for (const t of ['homes', 'members', 'items', 'item_history', 'photos', 'pending', 'undo_log', 'processed_events', 'turns']) {
+  for (const t of ['homes', 'members', 'items', 'item_history', 'photos', 'pending', 'undo_log', 'processed_events', 'turns', 'invites']) {
     assert.ok(names.includes(t), `missing table ${t}`);
   }
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
 });
 
 test('importing store.js does not open the default database (no ./data in tests)', async () => {

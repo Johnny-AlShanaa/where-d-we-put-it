@@ -2,6 +2,7 @@
 // so tests can use an in-memory database.
 import crypto from 'node:crypto';
 import { transaction } from '../store.js';
+import { SUPPORTED_LANGS } from '../lang.js';
 
 /** About 100 short, easy English words for invite codes (WORD-NN). */
 export const INVITE_WORDS = [
@@ -91,6 +92,17 @@ export function setMemberLang(db, memberId, lang) {
   db.prepare('UPDATE members SET lang = ? WHERE id = ?').run(lang || null, memberId);
 }
 
+/**
+ * Set (or clear, with null) the language a member is answered in when their message has no language
+ * signal. Only the supported languages are accepted. members.lang stays "last detected".
+ * @returns {{ok: true} | {ok: false, reason: 'invalid_lang' | 'unknown_member'}}
+ */
+export function setMemberPreferredLang(db, memberId, lang) {
+  if (lang !== null && !SUPPORTED_LANGS.includes(lang)) return { ok: false, reason: 'invalid_lang' };
+  const result = db.prepare('UPDATE members SET preferred_lang = ? WHERE id = ?').run(lang, memberId);
+  return result.changes === 1 ? { ok: true } : { ok: false, reason: 'unknown_member' };
+}
+
 export function setMemberChat(db, memberId, chatId) {
   db.prepare('UPDATE members SET chat_id = ? WHERE id = ?').run(chatId || null, memberId);
 }
@@ -124,6 +136,7 @@ export function deleteHome(db, homeId) {
     db.prepare(`DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE home_id = ?)`).run(homeId);
     db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
+    db.prepare('DELETE FROM invites WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM members WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM homes WHERE id = ?').run(homeId);
   });
