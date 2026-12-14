@@ -3,12 +3,14 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyWebhook, sendToChat, parseInbound } from './linq.js';
+import { verifyWebhook, parseInbound } from './linq.js';
 import { db, DATA_DIR, firstTimeEvent, logTurn, recentTurns } from './store.js';
 import { pseudonym, redact } from './privacy.js';
 import { pingTelemetry } from './telemetry.js';
 import { handleInbound } from './agent.js';
 import { createBrain } from './brain.js';
+import { deliverReply } from './deliver.js';
+import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
 import * as media from './media.js';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -35,7 +37,9 @@ try {
   };
 }
 
-const agentDeps = { db, brain, media, dataDir: DATA_DIR };
+// uploadsEnabled: photos may be uploaded to Linq ahead of time (needs the Linq key).
+const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY) };
+const demoGuard = createDemoGuard();
 
 function readBody(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => {
@@ -55,8 +59,8 @@ function readBody(req, limit = 1_000_000) {
   });
 }
 
-function json(res, status, body) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+function json(res, status, body, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
 }
 
@@ -114,9 +118,9 @@ async function processInbound(event) {
 
   const reply = await handleInbound(msg, agentDeps);
   if (!reply) return;
-  await sendToChat(msg.chatId, reply.parts);
-  const mediaOut = reply.parts.filter((p) => p.type === 'media').length;
-  logTurn({ who, direction: 'out', text: redact(reply.summary), media: mediaOut });
+  // If the photos make the send fail, the text goes out alone: the answer is never lost.
+  const { mediaSent } = await deliverReply(msg.chatId, reply.parts);
+  logTurn({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
   console.log(`[out] ${who}: ${redact(reply.summary, 80)}`);
 }
 
@@ -131,7 +135,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (route === 'GET /api/turns') return json(res, 200, { turns: recentTurns(5) });
     if (route === 'POST /api/brain') {
-      const body = JSON.parse((await readBody(req, 20_000)).toString('utf8') || '{}');
+      // Reaches the real model, so it is off unless DEMO_API=1, and rate limited when on.
+      if (!demoApiEnabled()) return json(res, 404, { error: 'not found' });
+      const verdict = demoGuard.check(clientIp(req));
+      if (!verdict.ok) {
+        console.warn(`[api] /api/brain over the ${verdict.scope === 'ip' ? 'per address' : 'daily'} limit`);
+        return json(res, 429, { error: 'too many requests, try again later' }, { 'Retry-After': String(verdict.retryAfterSec) });
+      }
+      let body;
+      try {
+        body = JSON.parse((await readBody(req, 20_000)).toString('utf8') || '{}');
+      } catch {
+        return json(res, 400, { error: 'invalid json' });
+      }
       const text = typeof body.text === 'string' ? body.text : typeof body.message === 'string' ? body.message : '';
       // Same brain, no phone: a fixed demo sender, nothing is sent anywhere.
       const result = await handleInbound(
@@ -149,6 +165,20 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+/**
+ * One neutral call at boot, never sent to anyone, so the model side prepares the structured output
+ * schema before the first real user waits for it. Logs one line: ok or the error code, and the time.
+ */
+function warmUpBrain() {
+  if (!process.env.ANTHROPIC_API_KEY || !process.env.AI_MODEL || process.env.BRAIN_WARMUP === '0') return;
+  const started = Date.now();
+  brain.think({ text: 'hello', catalog: [], places: [] }).then(
+    () => console.log(`[warmup] ok ${Date.now() - started}ms`),
+    (err) => console.warn(`[warmup] error ${err?.code || 'UNKNOWN'} ${Date.now() - started}ms`),
+  );
+}
+
 server.listen(PORT, () => {
   console.log(`Listening on http://localhost:${PORT}  (webhook: POST /webhook)`);
+  warmUpBrain();
 });

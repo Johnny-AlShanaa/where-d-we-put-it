@@ -332,3 +332,23 @@ test('forgetAll removes items, history, photo rows, pending and undo, and return
   assert.equal(catalog(db, other.home.id).length, 1, 'other homes are untouched');
   assert.ok(getMemberBySender(db, 'hash-a'), 'members stay');
 });
+
+test('forgetAll also removes the cached upload ids of the deleted photos, and works when that table does not exist', () => {
+  const { db, home, owner } = world();
+  insertPhoto(db, { id: 'p1', homeId: home.id, path: 'photos/h/p1.jpg', now: NOW });
+  addItems(db, { home, member: owner, place: 'box', items: [{ name: 'a' }], photoId: 'p1', now: NOW });
+  // media.js creates photo_uploads lazily: without it there is nothing to clean and nothing may fail
+  assert.deepEqual(forgetAll(db, home), ['photos/h/p1.jpg']);
+
+  insertPhoto(db, { id: 'p2', homeId: home.id, path: 'photos/h/p2.jpg', now: NOW });
+  const other = createHomeFor(db, { senderHash: 'z', now: NOW });
+  insertPhoto(db, { id: 'p3', homeId: other.home.id, path: 'photos/o/p3.jpg', now: NOW });
+  db.exec('CREATE TABLE photo_uploads (photo_id TEXT PRIMARY KEY, attachment_id TEXT, expires_at INTEGER)');
+  const cache = db.prepare('INSERT INTO photo_uploads (photo_id, attachment_id, expires_at) VALUES (?, ?, ?)');
+  cache.run('p2', 'att_2', NOW + 1000);
+  cache.run('p3', 'att_3', NOW + 1000);
+
+  forgetAll(db, home);
+  assert.deepEqual(db.prepare('SELECT photo_id FROM photo_uploads').all().map((r) => r.photo_id), ['p3'], 'only the other home keeps its cache row');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM photos WHERE home_id = ?').get(other.home.id).n, 1);
+});

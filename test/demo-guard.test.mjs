@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { clientIp, createDemoGuard, demoApiEnabled, DEMO_PER_IP_LIMIT, DEMO_WINDOW_MS, DEMO_DAILY_LIMIT } from '../src/demo-guard.js';
+
+const clockAt = (iso) => {
+  const clock = { t: Date.parse(iso) };
+  return { clock, now: () => clock.t };
+};
+
+test('the limits are 20 per address per 10 minutes and 300 per UTC day', () => {
+  assert.equal(DEMO_PER_IP_LIMIT, 20);
+  assert.equal(DEMO_WINDOW_MS, 10 * 60 * 1000);
+  assert.equal(DEMO_DAILY_LIMIT, 300);
+});
+
+test('demoApiEnabled is true only for DEMO_API=1', () => {
+  assert.equal(demoApiEnabled({}), false);
+  assert.equal(demoApiEnabled({ DEMO_API: '0' }), false);
+  assert.equal(demoApiEnabled({ DEMO_API: 'true' }), false);
+  assert.equal(demoApiEnabled({ DEMO_API: '' }), false);
+  assert.equal(demoApiEnabled({ DEMO_API: '1' }), true);
+});
+
+test('clientIp: first x-forwarded-for entry, else the socket address', () => {
+  const req = (headers, remoteAddress) => ({ headers, socket: { remoteAddress } });
+  assert.equal(clientIp(req({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' }, '10.0.0.2')), '203.0.113.7');
+  assert.equal(clientIp(req({ 'x-forwarded-for': '  203.0.113.8  ' }, '10.0.0.2')), '203.0.113.8');
+  assert.equal(clientIp(req({ 'x-forwarded-for': ['203.0.113.9, 10.0.0.1'] }, '10.0.0.2')), '203.0.113.9');
+  assert.equal(clientIp(req({}, '10.0.0.2')), '10.0.0.2');
+  assert.equal(clientIp(req({ 'x-forwarded-for': '' }, '10.0.0.2')), '10.0.0.2');
+  assert.equal(clientIp({ headers: {}, socket: {} }), 'unknown');
+});
+
+test('one address gets 20 requests per 10 minutes, then a per-address refusal with a wait time', () => {
+  const { clock, now } = clockAt('2026-12-14T10:00:00Z');
+  const guard = createDemoGuard({ now });
+  for (let i = 0; i < 20; i++) {
+    assert.equal(guard.check('1.1.1.1').ok, true, `request ${i + 1}`);
+    clock.t += 1000;
+  }
+  const refused = guard.check('1.1.1.1');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.scope, 'ip');
+  assert.ok(refused.retryAfterSec > 0 && refused.retryAfterSec <= 600);
+  assert.equal(guard.check('2.2.2.2').ok, true, 'another address is not affected');
+});
+
+test('the window slides: after 10 minutes the first requests no longer count', () => {
+  const { clock, now } = clockAt('2026-12-14T10:00:00Z');
+  const guard = createDemoGuard({ now });
+  for (let i = 0; i < 20; i++) guard.check('1.1.1.1');
+  assert.equal(guard.check('1.1.1.1').ok, false);
+  clock.t += 10 * 60 * 1000 - 1;
+  assert.equal(guard.check('1.1.1.1').ok, false, 'still inside the window');
+  clock.t += 2;
+  assert.equal(guard.check('1.1.1.1').ok, true);
+});
+
+test('the global cap is 300 per UTC day and resets at midnight UTC', () => {
+  const { clock, now } = clockAt('2026-12-14T23:00:00Z');
+  const guard = createDemoGuard({ now });
+  for (let ip = 0; ip < 15; ip++) {
+    for (let i = 0; i < 20; i++) assert.equal(guard.check(`10.0.0.${ip}`).ok, true);
+  }
+  const refused = guard.check('10.0.1.1');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.scope, 'day');
+  assert.ok(refused.retryAfterSec > 0 && refused.retryAfterSec <= 3600, 'about one hour to midnight UTC');
+
+  clock.t = Date.parse('2026-12-15T00:00:01Z');
+  assert.equal(guard.check('10.0.1.1').ok, true);
+});
+
+test('refused requests do not use up the shared daily budget', () => {
+  const { now } = clockAt('2026-12-14T10:00:00Z');
+  const guard = createDemoGuard({ now, perIp: 2, daily: 3 });
+  assert.equal(guard.check('a').ok, true);
+  assert.equal(guard.check('a').ok, true);
+  for (let i = 0; i < 50; i++) assert.equal(guard.check('a').scope, 'ip');
+  assert.equal(guard.check('b').ok, true, 'the third and last daily request is still available');
+  assert.equal(guard.check('c').scope, 'day');
+});

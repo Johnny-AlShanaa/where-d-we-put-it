@@ -22,12 +22,14 @@ export function fakeBrain() {
 }
 
 /** A media double that writes a tiny file under dataDir/photos/<homeId>/ like the real module will. */
-export function fakeMedia({ convert = false, failSave = false, failOutbound = false } = {}) {
+export function fakeMedia({ convert = false, failSave = false, failOutbound = false, nonImage = false } = {}) {
   const media = {
     convert,
     failSave,
     failOutbound,
+    nonImage,
     saved: [],
+    discarded: [],
     outbound: [],
     async saveInbound(part, { db, homeId, dataDir }) {
       if (media.failSave) throw new Error('download failed');
@@ -37,7 +39,11 @@ export function fakeMedia({ convert = false, failSave = false, failOutbound = fa
       const file = path.join(dir, `${photoId}.jpg`);
       await writeFile(file, 'fake image bytes');
       media.saved.push({ part, homeId, dataDir, hasDb: Boolean(db), file });
-      return { photoId, path: file, mime: part.mime || 'image/jpeg', size: 16, isImage: true };
+      return { photoId, path: file, mime: part.mime || 'image/jpeg', size: 16, isImage: !media.nonImage };
+    },
+    async discardSaved(saved) {
+      media.discarded.push(saved.photoId);
+      await rm(saved.path, { force: true });
     },
     async loadForModel(photoId) {
       if (media.convert) throw Object.assign(new Error('needs conversion'), { code: 'NEEDS_CONVERSION' });

@@ -58,17 +58,72 @@ async function linqFetch(method, pathname, body) {
     signal: AbortSignal.timeout(10_000),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`Linq ${method} ${pathname} -> ${res.status}: ${text.slice(0, 300)}`);
+  if (!res.ok) {
+    // The message stays as before; status and the parsed JSON body (null if it was not JSON) ride along.
+    const err = new Error(`Linq ${method} ${pathname} -> ${res.status}: ${text.slice(0, 300)}`);
+    err.status = res.status;
+    err.body = parseJson(text);
+    throw err;
+  }
   return text ? JSON.parse(text) : null;
 }
+
+function parseJson(text) {
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+export const ATTACHMENT_NOT_READY = 2007;
+export const SEND_RETRY_DELAY_MS = 2500;
+export const SEND_MAX_RETRIES = 2;
+
+/** Error codes found in a Linq error body, whatever shape it has (flat, nested or a list). */
+function errorCodes(body) {
+  if (!body || typeof body !== 'object') return [];
+  const candidates = [body.code, body.error_code, body.error?.code, body.error?.error_code];
+  for (const list of [body.errors, body.error?.errors]) {
+    if (Array.isArray(list)) for (const e of list) candidates.push(e?.code, e?.error_code);
+  }
+  return candidates.filter((c) => (typeof c === 'number' && Number.isFinite(c)) || (typeof c === 'string' && c.trim() !== ''));
+}
+
+/**
+ * True for Linq error 2007 ("attachment not ready yet"). The parsed body is checked first (numeric or
+ * string code); when the body names no code at all, the raw text in the message is the fallback.
+ */
+export function isAttachmentNotReady(err) {
+  const codes = errorCodes(err?.body);
+  if (codes.length > 0) return codes.some((c) => Number(c) === ATTACHMENT_NOT_READY);
+  return /\b2007\b/.test(String(err?.message ?? ''));
+}
+
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Send a message into an existing chat.
  * Parts: {type:'text', value} and/or {type:'media', url | attachment_id}.
  * Two text parts in a row are not allowed by Linq.
+ * A send right after an attachment upload can fail with error 2007 (attachment not ready): when the
+ * parts carry media, wait and retry, at most `maxRetries` times.
+ * @param {string} chatId
+ * @param {object[]} parts
+ * @param {{retryDelayMs?: number, maxRetries?: number, sleep?: (ms: number) => Promise<void>}} [opts]
+ *   sleep and the delay are injectable so tests do not wait.
  */
-export function sendToChat(chatId, parts) {
-  return linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/messages`, { message: { parts } });
+export async function sendToChat(chatId, parts, { retryDelayMs = SEND_RETRY_DELAY_MS, maxRetries = SEND_MAX_RETRIES, sleep = sleepMs } = {}) {
+  const hasMedia = Array.isArray(parts) && parts.some((p) => p?.type === 'media');
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/messages`, { message: { parts } });
+    } catch (err) {
+      if (!hasMedia || attempt >= maxRetries || !isAttachmentNotReady(err)) throw err;
+      console.warn(`[linq] attachment not ready (2007), retry ${attempt + 1} of ${maxRetries} in ${retryDelayMs} ms`);
+      await sleep(retryDelayMs);
+    }
+  }
 }
 
 /**

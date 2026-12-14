@@ -358,7 +358,8 @@ export function clearPending(db, member) {
 // ---- forget everything ----
 
 /**
- * Delete every item, history row and photo row of a home, plus pending questions and undo steps.
+ * Delete every item, history row and photo row of a home (and the cached upload ids of those photos),
+ * plus pending questions and undo steps.
  * Members and the home itself stay. Returns the stored photo paths so the caller can delete the files.
  * @returns {string[]}
  */
@@ -371,6 +372,9 @@ export function forgetAll(db, home) {
       .map((r) => r.path);
     db.prepare('DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE home_id = ?)').run(homeId);
     db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
+    // media.js creates photo_uploads (the Linq attachment cache) lazily: it may not exist yet.
+    const cache = db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'photo_uploads'").get();
+    if (cache) db.prepare('DELETE FROM photo_uploads WHERE photo_id IN (SELECT id FROM photos WHERE home_id = ?)').run(homeId);
     db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM pending WHERE member_id IN (SELECT id FROM members WHERE home_id = ?)').run(homeId);
     db.prepare('DELETE FROM undo_log WHERE home_id = ?').run(homeId);

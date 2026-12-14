@@ -175,6 +175,23 @@ function defaultHasher(db) {
 
 const clock = (deps) => (typeof deps.now === 'function' ? deps.now() : (deps.now ?? Date.now()));
 
+/** Remove a file media.saveInbound stored but we will not use. Never throws; media may lack discardSaved. */
+async function discardSaved(media, saved) {
+  if (typeof media?.discardSaved !== 'function') return;
+  try {
+    await media.discardSaved(saved);
+  } catch (err) {
+    console.warn('[agent] could not discard a saved file:', err.code || err.message);
+  }
+}
+
+/** Start uploading a photo to Linq in the background so a later "where is X?" reply is fast. */
+function warmOutboundPhoto(deps, photoId) {
+  Promise.resolve()
+    .then(() => deps.media.toOutboundPart(photoId, { db: deps.db }))
+    .catch((err) => console.warn('[agent] photo warm-up failed:', err.code || err.message));
+}
+
 /** Delete stored photo files, but only ones that really live under dataDir/photos. */
 async function deletePhotoFiles(paths, dataDir) {
   if (!dataDir) return;
@@ -199,7 +216,9 @@ async function deletePhotoFiles(paths, dataDir) {
  *          text?: string, media?: {id?: string, url?: string, mime?: string, size?: number, filename?: string}[]}} msg
  *   output of linq.parseInbound
  * @param {{db: object, brain: {think: Function}, media: object, hash?: (sender: string) => string,
- *          dataDir?: string, now?: number | (() => number)}} deps
+ *          dataDir?: string, now?: number | (() => number), uploadsEnabled?: boolean}} deps
+ *   uploadsEnabled: photos stored on items are uploaded to Linq in the background (server.js sets it
+ *   when LINQ_API_KEY is set).
  * @returns {Promise<{parts: object[], summary: string} | null>} null for group chats
  */
 export async function handleInbound(msg, deps) {
@@ -270,6 +289,9 @@ async function processMessage(msg, deps) {
           if (err?.code !== 'NEEDS_CONVERSION') throw err;
           unreadable = true;
         }
+      } else if (saved) {
+        // Downloaded, but not a picture: do not keep the file on disk.
+        await discardSaved(deps.media, saved);
       }
     } catch (err) {
       console.error('[agent] photo failed:', err.code || err.message);
@@ -314,6 +336,9 @@ async function processMessage(msg, deps) {
     console.error('[agent] actions failed:', err.message);
     return reply(call(COPY.tryAgain, lang));
   }
+
+  // A photo that now belongs to saved items is uploaded ahead of time (not awaited, errors only warn).
+  if (deps.uploadsEnabled) for (const id of outcome.storedPhotos) warmOutboundPhoto(deps, id);
 
   if (typeof decision?.lang === 'string' && decision.lang && decision.lang !== member.lang) {
     setMemberLang(db, member.id, decision.lang.slice(0, 12));
@@ -363,13 +388,13 @@ function onboard(db, { msg, senderHash, text, hasMedia, now }) {
 
 /**
  * Execute Decision.actions in order. Only items of this home are ever touched; unknown ids are ignored.
- * @returns {{applied: number, failure: string | null, askForget: boolean}}
+ * @returns {{applied: number, failure: string | null, askForget: boolean, storedPhotos: Set<string>}}
  */
 function runActions(db, { decision, home, member, photoId, now }) {
   const actions = Array.isArray(decision?.actions) ? decision.actions.slice(0, MAX_ACTIONS) : [];
   const undo = undoGroup();
   const ctx = { db, home: home.id, member: member.id, undo, now };
-  const out = { applied: 0, failure: null, askForget: false };
+  const out = { applied: 0, failure: null, askForget: false, storedPhotos: new Set() };
   let added = false;
   let askedPlace = false;
 
@@ -385,6 +410,7 @@ function runActions(db, { decision, home, member, photoId, now }) {
         if (result.items.length > 0) {
           out.applied++;
           added = true;
+          for (const item of result.items) if (item.photo_id) out.storedPhotos.add(item.photo_id);
         } else {
           out.failure ??= 'tryAgain';
         }
@@ -431,42 +457,4 @@ function runActions(db, { decision, home, member, photoId, now }) {
 function step(out, result) {
   if (result) out.applied++;
   else out.failure ??= 'notFound';
-}
-
-// ---- step 0 helpers, kept only so the old smoke tests keep passing ----
-
-const LEGACY = {
-  welcome: {
-    en: "Hi! I'm your home's shared memory. Soon you can tell me where you put things, and anyone at home can ask me later. Right now I'm in test mode: send me a photo or a message.",
-    ar: 'أهلا! أنا ذاكرة البيت المشتركة. قريباً بتقلّي وين حطيت أغراضك، وأي حدا بالبيت بيسألني بعدين. هلق أنا بوضع التجربة: ابعتلي صورة أو رسالة.',
-  },
-  photo: {
-    en: 'Got your photo. Sending it back so we know photos work both ways.',
-    ar: 'وصلتني الصورة. عم رجّعلك ياها لنتأكد إنه الصور بتمشي بالاتجاهين.',
-  },
-  text: {
-    en: (t) => `Got it: "${t}". (Test mode, the memory comes next.)`,
-    ar: (t) => `وصلتني: "${t}". (وضع التجربة، الذاكرة جاية بعدين.)`,
-  },
-};
-
-/** @deprecated step 0 echo reply. handleInbound replaces it; remove together with its tests. */
-export function replyFor(msg) {
-  const l = ARABIC.test(msg.text || '') ? 'ar' : 'en';
-  const text = (msg.text || '').trim();
-
-  if (msg.media.length > 0) {
-    const first = msg.media.find((m) => m.url);
-    const parts = [{ type: 'text', value: LEGACY.photo[l] }];
-    if (first) parts.push({ type: 'media', url: first.url });
-    return { parts, summary: LEGACY.photo[l] };
-  }
-
-  if (!text || /^(start|activate|hi|hello|hey)\b/i.test(text) || /^(مرحبا|اهلا|أهلا|سلام)/.test(text)) {
-    return { parts: [{ type: 'text', value: LEGACY.welcome[l] }], summary: LEGACY.welcome[l] };
-  }
-
-  const short = text.length > 120 ? text.slice(0, 120) + '...' : text;
-  const value = LEGACY.text[l](short);
-  return { parts: [{ type: 'text', value }], summary: value };
 }

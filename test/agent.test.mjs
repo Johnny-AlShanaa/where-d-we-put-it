@@ -661,3 +661,106 @@ test('the default hash is a stable HMAC and the raw handle is never stored', asy
   assert.ok(!JSON.stringify(w.db.prepare('SELECT * FROM members').all()).includes(A));
   await w.cleanup();
 });
+
+// ---- attachments that are not photos ----
+
+test('a downloaded file that is not an image is discarded: no file on disk, no photo row, text still handled', async () => {
+  const w = await makeWorld({ nonImage: true });
+  await w.send(A, 'hi');
+  w.brain.next = decision({ reply: 'OK, noted.' });
+  const r = await w.send(A, 'what is this?', w.photo({ mime: undefined }));
+  assert.equal(r.parts[0].value, 'OK, noted.');
+  assert.equal(w.media.saved.length, 1, 'it was downloaded to look at its type');
+  assert.equal(w.media.discarded.length, 1);
+  assert.equal(await exists(w.media.saved[0].file), false, 'the file is removed again');
+  assert.equal(countRows(w.db, 'photos'), 0);
+  assert.equal('image' in w.brain.calls[0], false);
+  await w.cleanup();
+});
+
+test('a non-image attachment with no text is discarded and gets the help text', async () => {
+  const w = await makeWorld({ nonImage: true });
+  await w.send(A, 'hi');
+  const r = await w.send(A, '', w.photo({ mime: undefined }));
+  assert.match(r.parts[0].value, /Here's how I work/);
+  assert.equal(w.brain.calls.length, 0);
+  assert.equal(await exists(w.media.saved[0].file), false);
+  assert.equal(w.media.discarded.length, 1);
+  await w.cleanup();
+});
+
+test('a media module without discardSaved, or one whose discardSaved throws, does not break the reply', async () => {
+  const w = await makeWorld({ nonImage: true });
+  await w.send(A, 'hi');
+  delete w.media.discardSaved;
+  w.brain.next = decision({ reply: 'Fine.' });
+  const first = await w.send(A, 'a file', w.photo({ mime: undefined }));
+  assert.equal(first.parts[0].value, 'Fine.');
+
+  w.media.discardSaved = async () => {
+    throw new Error('disk error');
+  };
+  const second = await w.send(A, 'another file', w.photo({ mime: undefined }));
+  assert.equal(second.parts[0].value, 'Fine.');
+  await w.cleanup();
+});
+
+// ---- warming the outbound photo cache ----
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('uploadsEnabled: a photo saved on items starts uploading in the background, once per photo', async () => {
+  const w = await makeWorld();
+  w.deps.uploadsEnabled = true;
+  await w.send(A, 'hi');
+  w.brain.next = decision({ reply: 'Saved.', actions: [addAction('blue box', ['cables', 'charger'], { use_photo: true })] });
+  const r = await w.send(A, 'in the blue box', w.photo());
+  await settle();
+  const photoId = w.db.prepare('SELECT id FROM photos').get().id;
+  assert.deepEqual(w.media.outbound, [photoId], 'two items, one photo, one warm-up');
+  assert.equal(r.parts.length, 1, 'the reply itself is unchanged');
+  await w.cleanup();
+});
+
+test('no warm-up without the flag, without use_photo, or while the place is still unknown', async () => {
+  const w = await makeWorld();
+  await w.send(A, 'hi');
+  w.brain.next = decision({ actions: [addAction('shed', ['spade'], { use_photo: true })] });
+  await w.send(A, 'spade in the shed', w.photo());
+  await settle();
+  assert.deepEqual(w.media.outbound, [], 'flag off');
+
+  w.deps.uploadsEnabled = true;
+  w.brain.next = decision({ actions: [addAction('shed', ['rake'], { use_photo: false })] });
+  await w.send(A, 'rake in the shed', w.photo());
+  w.brain.next = decision({ reply: 'Where?', actions: [{ type: 'need_place', items: [{ name: 'passport' }] }] });
+  await w.send(A, '', w.photo());
+  await settle();
+  assert.deepEqual(w.media.outbound, [], 'a photo that is not attached to an item is not uploaded');
+
+  // the carried photo is warmed once the place arrives
+  w.brain.next = decision({ reply: 'Saved.', actions: [addAction('safe', ['passport'], { use_photo: true })] });
+  await w.send(A, 'in the safe');
+  await settle();
+  const carried = w.db.prepare('SELECT photo_id FROM items WHERE name = ?').get('passport').photo_id;
+  assert.deepEqual(w.media.outbound, [carried]);
+  await w.cleanup();
+});
+
+test('a failing warm-up never changes the reply and never rejects unhandled', async () => {
+  const w = await makeWorld({ failOutbound: true });
+  w.deps.uploadsEnabled = true;
+  await w.send(A, 'hi');
+  w.brain.next = decision({ reply: 'Saved.', actions: [addAction('shed', ['spade'], { use_photo: true })] });
+  let unhandled = null;
+  const onUnhandled = (err) => (unhandled = err);
+  process.once('unhandledRejection', onUnhandled);
+  const r = await w.send(A, 'spade in the shed', w.photo());
+  await settle();
+  await settle();
+  process.off('unhandledRejection', onUnhandled);
+  assert.equal(unhandled, null);
+  assert.equal(r.parts[0].value, 'Saved.');
+  assert.equal(countRows(w.db, 'items'), 1);
+  await w.cleanup();
+});
