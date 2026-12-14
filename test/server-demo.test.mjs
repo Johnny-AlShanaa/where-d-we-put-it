@@ -357,7 +357,7 @@ test('the page: tester, live mirror, how it works, privacy line, three chips, la
   // no external fonts, scripts, styles or images (the optional u.js tag is not in this page without a slug)
   assert.deepEqual(html.match(/(?:src|href)="https?:\/\/[^"]*"/g) ?? [], []);
   assert.ok(!/@import|url\(https?:/.test(html));
-  assert.ok(html.length < 20_000, `the page stays small (${html.length} bytes)`);
+  assert.ok(html.length < 45_000, `the page stays small (${html.length} bytes)`);
 });
 
 test('the page script parses, and the no-dash and no-brand rules hold for the page', async () => {

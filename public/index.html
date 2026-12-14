@@ -38,6 +38,9 @@
   --text-display: 2.75rem; --lh-display: 3rem; --text-h1: 2.25rem; --lh-h1: 2.5rem; --text-h2: 1.75rem; --lh-h2: 2.125rem;
   --text-h3: 1.3125rem; --lh-h3: 1.75rem; --text-lead: 1.125rem; --lh-lead: 1.75rem; --text-body: 1rem; --lh-body: 1.5rem;
   --text-small: 0.875rem; --lh-small: 1.25rem; --text-label: 0.75rem; --lh-label: 1rem;
+  --frame: #14232B; --frame-line: #14232B; --glow: rgba(242, 177, 52, 0.3);
+  --shadow: 0 1px 2px rgba(20, 35, 43, 0.05), 0 10px 28px -14px rgba(20, 35, 43, 0.22);
+  --shadow-lg: 0 2px 4px rgba(20, 35, 43, 0.08), 0 30px 60px -24px rgba(20, 35, 43, 0.45);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -45,63 +48,127 @@
     --paper: #0F1A1F; --surface: #18272E; --ink: #F2EEE3; --ink-soft: #A8B5B9; --line: #2C3D45;
     --tag-soft: #F2B134; --tag-edge: #0A1216; --spruce: #86D0C6; --question-bg: #2F424B; --question-ink: #F2EEE3;
     --field: #0F1A1F; --field-line: #7E8F96;
+    --frame: #070D10; --frame-line: #3A4D56; --glow: rgba(242, 177, 52, 0.13);
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+    --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.4), 0 30px 60px -24px rgba(0, 0, 0, 0.8);
   }
 }
-* { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 96px; }
 body { margin: 0; font: var(--text-body)/var(--lh-body) var(--font-body); background: var(--paper); color: var(--ink); }
-[lang="ar"] { font-family: "Segoe UI", "Geeza Pro", "Noto Sans Arabic", Tahoma, Arial, sans-serif; }
-main { max-width: 960px; margin: 0 auto; padding: 18px 20px 56px; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
 :focus-visible { outline: 3px solid var(--spruce); outline-offset: 3px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.skip { position: absolute; left: 12px; top: -60px; background: var(--surface); color: var(--ink); padding: 8px 12px; border-radius: 8px; z-index: 5; }
+.skip { position: absolute; left: 12px; top: -60px; background: var(--surface); color: var(--ink); padding: 8px 12px; border-radius: 8px; z-index: 9; }
 .skip:focus { top: 8px; }
-h1, h2 { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.015em; margin: 0; text-wrap: balance; }
-.logo { display: inline-block; line-height: 0; border-radius: 6px; }
-.logo img { display: block; height: 38px; width: auto; }
+.defs { position: absolute; width: 0; height: 0; }
+[hidden] { display: none !important; }
+h1, h2 { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.02em; margin: 0; text-wrap: balance; }
+h1 { font-size: var(--text-h1); line-height: var(--lh-h1); }
+h2 { font-size: var(--text-h2); line-height: var(--lh-h2); }
+h3 { font: 700 var(--text-lead)/1.5rem var(--font-display); letter-spacing: -0.01em; margin: 0; }
+p { margin: 0; text-wrap: pretty; }
+a { color: var(--spruce); }
 .ico, .mark { display: inline-block; flex: none; background: currentColor; -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; }
 .ico { width: 24px; height: 24px; }
 .mark { width: 28px; height: 28px; -webkit-mask-image: url(/brand/logo/mark-mono.svg); mask-image: url(/brand/logo/mark-mono.svg); }
+.i-box { -webkit-mask-image: url(/brand/icons/box.svg); mask-image: url(/brand/icons/box.svg); }
 .i-home { -webkit-mask-image: url(/brand/icons/home.svg); mask-image: url(/brand/icons/home.svg); }
 .i-photo { -webkit-mask-image: url(/brand/icons/photo.svg); mask-image: url(/brand/icons/photo.svg); }
+.i-pin { -webkit-mask-image: url(/brand/icons/pin.svg); mask-image: url(/brand/icons/pin.svg); }
 .i-search { -webkit-mask-image: url(/brand/icons/search.svg); mask-image: url(/brand/icons/search.svg); }
+.i-undo { -webkit-mask-image: url(/brand/icons/undo.svg); mask-image: url(/brand/icons/undo.svg); }
+.ic { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .b .ico { width: 18px; height: 18px; vertical-align: -3px; }
 
-.hero { padding: 26px 0 28px; }
-.hero-text { max-width: 640px; }
-.art { display: none; }
-h1 { font-size: var(--text-h1); line-height: var(--lh-h1); margin: 0 0 12px; }
-.lead { font-size: var(--text-lead); line-height: var(--lh-lead); color: var(--ink-soft); margin: 0 0 24px; }
-.start { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; max-width: 380px; background: var(--tag); color: var(--on-tag); text-decoration: none; font-weight: 700; font-size: 1.125rem; line-height: 1.2; padding: 15px 20px; border-radius: 14px; box-shadow: 0 3px 0 var(--tag-edge); }
-.start:active, .send:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--tag-edge); }
-.note { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); margin: 14px 0 0; max-width: 380px; }
-@media (min-width: 860px) {
-  main { padding-top: 26px; }
-  .hero { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 48px; align-items: center; padding: 44px 0 40px; }
-  h1 { font-size: var(--text-display); line-height: var(--lh-display); }
-  .art { display: block; height: 230px; background: url(/brand/logo/mark.svg) center / contain no-repeat; }
+/* header */
+.top { position: sticky; top: 0; z-index: 5; background: var(--paper); border-bottom: 1px solid var(--line); }
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .top { background: color-mix(in srgb, var(--paper) 82%, transparent); -webkit-backdrop-filter: saturate(1.5) blur(12px); backdrop-filter: saturate(1.5) blur(12px); }
 }
-@media (min-width: 860px) and (prefers-color-scheme: dark) { .art { background-image: url(/brand/logo/mark-dark.svg); } }
+.bar { display: flex; align-items: center; gap: 24px; min-height: 62px; }
+.logo { display: inline-block; line-height: 0; border-radius: 6px; margin-right: auto; }
+.logo img { display: block; height: 38px; width: auto; }
+.nav { display: none; gap: 26px; }
+.nav a, .foot a { color: var(--ink-soft); text-decoration: none; font-size: 0.94rem; font-weight: 600; }
+.nav a:hover, .foot a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.pill { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border: 1.5px solid var(--ink); border-radius: 999px; color: var(--ink); text-decoration: none; font-weight: 700; font-size: 0.94rem; white-space: nowrap; }
+.pill:hover { background: var(--ink); color: var(--paper); }
 
-.cols { display: grid; gap: 18px; margin: 10px 0 34px; }
-@media (min-width: 860px) { .cols { grid-template-columns: 1.15fr 1fr; align-items: start; } }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; min-width: 0; }
-h2 { font-size: var(--text-h3); line-height: var(--lh-h3); margin: 0 0 4px; }
-.sub { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); margin: 0 0 12px; }
-.log { height: 270px; overflow-y: auto; padding: 4px 8px 4px 2px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-.b { max-width: 86%; padding: 9px 13px; border-radius: 18px; margin: 7px 0; font-size: 0.98rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* hero */
+.hero { padding: 30px 0 44px; background: radial-gradient(22rem 17rem at 50% 76%, var(--glow), transparent 70%); }
+.eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 10px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: var(--text-small); line-height: var(--lh-small); font-weight: 600; }
+.eyebrow i { width: 8px; height: 8px; border-radius: 50%; background: var(--spruce); }
+.hl { text-decoration: underline; text-decoration-color: var(--tag); text-decoration-thickness: 0.13em; text-underline-offset: 0.14em; text-decoration-skip-ink: none; }
+.lead { font-size: var(--text-lead); line-height: var(--lh-lead); color: var(--ink-soft); margin: 14px 0 24px; max-width: 34rem; }
+.cta { display: flex; flex-direction: column; gap: 6px; }
+.start { display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--tag); color: var(--on-tag); text-decoration: none; font-weight: 700; font-size: 1.125rem; line-height: 1.2; padding: 16px 24px; border-radius: 14px; box-shadow: 0 3px 0 var(--tag-edge); }
+.start:hover, .send:hover { filter: brightness(1.05); }
+.start:active, .send:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--tag-edge); }
+.alt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 46px; padding: 0 8px; font-weight: 700; text-decoration: none; }
+.alt:hover span:first-child { text-decoration: underline; text-underline-offset: 4px; }
+.note { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); margin-top: 10px; max-width: 30rem; }
+.note strong { color: var(--ink); white-space: nowrap; }
+.ticks { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 18px 0 0; padding: 0; font-size: var(--text-small); line-height: var(--lh-small); font-weight: 600; }
+.ticks li, .plist li { position: relative; padding-left: 22px; }
+.ticks li::before, .plist li::before { content: ""; position: absolute; left: 4px; top: 3px; width: 6px; height: 11px; border: solid var(--spruce); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+
+/* phone mockup */
+.phone { width: min(318px, 100%); margin: 40px auto 0; padding: 9px; border-radius: 46px; background: var(--frame); box-shadow: 0 0 0 1px var(--frame-line), var(--shadow-lg); }
+.screen { display: flex; flex-direction: column; border-radius: 37px; overflow: hidden; background: var(--surface); }
+.island { width: 80px; height: 22px; margin: 9px auto 0; border-radius: 99px; background: var(--frame); }
+.ph-head { display: flex; align-items: center; gap: 9px; padding: 9px 14px 10px; border-bottom: 1px solid var(--line); font-size: var(--text-small); line-height: 1.15rem; }
+.ph-head img, .av { border-radius: 50%; flex: none; }
+.ph-head b { display: block; }
+.ph-head small { display: block; color: var(--ink-soft); font-size: 0.72rem; }
+.ph-chat { display: flex; flex-direction: column; gap: 6px; padding: 10px 11px 12px; font-size: 0.86rem; line-height: 1.2rem; }
+.m { max-width: 84%; padding: 7px 11px; border-radius: 17px; }
+.m.me { align-self: flex-end; background: var(--question-bg); color: var(--question-ink); border-bottom-right-radius: 5px; }
+.m.bot { align-self: flex-start; background: var(--paper); border: 1px solid var(--line); border-bottom-left-radius: 5px; }
+.m.pic { width: 56%; padding: 0; overflow: hidden; line-height: 0; border-radius: 15px 15px 5px 15px; }
+.m.pic svg { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; }
+.when { align-self: center; margin: 4px 0 1px; font-size: 0.7rem; line-height: 1rem; font-weight: 600; color: var(--ink-soft); }
+.place { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px 0 5px; border-radius: 99px; background: var(--tag-soft); color: var(--on-tag); font-weight: 600; white-space: nowrap; }
+.place .ico { width: 13px; height: 13px; }
+.m.ans { display: flex; align-items: center; gap: 10px; max-width: 92%; padding: 8px 12px 8px 8px; }
+.thumb { flex: none; width: 60px; height: 45px; border-radius: 10px; }
+.ph-bar { display: flex; align-items: center; margin: 0 11px 13px; padding: 5px 5px 5px 14px; border: 1px solid var(--line); border-radius: 99px; color: var(--ink-soft); font-size: 0.82rem; line-height: 1rem; }
+.ph-bar i { position: relative; margin-left: auto; width: 25px; height: 25px; border-radius: 50%; background: var(--tag); }
+.ph-bar i::after { content: ""; position: absolute; left: 8.5px; top: 10px; width: 8px; height: 8px; border: solid var(--on-tag); border-width: 2.5px 0 0 2.5px; transform: rotate(45deg); }
+
+/* sections */
+.sec { padding: 56px 0; }
+.hero + .sec { padding-top: 40px; }
+.band { background: var(--surface); border-block: 1px solid var(--line); }
+.head { max-width: 40rem; margin-bottom: 28px; }
+.kicker { font: 700 var(--text-label)/var(--lh-label) var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--spruce); margin-bottom: 10px; }
+.head .sub { font-size: var(--text-lead); line-height: var(--lh-lead); color: var(--ink-soft); margin-top: 10px; }
+.badge { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--tag-soft); color: var(--on-tag); flex: none; }
+.card, .steps li { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); min-width: 0; }
+.steps, .feats, .plist { list-style: none; margin: 0; padding: 0; display: grid; }
+.steps { gap: 16px; counter-reset: step; }
+.steps li { counter-increment: step; padding: 22px; }
+.steps li::before { content: "Step " counter(step); float: right; font: 700 var(--text-label)/var(--lh-label) var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); padding: 5px 10px; border: 1px solid var(--line); border-radius: 99px; }
+.steps .badge { margin-bottom: 16px; }
+.steps p, .feats p, .plist p { color: var(--ink-soft); margin-top: 6px; }
+code { font: 700 0.9em var(--font-label); background: var(--tag-soft); color: var(--on-tag); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+.feats { gap: 26px 36px; }
+.feats li { display: flex; gap: 16px; align-items: flex-start; }
+
+/* see it live */
+.cols { display: grid; gap: 18px; }
+.card { padding: 20px; display: flex; flex-direction: column; }
+.card-head { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+.card h3 { font-size: var(--text-h3); line-height: var(--lh-h3); }
+.sub { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); margin-top: 2px; }
+.log { height: 280px; overflow-y: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); margin-bottom: 12px; }
+.b { width: fit-content; max-width: 86%; padding: 9px 13px; border-radius: 18px; margin: 7px 0; font-size: 0.98rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 .me { background: var(--question-bg); color: var(--question-ink); margin-left: auto; border-bottom-right-radius: 6px; }
-.bot { background: var(--paper); border: 1px solid var(--line); border-bottom-left-radius: 6px; }
+.bot { background: var(--surface); border: 1px solid var(--line); border-bottom-left-radius: 6px; }
+.mirror .bot { background: var(--paper); }
 .err { border: 1px dashed var(--ink-soft); }
 .typing { display: flex; gap: 5px; width: 62px; padding: 14px 15px; }
 .typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-soft); }
-@media (prefers-reduced-motion: no-preference) {
-  .typing span { animation: dot 1.1s ease-in-out infinite; }
-  .typing span:nth-child(2) { animation-delay: 0.15s; }
-  .typing span:nth-child(3) { animation-delay: 0.3s; }
-  @keyframes dot { 50% { transform: translateY(-4px); opacity: 0.5; } }
-  .live:not(.off) i { animation: glow 1.6s ease-in-out infinite; }
-  @keyframes glow { 50% { opacity: 0.45; } }
-}
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .chip { font: inherit; font-size: var(--text-small); background: var(--surface); color: var(--ink); border: 1px solid var(--field-line); border-radius: 999px; padding: 8px 13px; min-height: 40px; cursor: pointer; }
 .chip:hover { background: var(--tag-soft); color: var(--on-tag); border-color: var(--tag-edge); }
@@ -113,82 +180,258 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .live { display: inline-flex; align-items: center; gap: 6px; font: 700 var(--text-label)/var(--lh-label) var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--spruce); margin-left: 8px; vertical-align: middle; }
 .live i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .live.off { color: var(--ink-soft); }
-.mirror { list-style: none; margin: 0; padding: 0; }
+.mirror { list-style: none; margin: 14px 0 0; padding: 0; }
 .mirror li { margin: 10px 0; display: flex; flex-direction: column; }
 .mirror li.in { align-items: flex-end; }
 .mirror li.out { align-items: flex-start; }
+.mirror .b { margin: 0; }
+.mirror:empty { display: none; }
 .cap { font: 700 var(--text-label)/var(--lh-label) var(--font-label); letter-spacing: 0.04em; color: var(--ink-soft); margin: 0 6px 3px; }
-.empty { margin: 6px 0 0; padding: 14px; border: 1px dashed var(--field-line); border-radius: 12px; color: var(--ink-soft); font-size: 0.94rem; }
+.empty { flex: 1; display: grid; place-items: center; text-align: center; margin-top: 14px; padding: 22px 18px; border: 1px dashed var(--field-line); border-radius: 14px; color: var(--ink-soft); font-size: 0.94rem; }
 
-h2.big { font-size: var(--text-h2); line-height: var(--lh-h2); }
-.steps { list-style: none; margin: 14px 0 34px; padding: 0; display: grid; gap: 14px; }
-.steps li { display: flex; gap: 14px; align-items: flex-start; max-width: 640px; }
-.badge { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--tag-soft); color: var(--on-tag); flex: none; }
-@media (min-width: 860px) { .steps { grid-template-columns: repeat(3, 1fr); gap: 24px; } .steps li { flex-direction: column; } }
-footer { max-width: 640px; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); border-top: 1px solid var(--line); padding-top: 16px; }
+/* privacy, closing panel, footer */
+.plist li { padding: 18px 0 20px 34px; border-top: 1px solid var(--line); }
+.plist li::before { left: 7px; top: 22px; width: 7px; height: 13px; }
+.fine { font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); padding-top: 18px; border-top: 1px solid var(--line); }
+.panel { position: relative; overflow: hidden; padding: 36px 24px; border-radius: 26px; background: var(--question-bg); color: var(--question-ink); box-shadow: var(--shadow); }
+.panel p { margin: 10px 0 22px; max-width: 30rem; opacity: 0.85; }
+.foot { border-top: 1px solid var(--line); padding: 26px 0 34px; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); }
+.foot-in { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: center; justify-content: space-between; }
+.fname { display: flex; align-items: center; gap: 8px; font: 700 1.0625rem/1.5rem var(--font-display); color: var(--ink); }
+.fname .mark { width: 24px; height: 24px; }
+.foot nav { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+
+@media (min-width: 640px) {
+  .cta { flex-direction: row; align-items: center; gap: 18px; }
+  .start { display: inline-flex; }
+  .feats { grid-template-columns: repeat(2, 1fr); }
+  .panel { padding: 48px; }
+}
+@media (min-width: 900px) {
+  .nav { display: flex; }
+  h1 { font-size: 3.25rem; line-height: 3.5rem; }
+  .hero { padding: 56px 0 52px; background: radial-gradient(30rem 24rem at 82% 46%, var(--glow), transparent 70%); }
+  .hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 318px; gap: 64px; align-items: center; }
+  .phone { margin: 0; }
+  .sec { padding: 84px 0; }
+  .hero + .sec { padding-top: 52px; }
+  .head { margin-bottom: 36px; }
+  .steps { grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .feats { grid-template-columns: repeat(3, 1fr); gap: 40px; }
+  .feats li { display: block; }
+  .feats .badge { margin-bottom: 16px; }
+  .cols { grid-template-columns: 1.15fr 1fr; gap: 22px; }
+  .card { padding: 24px; }
+  .log { height: 320px; }
+  .plist { grid-template-columns: 1fr 1fr; column-gap: 56px; }
+  .panel::after { content: ""; position: absolute; right: 40px; top: 50%; width: 190px; height: 190px; margin-top: -95px; background: url(/brand/logo/mark-dark.svg) center / contain no-repeat; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+  .start, .send, .pill, .chip { transition: transform 0.12s, box-shadow 0.12s, filter 0.12s, background-color 0.15s, color 0.15s; }
+  .ph-chat > * { animation: pop 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both; animation-delay: calc(var(--i) * 0.24s + 0.25s); }
+  @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
+  .rv.pre { opacity: 0; transform: translateY(14px); }
+  .rv.pre.in { opacity: 1; transform: none; transition: opacity 0.5s ease, transform 0.5s ease; }
+  .typing span { animation: dot 1.1s ease-in-out infinite; }
+  .typing span:nth-child(2) { animation-delay: 0.15s; }
+  .typing span:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes dot { 50% { transform: translateY(-4px); opacity: 0.5; } }
+  .live:not(.off) i { animation: glow 1.6s ease-in-out infinite; }
+  @keyframes glow { 50% { opacity: 0.45; } }
+}
+/* on paper everything shows, even the parts not scrolled to yet */
+@media print {
+  .top { position: static; }
+  .rv.pre { opacity: 1; transform: none; }
+}
 </style>
 </head>
 <body>
 <a class="skip" href="#try">Skip to the live demo</a>
-<main>
-  <header>
+<svg class="defs" aria-hidden="true" focusable="false">
+  <symbol id="pic" viewBox="0 0 200 150">
+    <path fill="#0B5754" d="M0 0h200v150H0z"/>
+    <path fill="#08403E" d="M0 112h200v38H0z"/>
+    <path fill="#C98A12" d="M0 104h200v9H0z"/>
+    <path fill="#F2B134" d="M52 54h96v50H52z"/>
+    <path fill="#C98A12" d="M52 54h96v8H52z"/>
+    <path fill="#FBE7BC" d="M52 54L38 42h34l12 12zM148 54l14-12h-34l-12 12z"/>
+    <rect x="76" y="72" width="48" height="21" rx="3" fill="#FFFDF8"/>
+    <path fill="none" stroke="#14232B" stroke-width="3" stroke-linecap="round" d="M84 79.5h32M84 86h19"/>
+    <path fill="none" stroke="#F5F2EA" stroke-width="2" stroke-linecap="round" d="M92 54c-8-26 16-34 22-18s22 8 30-16"/>
+    <g fill="#F2B134" stroke="#0B5754" stroke-width="1.5"><circle cx="89" cy="36" r="5"/><circle cx="103" cy="24" r="5" fill="#FFFDF8"/><circle cx="118" cy="43" r="5"/><circle cx="134" cy="38" r="5" fill="#FFFDF8"/><circle cx="143" cy="22" r="5"/></g>
+  </symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c-3.2 3.3-3.2 13.7 0 17M12 3.5c3.2 3.3 3.2 13.7 0 17"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5M12 14.5v2"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5v-7A2.5 2.5 0 0 1 6.5 4z"/><path d="M8.5 10h7"/></symbol>
+</svg>
+
+<header class="top">
+  <div class="wrap bar">
     <a class="logo" href="/"><picture>
       <source media="(prefers-color-scheme: dark)" srcset="/brand/logo/lockup-horizontal-dark.svg">
       <img src="/brand/logo/lockup-horizontal.svg" alt="Where'd We Put It?" width="165" height="38">
     </picture></a>
-  </header>
-
-  <section class="hero">
-    <div class="hero-text">
-      <h1>Where&rsquo;d we put the tree lights?</h1>
-      <p class="lead">Your home's shared memory, inside iMessage. Text a photo of a box and where it lives. Later, anyone at home just asks, and gets the place and the photo back.</p>
-
-      <a class="start" href="sms:{{LINQ_NUMBER}}?&body=START"><span class="mark" aria-hidden="true"></span>Text START to begin</a>
-      <p class="note">Opens Messages on your iPhone. No app, no sign-up.<span id="numline"> On a computer? Text anything to <strong id="num">{{LINQ_NUMBER}}</strong> from your phone, or try it right below.</span></p>
-    </div>
-    <div class="art" aria-hidden="true"></div>
-  </section>
-
-  <div class="cols">
-    <section class="card" id="try" aria-labelledby="try-h">
-      <h2 id="try-h">Try it here</h2>
-      <p class="sub">A sample home with a few things already saved. Ask in any language, or tell me where you put something.</p>
-      <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation with the bot">
-        <div class="b bot">Hi! This sample home has a few things saved. Ask me where something is, or tell me where you put something.</div>
-      </div>
-      <div class="chips" role="group" aria-label="Suggestions">
-        <button type="button" class="chip">Where are the Christmas lights?</button>
-        <button type="button" class="chip">The drill is now in the garage</button>
-        <button type="button" class="chip">¿Dónde están los pasaportes?</button>
-      </div>
-      <form id="form" autocomplete="off">
-        <label class="sr" for="msg">Your message</label>
-        <input id="msg" type="text" maxlength="500" placeholder="Ask or tell me something" enterkeyhint="send">
-        <button id="send" class="send" type="submit">Send</button>
-      </form>
-    </section>
-
-    <section class="card" aria-labelledby="live-h">
-      <h2 id="live-h">Live from iMessage <span class="live" id="state"><i></i><span id="statetext">live</span></span></h2>
-      <p class="sub">The last 5 real messages, with phone numbers and e-mails hidden. Updates every 5 seconds.</p>
-      <ul id="mirror" class="mirror" aria-label="Last 5 messages"></ul>
-      <p id="empty" class="empty">Nothing here yet. Text the number above and watch your message appear.</p>
-    </section>
+    <nav class="nav" aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#privacy">Privacy</a>
+    </nav>
+    <a class="pill" href="#live">See it live</a>
   </div>
+</header>
 
-  <section class="how" aria-labelledby="how-h">
-    <h2 id="how-h" class="big">How it works</h2>
-    <ol class="steps">
-      <li><span class="badge"><span class="ico i-home" aria-hidden="true"></span></span><span>Tap the button and send the message that is ready for you. That's the whole setup, any first message works.</span></li>
-      <li><span class="badge"><span class="ico i-photo" aria-hidden="true"></span></span><span>Snap a photo of a box or a shelf and say where it is, in any language.</span></li>
-      <li><span class="badge"><span class="ico i-search" aria-hidden="true"></span></span><span>Ask anytime: "where's the drill?", "¿dónde están los adornos?", "<bdi lang="ar">وين أغراض العيد؟</bdi>"</span></li>
-    </ol>
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <div class="hero-text">
+        <p class="eyebrow"><i></i>A shared home memory, inside iMessage</p>
+        <h1>Never ask <span class="hl">&ldquo;where&rsquo;d we put it?&rdquo;</span> again.</h1>
+        <p class="lead">Text a photo of a box and where it lives. Later, anyone at home just asks, in any language, and gets the place and the photo back.</p>
+        <div class="cta">
+          <a class="start" href="sms:{{LINQ_NUMBER}}?&body=START"><span class="mark" aria-hidden="true"></span>Text START to begin</a>
+          <a class="alt" href="#try"><span>Try it in your browser</span><span aria-hidden="true">&darr;</span></a>
+        </div>
+        <p class="note">Opens Messages on your iPhone, with the text ready to send.<span id="numline"> On a computer? Text anything to <strong id="num">{{LINQ_NUMBER}}</strong> from your phone.</span></p>
+        <ul class="ticks"><li>No app</li><li>No sign-up</li><li>Any language</li></ul>
+      </div>
+
+      <div class="phone" role="img" aria-label="Example conversation. Sara texts a photo of a box and writes: Christmas lights, garage top shelf. The bot confirms it is saved. Three weeks later Tom asks: where are the Christmas lights? The bot answers with the place, garage, top shelf, and the photo.">
+        <div class="screen">
+          <div class="island"></div>
+          <div class="ph-head"><img src="/brand/avatar.svg" alt="" width="34" height="34"><span><b>Where&rsquo;d We Put It?</b><small>Your home&rsquo;s memory</small></span></div>
+          <div class="ph-chat">
+            <p class="when" style="--i:0">Sara, Nov 2</p>
+            <div class="m me pic" style="--i:1"><svg viewBox="0 0 200 150"><use href="#pic"/></svg></div>
+            <div class="m me" style="--i:2">Christmas lights, garage top shelf</div>
+            <div class="m bot" style="--i:3">Saved: Christmas lights are in <span class="place"><span class="ico i-pin"></span>garage, top shelf</span></div>
+            <p class="when" style="--i:4">Tom, 3 weeks later</p>
+            <div class="m me" style="--i:5">where are the Christmas lights?</div>
+            <div class="m bot ans" style="--i:6"><svg class="thumb" viewBox="0 0 200 150"><use href="#pic"/></svg><span><span class="place"><span class="ico i-pin"></span>garage, top shelf</span><br>Saved by Sara on Nov 2.</span></div>
+          </div>
+          <div class="ph-bar">Text message<i></i></div>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <footer>
-    Your photos and messages are used only to answer your household. Phone numbers are never shown on this page or in our logs. The web tester runs on a sample home that is deleted after 24 hours.
-  </footer>
+  <section class="sec" id="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="kicker">How it works</p>
+        <h2 id="how-h">Three texts, and your home remembers</h2>
+      </div>
+      <ol class="steps rv">
+        <li><span class="badge"><span class="ico i-box" aria-hidden="true"></span></span><h3>Text a photo and the place</h3><p>Snap the box or the shelf and say where it lives: &ldquo;Christmas lights, garage, top shelf&rdquo;. A plain sentence without a photo works too.</p></li>
+        <li><span class="badge"><span class="ico i-home" aria-hidden="true"></span></span><h3>Bring your home in</h3><p>You get a short code. Everyone at home texts <code>JOIN TEA-31</code> once, and you all share one memory.</p></li>
+        <li><span class="badge"><span class="ico i-search" aria-hidden="true"></span></span><h3>Ask, anytime</h3><p>&ldquo;Where&rsquo;s the drill?&rdquo;, &ldquo;Wo ist der Adventskranz?&rdquo;, &ldquo;¿Dónde están los pasaportes?&rdquo; The place comes back, with the photo.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="sec band" id="features" aria-labelledby="feat-h">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="kicker">Features</p>
+        <h2 id="feat-h">Small enough to text. Smart enough to find it.</h2>
+      </div>
+      <ul class="feats rv">
+        <li><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg></span><div><h3>Any language</h3><p>Save it in English, ask in German, Spanish or French. It answers in the language you ask in.</p></div></li>
+        <li><span class="badge"><span class="ico i-photo" aria-hidden="true"></span></span><div><h3>Photos, not just words</h3><p>It reads what is in the photo for you, and sends the photo back with the answer.</p></div></li>
+        <li><span class="badge"><span class="ico i-home" aria-hidden="true"></span></span><div><h3>The whole family</h3><p>One code, one shared memory. Whoever put it away, anyone at home can find it.</p></div></li>
+        <li><span class="badge"><span class="ico i-undo" aria-hidden="true"></span></span><div><h3>Fix or undo in your own words</h3><p>&ldquo;I moved the drill to the shed&rdquo; updates it. &ldquo;Oops, undo that&rdquo; takes it back.</p></div></li>
+        <li><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></span><div><h3>Privacy by design</h3><p>Phone numbers are never stored, photos never get a public link, and you can wipe it all.</p></div></li>
+        <li><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-chat"/></svg></span><div><h3>No app and no login</h3><p>It lives in Messages, already on your iPhone. Nothing to install, no password.</p></div></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="sec" id="live" aria-labelledby="see-h">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="kicker">See it live</p>
+        <h2 id="see-h">Don&rsquo;t take our word for it</h2>
+        <p class="sub">Talk to a sample home right here, or text the real number and watch your message arrive.</p>
+      </div>
+      <div class="cols rv">
+        <section class="card" id="try" aria-labelledby="try-h">
+          <div class="card-head">
+            <img class="av" src="/brand/avatar.svg" alt="" width="40" height="40">
+            <div>
+              <h3 id="try-h">Try it here</h3>
+              <p class="sub">A sample home with a few things already saved. Ask in any language, or tell me where you put something.</p>
+            </div>
+          </div>
+          <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation with the bot">
+            <div class="b bot" dir="auto">Hi! This sample home has a few things saved. Ask me where something is, or tell me where you put something.</div>
+          </div>
+          <div class="chips" role="group" aria-label="Suggestions">
+            <button type="button" class="chip">Where are the Christmas lights?</button>
+            <button type="button" class="chip">The drill is now in the garage</button>
+            <button type="button" class="chip">¿Dónde están los pasaportes?</button>
+          </div>
+          <form id="form" autocomplete="off">
+            <label class="sr" for="msg">Your message</label>
+            <input id="msg" type="text" dir="auto" maxlength="500" placeholder="Ask or tell me something" enterkeyhint="send">
+            <button id="send" class="send" type="submit">Send</button>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="live-h">
+          <h3 id="live-h">Live from iMessage <span class="live" id="state"><i></i><span id="statetext">live</span></span></h3>
+          <p class="sub">The last 5 real messages, with phone numbers and e-mails hidden. Updates every 5 seconds.</p>
+          <ul id="mirror" class="mirror" aria-label="Last 5 messages"></ul>
+          <p id="empty" class="empty">Nothing here yet. Text the number above and watch your message appear.</p>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec band" id="privacy" aria-labelledby="priv-h">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="kicker">Privacy</p>
+        <h2 id="priv-h">Your home stays your business</h2>
+        <p class="sub">A memory for your home only works if you can trust it. Here is what we keep, in plain words.</p>
+      </div>
+      <div class="rv">
+        <ul class="plist">
+          <li><h3>No phone numbers stored</h3><p>We keep a one-way code instead of your number. It tells people at home apart and cannot be turned back into a number.</p></li>
+          <li><h3>Photos stay private</h3><p>Your photos never get a public link. They only come back to people in your home, inside Messages.</p></li>
+          <li><h3>Nothing readable in our logs</h3><p>Our logs hold no message text and no phone numbers, only lengths and timings.</p></li>
+          <li><h3>Wipe it whenever you like</h3><p>Text &ldquo;forget everything&rdquo;, confirm with a yes, and your whole home is gone.</p></li>
+        </ul>
+        <p class="fine">Your photos and messages are used only to answer your household. The live feed on this page shows only the last 5 messages, with phone numbers and e-mail addresses hidden. The web tester runs on a sample home that is deleted after 24 hours.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" aria-labelledby="go-h">
+    <div class="wrap">
+      <div class="panel rv">
+        <h2 id="go-h">Start with one box.</h2>
+        <p>Text START, send a photo, say where it goes. The next time someone asks, the answer is already there.</p>
+        <a class="start" href="sms:{{LINQ_NUMBER}}?&body=START"><span class="mark" aria-hidden="true"></span>Text START to begin</a>
+      </div>
+    </div>
+  </section>
 </main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div>
+      <div class="fname"><span class="mark" aria-hidden="true"></span>Where&rsquo;d We Put It?</div>
+      <p>No app. No sign-up. Just text.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#live">See it live</a>
+      <a href="#privacy">Privacy</a>
+    </nav>
+  </div>
+</footer>
 
 <script>
 (() => {
@@ -196,7 +439,24 @@ footer { max-width: 640px; font-size: var(--text-small); line-height: var(--lh-s
   const log = $('log'), input = $('msg'), send = $('send'), form = $('form');
   const chips = document.querySelectorAll('.chip');
 
-  if (!$('num').textContent.trim()) $('numline').hidden = true;
+  const num = $('num'), nanp = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(num.textContent.trim());
+  if (!num.textContent.trim()) $('numline').hidden = true;
+  else if (nanp) num.textContent = `+1 (${nanp[1]}) ${nanp[2]}-${nanp[3]}`;
+
+  // ---- sections rise in gently, once, and only when motion is welcome ----
+  if ('IntersectionObserver' in window && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        e.target.classList.add('in');
+        io.unobserve(e.target);
+      }
+    }, { rootMargin: '0px 0px -6% 0px' });
+    document.querySelectorAll('.rv').forEach((el) => {
+      el.classList.add('pre');
+      io.observe(el);
+    });
+  }
 
   // ---- one random session per browser, so the sample home is yours ----
   const SESSION_RE = /^[A-Za-z0-9_-]{8,40}$/;
@@ -220,9 +480,11 @@ footer { max-width: 640px; font-size: var(--text-small); line-height: var(--lh-s
     chips.forEach((c) => (c.disabled = v));
     log.setAttribute('aria-busy', String(v));
   };
+  // dir="auto": a bubble in a right-to-left language reads the right way round
   const bubble = (cls, text) => {
     const d = document.createElement('div');
     d.className = 'b ' + cls;
+    d.dir = 'auto';
     d.textContent = text;
     log.appendChild(d);
     log.scrollTop = log.scrollHeight;
@@ -306,6 +568,7 @@ footer { max-width: 640px; font-size: var(--text-small); line-height: var(--lh-s
       cap.textContent = (t.direction === 'out' ? 'Bot' : String(t.who || 'someone').slice(0, 8)) + ' · ' + ago(t.at);
       const b = document.createElement('div');
       b.className = 'b ' + (t.direction === 'out' ? 'bot' : 'me');
+      b.dir = 'auto';
       b.textContent = t.text || (t.media > 0 ? '' : '…');
       if (t.media > 0) {
         const pic = document.createElement('span');
