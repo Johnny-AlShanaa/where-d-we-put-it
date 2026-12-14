@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where'd We Put It? Your home's shared memory, by iMessage</title>
+<meta name="description" content="Text a photo of a box and where it lives. Anyone at home can ask later and get the place and the photo back. No app.">
+{{MS_TRACKER}}
+<style>
+  :root {
+    --bg: #fbf7f1;
+    --ink: #1f2a2e;
+    --muted: #5b676b;
+    --accent: #0a7cff;
+    --card: #ffffff;
+    --line: #e7dfd3;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.5;
+  }
+  main { max-width: 560px; margin: 0 auto; padding: 48px 20px 64px; }
+  h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.02em; }
+  .lead { font-size: 1.1rem; color: var(--muted); margin: 0 0 28px; }
+  .start {
+    display: block;
+    text-align: center;
+    background: var(--accent);
+    color: #fff;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 1.15rem;
+    padding: 16px 20px;
+    border-radius: 14px;
+    box-shadow: 0 6px 18px rgba(10, 124, 255, 0.25);
+  }
+  .start:active { transform: translateY(1px); }
+  .note { font-size: 0.9rem; color: var(--muted); margin: 10px 0 36px; text-align: center; }
+  .chat {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 18px;
+    margin-bottom: 32px;
+  }
+  .bubble { max-width: 82%; padding: 9px 13px; border-radius: 18px; margin: 6px 0; font-size: 0.98rem; }
+  .me { background: var(--accent); color: #fff; margin-left: auto; border-bottom-right-radius: 6px; }
+  .bot { background: #e9e9eb; color: #111; border-bottom-left-radius: 6px; }
+  .who { font-size: 0.75rem; color: var(--muted); margin: 14px 0 0; }
+  h2 { font-size: 1.15rem; margin: 0 0 10px; }
+  ol { padding-left: 22px; margin: 0 0 28px; }
+  li { margin: 6px 0; }
+  footer { font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Where'd we put the tree lights?</h1>
+  <p class="lead">Your home's shared memory, inside iMessage. Text a photo of a box and where it lives. Later, anyone at home just asks, and gets the place and the photo back.</p>
+
+  <a class="start" href="sms:{{LINQ_NUMBER}}?&amp;body=START">Text START to begin</a>
+  <p class="note">Opens Messages on your iPhone. Works with iMessage, no app and no sign-up.</p>
+
+  <div class="chat" aria-label="Example conversation">
+    <div class="bubble me">📷 Christmas lights, blue box, top shelf in the garage</div>
+    <div class="bubble bot">Saved: tree lights, blue box, garage top shelf.</div>
+    <p class="who">Three weeks later, someone else at home:</p>
+    <div class="bubble me">where are the tree lights?</div>
+    <div class="bubble bot">Garage, top shelf, blue box. Here's the photo from when it was put away. 📷</div>
+  </div>
+
+  <h2>How it works</h2>
+  <ol>
+    <li>Tap the button and send START.</li>
+    <li>Snap a photo of a box or a shelf and say where it is, in any language.</li>
+    <li>Ask anytime: "where's the drill?", "¿dónde están los adornos?", "وين أغراض العيد؟"</li>
+  </ol>
+
+  <footer>
+    Your photos and messages are used only to answer your household. Phone numbers are never shown on this page or in our logs.
+  </footer>
+</main>
+</body>
+</html>
