@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F2EA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1A1F" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no, email=no">
+<title>Your home | Where'd We Put It?</title>
+<link rel="icon" href="data:,">
+<style>
+/* Colours, fonts and radii: the same values as /brand/tokens.css and the companion page. */
+:root {
+  color-scheme: light;
+  --paper: #F5F2EA; --surface: #FFFDF8; --ink: #14232B; --ink-soft: #4C5B62; --line: #DCD5C6;
+  --tag: #F2B134; --tag-soft: #FBE7BC; --tag-edge: #C98A12; --on-tag: #14232B; --spruce: #0B5754;
+  --question-bg: #14232B; --question-ink: #F5F2EA; --field: #FFFFFF; --field-line: #6B7A80;
+  --danger: #B3261E; --on-danger: #FFFFFF; --hole: #14232B;
+  --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --font-label: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
+  --shadow: 0 1px 2px rgba(20, 35, 43, 0.05), 0 10px 28px -14px rgba(20, 35, 43, 0.22);
+  --shadow-lg: 0 2px 4px rgba(20, 35, 43, 0.08), 0 30px 60px -24px rgba(20, 35, 43, 0.45);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #0F1A1F; --surface: #18272E; --ink: #F2EEE3; --ink-soft: #A8B5B9; --line: #2C3D45;
+    --tag-soft: #F2B134; --tag-edge: #0A1216; --spruce: #86D0C6; --question-bg: #2F424B; --question-ink: #F2EEE3;
+    --field: #0F1A1F; --field-line: #7E8F96; --danger: #F2B8B5; --on-danger: #3A0B08; --hole: transparent;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+    --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.4), 0 30px 60px -24px rgba(0, 0, 0, 0.8);
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 1rem/1.5rem var(--font-body); background: var(--paper); color: var(--ink); }
+[hidden], dialog:not([open]) { display: none !important; }
+h1, h2, h3, p, ul, figure { margin: 0; }
+ul { padding: 0; list-style: none; }
+button, input, select { font: inherit; color: inherit; margin: 0; }
+button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
+a { color: var(--spruce); }
+:focus-visible { outline: 3px solid var(--spruce); outline-offset: 2px; }
+[tabindex="-1"]:focus { outline: none; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.defs { position: absolute; width: 0; height: 0; }
+.ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mark { width: 30px; height: 30px; flex: none; }
+.mk-tag { fill: var(--tag); }
+.mk-hole { fill: var(--hole); }
+.mk-str { fill: none; stroke: var(--ink); stroke-width: 5.6; stroke-linecap: round; stroke-linejoin: round; }
+.kicker { font: 700 0.75rem/1rem var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--spruce); }
+.meta { font-size: 0.875rem; line-height: 1.25rem; color: var(--ink-soft); }
+code { font: 700 0.9em var(--font-label); background: var(--tag-soft); color: var(--on-tag); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; font: 700 1.0625rem/1.25rem var(--font-display); white-space: nowrap; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 18px; border: 1.5px solid var(--field-line); border-radius: 12px; background: var(--surface); color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap; }
+.btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn.go { background: var(--tag); color: var(--on-tag); border-color: transparent; box-shadow: 0 3px 0 var(--tag-edge); --spin: var(--on-tag); }
+.btn.go:hover:not(:disabled) { border-color: transparent; filter: brightness(1.05); }
+.btn.go:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--tag-edge); }
+.btn.bad { color: var(--danger); border-color: var(--danger); --spin: var(--danger); }
+.btn.bad.fill { background: var(--danger); color: var(--on-danger); border-color: transparent; --spin: var(--on-danger); }
+.btn.small { min-height: 44px; padding: 0 14px; font-size: 0.9375rem; }
+.icon-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--ink-soft); }
+.icon-btn:hover { color: var(--ink); background: var(--line); }
+.linkbtn { min-height: 44px; padding: 0 6px; border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.busy { position: relative; color: transparent !important; }
+.busy:disabled { opacity: 1; }
+.busy > * { visibility: hidden; }
+.busy::after { content: ""; position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 2.5px solid var(--spin, var(--ink)); border-right-color: transparent; }
+.spin { display: inline-block; flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; }
+.spin.big { width: 36px; height: 36px; border-width: 3.5px; color: var(--spruce); }
+.spin, .busy::after { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+/* gate: opening, expired link, session ended */
+.gate { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 24px 16px; }
+.gate-card { width: 100%; max-width: 420px; padding: 28px 24px 32px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow); text-align: center; }
+.gate .brand { justify-content: center; margin-bottom: 26px; color: var(--ink); }
+.gate h1 { font: 700 1.5rem/1.875rem var(--font-display); letter-spacing: -0.02em; margin-bottom: 10px; text-wrap: balance; }
+.gate p { color: var(--ink-soft); text-wrap: pretty; }
+.gate .spin { margin-bottom: 18px; }
+.gate .btn { margin-top: 22px; width: 100%; }
+
+/* top bar and home block */
+.banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 10px; padding: 6px 16px; background: var(--tag-soft); color: var(--on-tag); font-size: 0.875rem; line-height: 1.25rem; text-align: center; }
+.banner a { color: inherit; font-weight: 700; display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px; text-underline-offset: 3px; }
+.top { border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 8px; min-height: 60px; }
+.bar .brand { margin-right: auto; }
+.home { display: grid; gap: 16px; padding: 22px 0 4px; }
+.home h1 { font: 700 1.75rem/2.125rem var(--font-display); letter-spacing: -0.02em; margin: 6px 0 4px; overflow-wrap: anywhere; }
+.card { padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); min-width: 0; }
+.code-row { display: flex; align-items: center; gap: 12px; margin: 10px 0 12px; }
+.code { margin-right: auto; min-width: 0; padding: 12px 14px; border-radius: 10px; background: var(--tag-soft); color: var(--on-tag); font: 700 1.375rem/1.375rem var(--font-label); letter-spacing: 0.04em; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.code:empty { width: 150px; height: 46px; background: var(--line); }
+
+/* tabs (phones) and panels */
+.tabs { position: sticky; top: 0; z-index: 6; display: flex; gap: 4px; margin: 14px -16px 0; padding: 8px 16px; background: var(--paper); border-bottom: 1px solid var(--line); }
+.tab { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 6px; border: 0; border-radius: 12px; background: none; color: var(--ink-soft); font-weight: 700; }
+.tab[aria-selected="true"] { background: var(--question-bg); color: var(--question-ink); }
+.num { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 99px; background: var(--tag); color: var(--on-tag); font-size: 0.8125rem; line-height: 22px; }
+.panel { padding: 18px 0 6px; min-width: 0; }
+.ph { font: 700 1.3125rem/1.75rem var(--font-display); letter-spacing: -0.01em; margin-bottom: 14px; }
+.panel h3.kicker { margin: 0 2px 10px; }
+.panel h3.gap { margin-top: 28px; }
+.lead { margin: 0 2px 12px; }
+main.wrap { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+
+/* lists, rows, states */
+.stack { display: grid; gap: 12px; }
+.rows { border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); }
+.row { padding: 14px 16px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row-top { display: flex; align-items: center; gap: 12px; }
+.who { flex: 1; min-width: 0; }
+.name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 700; overflow-wrap: anywhere; }
+.chip { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 99px; background: var(--tag-soft); color: var(--on-tag); font: 700 0.75rem/1.125rem var(--font-label); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.chip.quiet { background: none; color: var(--ink-soft); box-shadow: inset 0 0 0 1px var(--line); }
+.state { display: grid; justify-items: center; gap: 10px; padding: 26px 18px; border: 1px dashed var(--field-line); border-radius: 16px; color: var(--ink-soft); font-size: 0.9375rem; text-align: center; text-wrap: pretty; }
+.state .ic { width: 28px; height: 28px; }
+.state p { overflow-wrap: anywhere; }
+.skrow { display: grid; gap: 10px; padding: 18px 16px; }
+.sk { display: block; height: 12px; border-radius: 6px; background: var(--line); }
+.w40 { width: 40%; }
+.w70 { width: 70%; }
+
+/* requests */
+.req h3 { font: 700 1.125rem/1.5rem var(--font-display); letter-spacing: -0.01em; }
+.req-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+.left { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 0.9375rem; }
+.left b { font-family: var(--font-label); font-variant-numeric: tabular-nums; }
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.result { display: flex; align-items: flex-start; gap: 10px; font-weight: 600; }
+.result .ic { margin-top: 2px; color: var(--spruce); }
+.disc { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 8px 0 4px; padding: 0 8px 0 2px; border: 0; border-radius: 10px; background: none; color: var(--ink-soft); font-weight: 700; }
+.disc[aria-expanded="true"] .ic { transform: rotate(90deg); }
+.rows.quiet { background: none; box-shadow: none; color: var(--ink-soft); }
+.rows.quiet .row { padding: 10px 16px; }
+
+/* people */
+.field { display: grid; gap: 6px; margin-top: 12px; }
+.field label { font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
+.opt { font-weight: 400; color: var(--ink-soft); }
+input[type="text"], input[type="search"], select { width: 100%; min-height: 46px; padding: 10px 14px; border: 1.5px solid var(--field-line); border-radius: 12px; background: var(--field); color: var(--ink); font-size: 1rem; line-height: 1.5rem; -webkit-appearance: none; appearance: none; }
+input::placeholder { color: var(--ink-soft); opacity: 1; }
+[aria-invalid="true"] { border-color: var(--danger) !important; }
+.sel { position: relative; display: block; flex: 1; min-width: 0; }
+.sel select { padding-right: 40px; text-overflow: ellipsis; }
+.sel::after { content: ""; position: absolute; right: 17px; top: 50%; width: 8px; height: 8px; margin-top: -7px; border: solid var(--ink-soft); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
+.sel-line { display: flex; align-items: center; gap: 10px; }
+.note { display: inline-flex; align-items: center; gap: 4px; font-size: 0.875rem; font-weight: 600; color: var(--spruce); white-space: nowrap; }
+.note.bad, .err { color: var(--danger); }
+.note:empty { display: none; }
+.err { margin-top: 6px; font-size: 0.875rem; line-height: 1.25rem; font-weight: 600; }
+.err:empty { display: none; }
+.form { margin-top: 12px; }
+.form h3 { font: 700 1.125rem/1.5rem var(--font-display); letter-spacing: -0.01em; }
+.form .btn { width: 100%; margin-top: 16px; }
+
+/* things */
+.search { position: relative; }
+.search .ic { position: absolute; left: 14px; top: 13px; color: var(--ink-soft); pointer-events: none; }
+.search input { padding-left: 44px; }
+#thing-count { min-height: 1.25rem; margin: 10px 2px 14px; }
+.group + .group { margin-top: 20px; }
+.place { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin-bottom: 8px; padding: 5px 12px 5px 8px; border-radius: 14px; background: var(--tag-soft); color: var(--on-tag); font-size: 0.9375rem; line-height: 1.25rem; font-weight: 700; overflow-wrap: anywhere; }
+.place .ic { width: 16px; height: 16px; }
+.item { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 6px 10px 14px; }
+.item .name { display: block; }
+.desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-soft); font-size: 0.9375rem; }
+.thumb { display: grid; place-items: center; flex: none; width: 56px; height: 56px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink-soft); }
+.thumb img, .thumb .pic { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pb { fill: var(--pb, #0B5754); }
+.menu { position: absolute; right: 8px; top: 52px; z-index: 5; min-width: 190px; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow-lg); }
+.menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--danger); font-weight: 700; }
+.menu button:hover { background: var(--paper); }
+.foot-note { margin: 24px 2px 0; }
+
+/* confirm sheet, photo viewer, toasts */
+dialog { color: var(--ink); }
+.sheet { position: fixed; inset: 0; width: 100%; max-width: 100%; height: fit-content; margin: auto 0 0; padding: 0; border: 0; border-radius: 22px 22px 0 0; background: var(--surface); box-shadow: var(--shadow-lg); }
+.sheet::backdrop { background: rgba(10, 18, 22, 0.55); }
+.sheet-in { display: grid; gap: 8px; padding: 24px 18px calc(18px + env(safe-area-inset-bottom)); }
+.sheet h2 { font: 700 1.3125rem/1.75rem var(--font-display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.sheet p { color: var(--ink-soft); overflow-wrap: anywhere; }
+.sheet-btns { display: grid; gap: 10px; margin-top: 14px; }
+.viewer { position: fixed; inset: 0; z-index: 30; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 64px 12px calc(16px + env(safe-area-inset-bottom)); border: 0; background: rgba(8, 14, 17, 0.96); color: #F2EEE3; }
+.viewer[open] { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.viewer::backdrop { background: rgba(8, 14, 17, 0.96); }
+.viewer img { max-width: 100%; max-height: calc(100vh - 190px); max-height: calc(100dvh - 190px); border-radius: 12px; object-fit: contain; }
+.viewer .pic { width: min(100%, 560px); aspect-ratio: 4 / 3; border-radius: 12px; }
+.viewer p { display: grid; gap: 2px; max-width: 560px; text-align: center; overflow-wrap: anywhere; }
+.viewer p span { color: #A8B5B9; font-size: 0.9375rem; }
+.viewer-x { position: absolute; top: max(10px, env(safe-area-inset-top)); right: 10px; border-radius: 50%; background: rgba(255, 255, 255, 0.14); color: #FFFFFF; }
+.viewer-x:hover { background: rgba(255, 255, 255, 0.26); color: #FFFFFF; }
+.viewer :focus-visible { outline-color: #86D0C6; }
+.toasts { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; gap: 8px; justify-items: center; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); pointer-events: none; }
+.toast { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 520px; padding: 6px 6px 6px 14px; border-radius: 14px; background: var(--question-bg); color: var(--question-ink); box-shadow: var(--shadow-lg); font-size: 0.9375rem; line-height: 1.3125rem; pointer-events: auto; }
+.toast > span { flex: 1; min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
+.toast > .ic { color: #86D0C6; }
+.toast.bad > .ic { color: #F2B8B5; }
+.toast button { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: inherit; font-weight: 700; }
+.toast button.retry { box-shadow: inset 0 0 0 1.5px currentColor; }
+.toast :focus-visible { outline-color: #86D0C6; }
+
+@media (max-width: 359px) {
+  .bar .brand span { display: none; }
+}
+@media (max-width: 899px) {
+  .ph { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .grid:not([data-tab="requests"]) #p-requests, .grid:not([data-tab="people"]) #p-people, .grid:not([data-tab="things"]) #p-things { display: none; }
+}
+@media (min-width: 640px) {
+  .sheet { max-width: 440px; margin: auto; border-radius: 22px; }
+  .sheet-in { padding: 26px 24px 24px; }
+  .sheet-btns { grid-template-columns: 1fr 1fr; }
+  .toasts { justify-items: end; padding: 20px; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+}
+@media (min-width: 900px) {
+  .wrap { padding: 0 24px; }
+  .home { grid-template-columns: minmax(0, 1fr) minmax(320px, 420px); align-items: center; gap: 32px; padding-top: 32px; }
+  .home h1 { font-size: 2.25rem; line-height: 2.5rem; }
+  .tabs { display: none; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 32px; align-items: start; margin-top: 18px; }
+  #p-things { grid-column: 1 / -1; margin-top: 14px; }
+  .search { max-width: 420px; }
+  .groups { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px 32px; align-items: start; }
+  .group + .group { margin-top: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin, .busy::after { animation: turn 0.7s linear infinite; }
+  .sk { animation: pulse 1.4s ease-in-out infinite; }
+  .btn, .tab, .icon-btn { transition: background-color 0.15s, color 0.15s, border-color 0.15s, transform 0.12s, box-shadow 0.12s; }
+  .disc .ic { transition: transform 0.15s; }
+  .sheet[open] { animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.3, 1); }
+  .toast, .menu { animation: rise 0.18s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+}
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" focusable="false">
+  <symbol id="mark" viewBox="0 0 64 64">
+    <path class="mk-tag" fill-rule="evenodd" d="M30.63 28.59A2.2 2.2 0 0 1 33.37 28.59L47.87 40.1A3 3 0 0 1 49 42.45L49 55.5A5 5 0 0 1 44 60.5L20 60.5A5 5 0 0 1 15 55.5L15 42.45A3 3 0 0 1 16.13 40.1ZM28.1 40a3.9 3.9 0 1 0 7.8 0a3.9 3.9 0 1 0 -7.8 0Z"/>
+    <circle class="mk-hole" cx="32" cy="40" r="3.9"/>
+    <path class="mk-str" d="M24.35 12.26A8 8 0 1 1 36.93 20.9C33.62 23.49 32 20.4 32 23.8V27"/>
+  </symbol>
+  <symbol id="pic" viewBox="0 0 200 150" preserveAspectRatio="xMidYMid slice">
+    <path class="pb" d="M0 0h200v150H0z"/>
+    <path fill="#000000" fill-opacity="0.25" d="M0 112h200v38H0z"/>
+    <path fill="#C98A12" d="M0 104h200v9H0z"/>
+    <path fill="#F2B134" d="M52 54h96v50H52z"/>
+    <path fill="#C98A12" d="M52 54h96v8H52z"/>
+    <path fill="#FBE7BC" d="M52 54L38 42h34l12 12zM148 54l14-12h-34l-12 12z"/>
+    <rect x="76" y="72" width="48" height="21" rx="3" fill="#FFFDF8"/>
+    <path fill="none" stroke="#14232B" stroke-width="3" stroke-linecap="round" d="M84 79.5h32M84 86h19"/>
+  </symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M6.5 3.5h11a1 1 0 0 1 1 1v6.6a1 1 0 0 1-.33.74L12 17.5l-6.17-5.66a1 1 0 0 1-.33-.74V4.5a1 1 0 0 1 1-1z"/><circle cx="12" cy="8.7" r="1.6"/><path d="M4 21h16"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4l5.1 5.1"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="5" rx="1.5"/><path d="M5 9.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9.5M10 13.5h4"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 9.6L12 3l8.5 6.6"/><circle cx="8.25" cy="13" r="1.7"/><circle cx="15.75" cy="13" r="1.7"/><path d="M4.5 20.5a3.75 3.75 0 0 1 7.5 0a3.75 3.75 0 0 1 7.5 0"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="8.6" cy="9.6" r="1.6"/><path d="M3.6 16.4l4.5-4.1a1 1 0 0 1 1.36.01L13 15.6l2.2-2a1 1 0 0 1 1.35 0l3.85 3.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-dots" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2M6.5 7l.8 11.1a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9L17.5 7M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V13M12 16.4h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+</svg>
+
+<main class="gate" id="gate">
+  <div class="gate-card">
+    <p class="brand"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg><span>Where&rsquo;d We Put It?</span></p>
+    <div data-gate="opening" role="status"><span class="spin big" aria-hidden="true"></span><h1>Opening your home...</h1></div>
+    <div data-gate="expired" hidden><h1>This link has expired</h1><p>A link works once, for 15 minutes. Text <code>dashboard</code> to your home&rsquo;s number to get a new one.</p></div>
+    <div data-gate="ended" hidden><h1>Your session has ended</h1><p>The dashboard closes by itself after 2 hours. Text <code>dashboard</code> to your home&rsquo;s number to get a new link.</p></div>
+    <div data-gate="out" hidden><h1>You are logged out</h1><p>To come back, text <code>dashboard</code> to your home&rsquo;s number. You get a new link.</p></div>
+    <div data-gate="owner" hidden><h1>Only the home&rsquo;s owner can open the dashboard</h1><p>The owner of your home can make changes here, or you can ask the bot by text.</p></div>
+    <div data-gate="rate" hidden><h1>Too many tries</h1><p>Wait <span id="rate-wait">a minute</span>, then try again.</p></div>
+    <div data-gate="offline" hidden><h1>Your home could not be opened</h1><p>Something went wrong on the way. Check your connection and try again.</p></div>
+    <div data-gate="demo_off" hidden><h1>The sample home is switched off</h1><p>It only runs while the web demo is on. Your own dashboard opens from the link the bot texts you.</p></div>
+    <button type="button" class="btn go" id="gate-btn" hidden>Try again</button>
+    <a class="btn" id="gate-home" href="/" hidden>Back to the site</a>
+    <noscript><p>This page needs JavaScript to open your home.</p></noscript>
+  </div>
+</main>
+
+<div id="app" hidden>
+  <div class="banner" id="banner" hidden><span id="banner-text"></span><button type="button" class="linkbtn" id="reset" hidden>Start over</button><a id="back" href="/" hidden>Back to the site</a></div>
+  <header class="top">
+    <div class="wrap bar">
+      <p class="brand"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg><span>Where&rsquo;d We Put It?</span></p>
+      <button type="button" class="icon-btn" id="reload" aria-label="Refresh"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+      <button type="button" class="btn small" id="logout">Log out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="home" aria-labelledby="home-name">
+      <div>
+        <p class="kicker">Owner dashboard</p>
+        <h1 id="home-name" dir="auto">Your home</h1>
+        <p class="meta" id="home-sub"></p>
+      </div>
+      <div class="card">
+        <p class="kicker">Invite code</p>
+        <div class="code-row"><span class="code" id="code"></span><button type="button" class="btn small" id="copy" disabled>Copy</button></div>
+        <p class="meta" id="code-help" hidden>Others text <b>JOIN <span id="code2"></span></b> to the bot. You get a 4-digit code to give them if you know them, or you approve them here.</p>
+      </div>
+    </section>
+
+    <div class="tabs" role="tablist" aria-label="Sections">
+      <button type="button" class="tab" role="tab" id="tab-requests" aria-controls="p-requests" aria-selected="true">Requests<span class="num" id="n-req" hidden></span></button>
+      <button type="button" class="tab" role="tab" id="tab-people" aria-controls="p-people" aria-selected="false" tabindex="-1">People</button>
+      <button type="button" class="tab" role="tab" id="tab-things" aria-controls="p-things" aria-selected="false" tabindex="-1">Things</button>
+    </div>
+
+    <div class="grid" id="panels" data-tab="requests">
+      <section class="panel" id="p-requests" role="tabpanel" aria-labelledby="tab-requests" tabindex="-1">
+        <h2 class="ph">Requests</h2>
+        <div class="stack" id="req-list"></div>
+        <div id="req-hist"></div>
+      </section>
+
+      <section class="panel" id="p-people" role="tabpanel" aria-labelledby="tab-people" tabindex="-1">
+        <h2 class="ph">People</h2>
+        <h3 class="kicker">In your home</h3>
+        <div id="mem-list"></div>
+        <h3 class="kicker gap">Added in advance</h3>
+        <p class="meta lead">When they text the bot for the first time, they join your home and get replies in this language.</p>
+        <div id="inv-list"></div>
+        <form class="card form" id="inv-form" novalidate autocomplete="off">
+          <h3>Add someone</h3>
+          <div class="field">
+            <label for="f-contact">Phone number or e-mail</label>
+            <input id="f-contact" type="text" maxlength="254" placeholder="+1 415 555 0100" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="e-contact">
+            <p class="err" id="e-contact" role="alert"></p>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="f-name">Name <span class="opt">(optional)</span></label>
+              <input id="f-name" type="text" maxlength="60" placeholder="Mum" dir="auto" aria-describedby="e-name">
+              <p class="err" id="e-name" role="alert"></p>
+            </div>
+            <div class="field">
+              <label for="f-lang">Language</label>
+              <span class="sel"><select id="f-lang" aria-describedby="e-lang"><option value="">Pick a language</option></select></span>
+              <p class="err" id="e-lang" role="alert"></p>
+            </div>
+          </div>
+          <button type="submit" class="btn go" id="f-add">Add</button>
+          <p class="err" id="e-form" role="alert"></p>
+        </form>
+      </section>
+
+      <section class="panel" id="p-things" role="tabpanel" aria-labelledby="tab-things" tabindex="-1">
+        <h2 class="ph">Things</h2>
+        <div class="search">
+          <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+          <label class="sr" for="q">Search things</label>
+          <input id="q" type="search" placeholder="Search by name or place" autocomplete="off" autocapitalize="none" dir="auto" enterkeyhint="search">
+        </div>
+        <p class="meta" id="thing-count" aria-live="polite"></p>
+        <div id="thing-list"></div>
+        <p class="meta foot-note">To wipe everything, text <code>forget everything</code> to the bot.</p>
+      </section>
+    </div>
+  </main>
+</div>
+
+<dialog class="sheet" id="sheet" aria-labelledby="sheet-title" aria-describedby="sheet-text">
+  <div class="sheet-in">
+    <h2 id="sheet-title"></h2>
+    <p id="sheet-text"></p>
+    <div class="sheet-btns">
+      <button type="button" class="btn go" id="sheet-ok"></button>
+      <button type="button" class="btn" id="sheet-no">Cancel</button>
+    </div>
+  </div>
+</dialog>
+<dialog class="viewer" id="viewer" aria-label="Photo">
+  <button type="button" class="icon-btn viewer-x" id="viewer-x" aria-label="Close the photo"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+  <div id="viewer-pic"></div>
+  <p id="viewer-cap"></p>
+</dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // The one-time token leaves the address bar before anything else runs. It only lives in this variable.
+  let token = null;
+  function takeToken() {
+    const found = /^#t=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+    if (location.hash) {
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* stays as it is */ }
+    }
+    if (found) token = found[1];
+    return Boolean(found);
+  }
+  takeToken();
+
+  const $ = (id) => document.getElementById(id);
+  const qs = new URLSearchParams(location.search);
+  // mock: built-in data and no network (also when opened from disk). demo: the web tester's sample home.
+  const MODE = qs.get('mock') === '1' || location.protocol === 'file:' ? 'mock' : qs.get('demo') === '1' ? 'demo' : 'real';
+  const BASE = MODE === 'demo' ? '/api/demo/home' : '/api/home';
+  const enc = encodeURIComponent;
+
+  // The same session id as the web tester on the companion page, so both show one sample home.
+  const SESSION_RE = /^[A-Za-z0-9_-]{8,40}$/;
+  const demoSession = (() => {
+    if (MODE !== 'demo') return '';
+    const fresh = () => 's' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => x.toString(16).padStart(2, '0')).join('');
+    let s = null;
+    try {
+      s = localStorage.getItem('wwpi_session');
+      if (!SESSION_RE.test(s || '')) {
+        s = fresh();
+        localStorage.setItem('wwpi_session', s);
+      }
+    } catch (e) {
+      s = SESSION_RE.test(s || '') ? s : fresh();
+    }
+    return s;
+  })();
+
+  let skew = 0; // server clock minus this device's clock, so countdowns are right on a wrong clock
+  const now = () => Date.now() + skew;
+
+  async function call(method, path, body) {
+    const headers = {};
+    if (method !== 'GET') headers['Content-Type'] = 'application/json';
+    if (MODE === 'demo') headers['X-Demo-Session'] = demoSession;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    let res;
+    let data = null;
+    try {
+      res = await fetch(BASE + path, {
+        method,
+        headers,
+        body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: ctl.signal,
+      });
+      data = await res.json().catch(() => null);
+    } catch (e) {
+      throw Object.assign(new Error('network'), { network: true });
+    } finally {
+      clearTimeout(timer);
+    }
+    const at = Date.parse(res.headers.get('date') || '');
+    if (at) {
+      const off = at + 500 - Date.now();
+      skew = Math.abs(off) > 10000 ? off : 0;
+    }
+    if (res.ok && data) return data;
+    throw Object.assign(new Error('api'), {
+      status: res.ok ? 502 : res.status,
+      code: data && data.error,
+      data: data || {},
+      wait: Number(res.headers.get('retry-after')) || 0,
+    });
+  }
+
+  // ---- api: every call the page makes goes through this object (contract: docs/DASHBOARD_API.md) ----
+  const api = MODE === 'mock' ? mockApi() : {
+    session: (t) => call('POST', '/session', { token: t }),
+    logout: () => call('POST', '/logout'),
+    load: () => call('GET', ''),
+    reset: () => call('POST', '/reset'),
+    addInvite: (invite) => call('POST', '/invites', invite),
+    removeInvite: (id) => call('DELETE', '/invites/' + enc(id)),
+    approve: (id) => call('POST', '/requests/' + enc(id) + '/approve'),
+    deny: (id) => call('POST', '/requests/' + enc(id) + '/deny'),
+    setLang: (id, lang) => call('PATCH', '/members/' + enc(id), { preferred_lang: lang }),
+    removeMember: (id) => call('DELETE', '/members/' + enc(id)),
+    removeItem: (id) => call('DELETE', '/items/' + enc(id)),
+    photo: (id) => BASE + '/photos/' + enc(id) + (MODE === 'demo' ? '?session=' + enc(demoSession) : ''),
+  };
+
+  // ---- small helpers. Text from the server only ever becomes a text node or an attribute value. ----
+  const NS = document.querySelector('svg').namespaceURI;
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'data') Object.assign(el.dataset, v);
+      else if (k === 'onclick') el.addEventListener('click', v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    el.append(...kids.flat(2).filter((x) => x != null && x !== false && x !== ''));
+    return el;
+  }
+  function svg(ref, cls) {
+    const s = document.createElementNS(NS, 'svg');
+    const u = document.createElementNS(NS, 'use');
+    s.setAttribute('class', cls);
+    s.setAttribute('aria-hidden', 'true');
+    s.setAttribute('focusable', 'false');
+    u.setAttribute('href', '#' + ref);
+    s.append(u);
+    return s;
+  }
+  const icon = (name) => svg('i-' + name, 'ic');
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+  const fold = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036F]/g, '').toLowerCase();
+  const clock = (ms) => {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  };
+  function ago(t) {
+    const m = Math.round(Math.max(0, now() - t) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + ' min ago';
+    const hours = Math.round(m / 60);
+    if (hours < 24) return plural(hours, 'hour') + ' ago';
+    const days = Math.round(hours / 24);
+    if (days < 14) return plural(days, 'day') + ' ago';
+    if (days < 60) return Math.round(days / 7) + ' weeks ago';
+    if (days < 365) return Math.round(days / 30) + ' months ago';
+    return plural(Math.round(days / 365), 'year') + ' ago';
+  }
+  const agoSpan = (t) => h('span', { data: { ago: t } }, ago(t));
+  const waitText = (sec) => (sec >= 90 ? 'about ' + Math.ceil(sec / 60) + ' minutes' : sec > 0 ? plural(Math.ceil(sec), 'second') : 'a minute');
+  function langLabel(code) {
+    const list = S.data ? S.data.languages : [];
+    const base = String(code).split('-')[0].toLowerCase();
+    const hit = list.find((l) => l.code === code) || list.find((l) => l.code === base);
+    return hit ? hit.label : code;
+  }
+  const busy = (btn, on) => {
+    btn.classList.toggle('busy', on);
+    btn.disabled = on;
+  };
+
+  // ---- state ----
+  const S = { phase: 'loading', data: null, q: '', hist: false, flash: {}, langKey: null };
+  const thumbs = new Map(); // item id -> its thumbnail button, kept so a photo is fetched once
+  const sheet = $('sheet');
+  const viewer = $('viewer');
+  let loadedAt = 0;
+  let loading = null;
+  let asking = null;
+  let working = false;
+  let menu = null;
+  let adding = false;
+
+  // ---- toasts ----
+  function toast(text, kind, retry) {
+    const box = $('toasts');
+    for (const old of [...box.children]) if (old.dataset.text === text) old.remove();
+    while (box.children.length > 1) box.firstChild.remove(); // two at most, they sit over the page
+    const el = h('div', { class: 'toast ' + (kind || ''), role: kind === 'bad' ? 'alert' : null, data: { text } },
+      icon(kind === 'bad' ? 'alert' : 'check'), h('span', null, text));
+    if (retry) el.append(h('button', { type: 'button', class: 'retry', onclick: () => { el.remove(); retry(); } }, 'Retry'));
+    el.append(h('button', { type: 'button', 'aria-label': 'Dismiss', onclick: () => el.remove() }, icon('x')));
+    box.append(el);
+    setTimeout(() => el.remove(), retry ? 15000 : kind === 'bad' ? 8000 : 4000);
+  }
+
+  // ---- gate and errors ----
+  function closeAll() {
+    closeMenu();
+    if (sheet.open) sheet.close();
+    if (viewer.open) closeViewer();
+  }
+  function wipe() {
+    Object.assign(S, { phase: 'loading', data: null, q: '', hist: false, flash: {} });
+    thumbs.clear();
+    $('inv-form').reset();
+    $('q').value = '';
+    formErrors();
+    $('toasts').replaceChildren();
+    render();
+  }
+  function gate(name, retry, err) {
+    closeAll();
+    if (name !== 'opening') wipe(); // nothing of the home stays on screen
+    let title = null;
+    for (const el of document.querySelectorAll('[data-gate]')) {
+      el.hidden = el.dataset.gate !== name;
+      if (!el.hidden) title = el.querySelector('h1');
+    }
+    if (name === 'rate') $('rate-wait').textContent = waitText(err && err.wait);
+    $('gate-btn').hidden = !retry;
+    $('gate-btn').onclick = retry || null;
+    $('gate-home').hidden = name !== 'demo_off';
+    $('app').hidden = true;
+    $('gate').hidden = false;
+    if (name !== 'opening' && title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+  }
+  function showApp() {
+    $('gate').hidden = true;
+    $('app').hidden = false;
+  }
+
+  const SAY = {
+    cannot_remove_owner: 'The owner cannot be removed.',
+    invalid_lang: 'That language cannot be used here.',
+    invalid_session: 'This sample home could not be opened. Reload the page.',
+  };
+  /** What to show for a failed call. `retry` runs the same thing again; `onLoad` marks the big read. */
+  function fail(e, retry, onLoad) {
+    if (e.status === 401) return gate(S.data ? 'ended' : 'expired');
+    if (e.status === 403) return gate('owner');
+    if (MODE === 'demo' && e.status === 404 && e.code === 'not found') return gate('demo_off');
+    if ((e.status === 404 || e.status === 409) && !onLoad) {
+      toast(e.status === 409 ? 'That request is no longer waiting. The list is up to date now.' : 'That was already gone. The list is up to date now.');
+      return refresh();
+    }
+    if (e.status === 429) return toast('Too many tries. Wait ' + waitText(e.wait) + '.', 'bad');
+    if (e.status === 400) return toast(SAY[e.code] || 'That did not work. Please try again.', 'bad');
+    toast(e.network ? 'The server did not answer. Check your connection.' : 'Something went wrong. Please try again.', 'bad', retry);
+  }
+
+  /** Read everything again and draw it. `silent` keeps a failed background read quiet. */
+  function refresh(silent) {
+    if (loading) return loading;
+    if (!S.data && S.phase !== 'loading') {
+      S.phase = 'loading';
+      render();
+    }
+    loading = (async () => {
+      try {
+        S.data = await api.load();
+        S.phase = 'ready';
+        loadedAt = Date.now();
+        keepFocus(render);
+        return true;
+      } catch (e) {
+        const hard = e.status === 401 || e.status === 403 || (MODE === 'demo' && e.status === 404);
+        if (!S.data && !hard) {
+          S.phase = 'error'; // first read: every list shows the error and a way to try again
+          render();
+          if (e.status === 429) fail(e);
+        } else if (hard || !silent) {
+          fail(e, () => refresh(), true);
+        }
+        return false;
+      } finally {
+        loading = null;
+      }
+    })();
+    return loading;
+  }
+
+  /** The read after a change: one that was already under way may be older than the change, so it is not reused. */
+  async function reread() {
+    if (loading) await loading;
+    return refresh();
+  }
+
+  /** Normal mode: trade the token for the session cookie (once), then read the home. */
+  async function start() {
+    gate('opening');
+    let fresh = false;
+    try {
+      if (token) {
+        try {
+          await api.session(token);
+          fresh = true;
+        } catch (e) {
+          // 401: the link is used up or too old. The cookie of an earlier visit may still be good, so read once.
+          if (e.status !== 401) throw e;
+        }
+        token = null;
+      }
+      if (!fresh) {
+        S.data = await api.load();
+        S.phase = 'ready';
+        loadedAt = Date.now();
+      }
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) return fail(e);
+      return gate(e.status === 429 ? 'rate' : 'offline', start, e);
+    }
+    showApp();
+    render();
+    if (fresh) refresh();
+  }
+
+  // ---- focus: a list is rebuilt on every draw, so the focused control is found again by its key ----
+  const byKey = (key) => (key ? document.querySelector('[data-k="' + CSS.escape(key) + '"]') : null);
+  function keepFocus(draw) {
+    const was = document.activeElement;
+    const key = was && was.dataset ? was.dataset.k : null;
+    draw();
+    if (key && !was.isConnected) {
+      const again = byKey(key);
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+  function land(panel) {
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected) return;
+    $(panel).focus({ preventScroll: true });
+  }
+
+  // ---- confirm sheet: bottom sheet on a phone, dialog on a desktop. The browser traps focus and closes on Esc. ----
+  function ask(o) {
+    closeMenu();
+    if (!sheet.showModal) {
+      if (window.confirm(o.title + '\n\n' + o.text)) perform(o);
+      return;
+    }
+    asking = o;
+    $('sheet-title').textContent = o.title;
+    $('sheet-text').textContent = o.text;
+    const ok = $('sheet-ok');
+    ok.textContent = o.ok;
+    ok.className = 'btn ' + (o.danger ? 'bad fill' : 'go');
+    if (!sheet.open) sheet.showModal();
+    (o.danger ? $('sheet-no') : ok).focus();
+  }
+  /** Run a confirmed action. Nothing changes on screen until the server has answered. */
+  async function perform(o) {
+    if (working) return;
+    working = true;
+    busy($('sheet-ok'), true);
+    $('sheet-no').disabled = true;
+    let out;
+    let err = null;
+    try {
+      out = await o.go();
+    } catch (e) {
+      err = e;
+    }
+    working = false;
+    busy($('sheet-ok'), false);
+    $('sheet-no').disabled = false;
+    if (sheet.open) sheet.close();
+    if (err) return fail(err, () => ask(o));
+    o.done(out);
+    await reread();
+    if (S.phase === 'ready') land(o.panel);
+  }
+  $('sheet-ok').addEventListener('click', () => asking && perform(asking));
+  $('sheet-no').addEventListener('click', () => sheet.close());
+  sheet.addEventListener('cancel', (e) => working && e.preventDefault());
+  sheet.addEventListener('click', (e) => {
+    if (e.target === sheet && !working) sheet.close();
+  });
+
+  // ---- drawing ----
+  const stateBox = (ic, text, extra) => h('div', { class: 'state' }, icon(ic), h('p', null, text), extra);
+  /** True (and the box filled) while there is no data to list: skeleton rows, or the error with a retry. */
+  function waiting(box) {
+    if (S.phase === 'ready') return false;
+    box.replaceChildren(
+      S.phase === 'error'
+        ? stateBox('alert', 'This could not be loaded. Check your connection.', h('button', { type: 'button', class: 'btn small', onclick: () => refresh() }, 'Try again'))
+        : h('div', { class: 'rows', 'aria-hidden': 'true' }, [0, 1].map(() => h('div', { class: 'row skrow' }, h('span', { class: 'sk w40' }), h('span', { class: 'sk w70' })))),
+    );
+    return true;
+  }
+
+  function render() {
+    const d = S.data;
+    $('home-name').textContent = (d && d.home.name) || 'Your home';
+    $('home-sub').textContent = d ? plural(d.members.length, 'person', 'people') + ' · ' + plural(d.items.length, 'thing') + ' saved' : S.phase === 'error' ? '' : 'Loading...';
+    $('code').textContent = $('code2').textContent = d ? d.home.invite_code : '';
+    $('copy').disabled = $('code-help').hidden = !d;
+    $('f-add').disabled = !d || adding;
+    renderRequests();
+    renderMembers();
+    renderInvites();
+    renderLangs();
+    renderThings();
+  }
+
+  // -- requests --
+  const statusOf = (r) => (r.status === 'pending' && now() >= r.expires_at ? 'expired' : r.status);
+  const WHY = {
+    approved: ['Approved', 'joined your home'],
+    denied: ['Denied', 'cannot ask again for an hour'],
+    expired: ['Expired', 'ran out, they can ask again'],
+    locked: ['Locked', '3 wrong codes, blocked for an hour'],
+  };
+  function flash(id, ic, text, ms) {
+    S.flash[id] = { ic, text };
+    setTimeout(() => {
+      delete S.flash[id];
+      if (S.phase === 'ready') keepFocus(renderRequests);
+    }, ms);
+  }
+  function renderRequests() {
+    const box = $('req-list');
+    const hist = $('req-hist');
+    const num = $('n-req');
+    hist.replaceChildren();
+    num.hidden = true;
+    if (waiting(box)) return;
+    const all = S.data.requests;
+    const live = all.filter((r) => S.flash[r.id] || statusOf(r) === 'pending');
+    const old = all.filter((r) => !live.includes(r));
+    const count = live.filter((r) => !S.flash[r.id]).length;
+    num.hidden = !count;
+    num.replaceChildren(String(count), h('span', { class: 'sr' }, ' waiting'));
+    box.replaceChildren(...(live.length
+      ? live.map(requestCard)
+      : [stateBox('home', 'No one is waiting. When someone texts JOIN with your code, they show up here.')]));
+    if (!old.length) return;
+    hist.append(
+      h('button', { type: 'button', class: 'disc', 'aria-expanded': String(S.hist), 'aria-controls': 'hist-list', data: { k: 'hist' }, onclick: () => {
+        S.hist = !S.hist;
+        keepFocus(renderRequests);
+      } }, icon('chev'), 'History (' + old.length + ')'),
+      h('ul', { class: 'rows quiet', id: 'hist-list', hidden: !S.hist }, old.map((r) => {
+        const [label, why] = WHY[statusOf(r)] || [statusOf(r), ''];
+        return h('li', { class: 'row' },
+          h('p', { class: 'name' }, h('bdi', null, r.hint || 'Hidden contact'), h('span', { class: 'chip quiet' }, label)),
+          h('p', { class: 'meta' }, why, why && ' · ', 'asked ', agoSpan(r.created_at)));
+      })),
+    );
+  }
+  function requestCard(r) {
+    const f = S.flash[r.id];
+    if (f) return h('article', { class: 'card req', role: 'status' }, h('p', { class: 'result' }, icon(f.ic), h('span', null, f.text)));
+    return h('article', { class: 'card req' },
+      h('div', { class: 'req-top' }, h('h3', null, 'Someone wants to join'), h('span', { class: 'chip' }, 'Waiting')),
+      h('p', { class: 'meta' }, h('bdi', null, r.hint || 'Hidden contact'), ' · asked ', agoSpan(r.created_at)),
+      h('p', { class: 'left', data: { exp: r.expires_at, id: r.id } }, icon('clock'), 'expires in ', h('b', null, clock(r.expires_at - now()))),
+      h('div', { class: 'btns' },
+        h('button', { type: 'button', class: 'btn go', data: { k: 'ap-' + r.id }, onclick: () => decide(r, true) }, 'Approve'),
+        h('button', { type: 'button', class: 'btn', data: { k: 'dn-' + r.id }, onclick: () => decide(r, false) }, 'Deny')));
+  }
+  function decide(r, yes) {
+    const who = r.hint || 'this person';
+    ask({
+      title: yes ? 'Let ' + who + ' in?' : 'Deny ' + who + '?',
+      text: yes
+        ? 'They join your home right away and can see and change everything saved. Only approve someone you know.'
+        : 'They are told that the owner did not approve, and they cannot ask again for an hour.',
+      ok: yes ? 'Approve' : 'Deny',
+      danger: !yes,
+      panel: 'p-requests',
+      go: () => (yes ? api.approve(r.id) : api.deny(r.id)),
+      done: (out) => {
+        const told = out.notified || {};
+        Object.assign(r, out.request || { status: yes ? 'approved' : 'denied' });
+        let text = yes ? 'Approved. ' + who + ' is in your home now.' : 'Denied. They cannot ask again for an hour.';
+        if (MODE === 'demo') text += ' Nobody is texted in the sample home.';
+        else if (told.requester === false) text = (yes ? 'Approved' : 'Denied') + ', but the text to ' + who + ' could not be sent.';
+        else if (yes && told.owner === false) text += ' The confirmation text to you could not be sent.';
+        flash(r.id, yes ? 'check' : 'x', text, 3000);
+        keepFocus(renderRequests);
+      },
+    });
+  }
+
+  // -- people --
+  function langOptions(current) {
+    const list = S.data.languages.slice();
+    if (current && !list.some((l) => l.code === current)) list.push({ code: current, label: current });
+    return list.map((l) => h('option', { value: l.code }, l.label));
+  }
+  function renderMembers() {
+    const box = $('mem-list');
+    if (waiting(box)) return;
+    const d = S.data;
+    const mineFirst = d.members.slice().sort((a, b) => (b.id === d.me.member_id) - (a.id === d.me.member_id));
+    box.replaceChildren(h('ul', { class: 'rows' }, mineFirst.map((m, n) => {
+      const owner = m.role === 'owner';
+      const mine = m.id === d.me.member_id;
+      const note = h('span', { class: 'note', role: 'status' });
+      const sel = h('select', { id: 'ml-' + n, data: { k: 'ml-' + m.id } }, h('option', { value: '' }, 'Match what they write'), langOptions(m.preferred_lang));
+      sel.value = m.preferred_lang || '';
+      sel.addEventListener('change', () => saveLang(m, sel, note));
+      return h('li', { class: 'row' },
+        h('div', { class: 'row-top' },
+          h('div', { class: 'who' },
+            h('p', { class: 'name' }, h('bdi', null, m.display_name), owner && h('span', { class: 'chip' }, 'Owner'), mine && h('span', { class: 'chip quiet' }, 'You')),
+            h('p', { class: 'meta' }, [m.hint, m.lang && 'last wrote in ' + langLabel(m.lang)].filter(Boolean).join(' · '))),
+          !owner && !mine && h('button', { type: 'button', class: 'btn small bad', data: { k: 'rm-' + m.id }, onclick: () => removeMember(m) }, 'Remove')),
+        h('div', { class: 'field' },
+          h('label', { for: 'ml-' + n }, 'Default language'),
+          h('div', { class: 'sel-line' }, h('span', { class: 'sel' }, sel), note)));
+    })));
+  }
+  async function saveLang(m, sel, note) {
+    const want = sel.value || null;
+    sel.disabled = true;
+    note.className = 'note';
+    note.replaceChildren(h('span', { class: 'spin' }), h('span', { class: 'sr' }, 'Saving'));
+    try {
+      const out = await api.setLang(m.id, want);
+      m.preferred_lang = out.member ? out.member.preferred_lang : want;
+      note.replaceChildren(icon('check'), 'Saved');
+      setTimeout(() => note.replaceChildren(), 2500);
+    } catch (e) {
+      note.className = 'note bad';
+      note.replaceChildren(icon('alert'), 'Not saved');
+      fail(e, () => {
+        if (!sel.isConnected) return;
+        sel.value = want || '';
+        saveLang(m, sel, note);
+      });
+    }
+    sel.value = m.preferred_lang || ''; // what the server holds: the new value, or the old one after a failure
+    sel.disabled = false;
+    if (sel.isConnected && document.activeElement === document.body) sel.focus({ preventScroll: true });
+  }
+  function removeMember(m) {
+    ask({
+      title: 'Remove this person?',
+      text: m.display_name + ' will need a new approval to come back. What they saved stays.',
+      ok: 'Remove',
+      danger: true,
+      panel: 'p-people',
+      go: () => api.removeMember(m.id),
+      done: () => toast(m.display_name + ' was removed from your home.', 'good'),
+    });
+  }
+  function renderInvites() {
+    const box = $('inv-list');
+    if (waiting(box)) return;
+    const list = S.data.invites;
+    if (!list.length) return box.replaceChildren(stateBox('home', 'Nobody is added in advance yet.'));
+    box.replaceChildren(h('ul', { class: 'rows' }, list.map((i) => h('li', { class: 'row row-top' },
+      h('div', { class: 'who' },
+        h('p', { class: 'name' }, h('bdi', null, i.name || i.hint)),
+        h('p', { class: 'meta' }, [i.name && i.hint, langLabel(i.lang), 'added ' + ago(i.created_at)].filter(Boolean).join(' · '))),
+      h('button', { type: 'button', class: 'btn small bad', data: { k: 'iv-' + i.id }, onclick: () => ask({
+        title: 'Delete this invite?',
+        text: (i.name || i.hint) + ' will no longer join your home by themselves.',
+        ok: 'Delete',
+        danger: true,
+        panel: 'p-people',
+        go: () => api.removeInvite(i.id),
+        done: () => toast('The invite for ' + (i.name || i.hint) + ' was deleted.', 'good'),
+      }) }, 'Delete')))));
+  }
+  function renderLangs() {
+    const list = S.data ? S.data.languages : [];
+    const key = JSON.stringify(list);
+    if (key === S.langKey) return;
+    S.langKey = key;
+    const sel = $('f-lang');
+    const keep = sel.value;
+    sel.replaceChildren(h('option', { value: '' }, 'Pick a language'), ...list.map((l) => h('option', { value: l.code }, l.label)));
+    sel.value = list.some((l) => l.code === keep) ? keep : '';
+  }
+
+  const FIELD_OF = {
+    invalid_contact: ['contact', 'Use a full number with country code, like +49 151 2345678, or an e-mail.'],
+    already_member: ['contact', 'This person is already in a home. If it is not yours, they can text JOIN with your code.'],
+    invalid_lang: ['lang', 'Pick a language.'],
+    invalid_body: ['name', 'That name cannot be used. Try a shorter one.'],
+    too_many_invites: ['form', 'You have 50 open invites. Delete one to add another.'],
+  };
+  /** Show one message under its field (or none), and mark that field. */
+  function formErrors(field, text) {
+    for (const f of ['contact', 'name', 'lang', 'form']) {
+      $('e-' + f).textContent = f === field ? text : '';
+      if (f !== 'form') $('f-' + f).setAttribute('aria-invalid', String(f === field));
+    }
+    if (field && field !== 'form') $('f-' + field).focus();
+  }
+  async function addInvite() {
+    const add = $('f-add');
+    if (adding || !S.data) return;
+    const contact = $('f-contact').value.trim();
+    const name = $('f-name').value.trim();
+    const lang = $('f-lang').value;
+    if (!contact) return formErrors('contact', 'Enter a phone number or an e-mail.');
+    if (!lang) return formErrors('lang', 'Pick a language.');
+    formErrors();
+    adding = true;
+    busy(add, true);
+    try {
+      const out = await api.addInvite({ contact, lang, name: name || undefined });
+      const inv = out.invite || {};
+      $('f-contact').value = $('f-name').value = ''; // the full number never stays on screen
+      toast('Added ' + (inv.name || inv.hint || 'them') + '. They join when they first text the bot.', 'good');
+      await reread();
+    } catch (e) {
+      const known = e.status === 400 && FIELD_OF[e.code];
+      if (known) formErrors(known[0], known[1]);
+      else fail(e, addInvite);
+    }
+    adding = false;
+    busy(add, false);
+    add.disabled = !S.data;
+  }
+  $('inv-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    addInvite();
+  });
+
+  // -- things --
+  function renderThings() {
+    const box = $('thing-list');
+    const count = $('thing-count');
+    closeMenu();
+    count.textContent = '';
+    if (waiting(box)) return;
+    const items = S.data.items;
+    for (const id of [...thumbs.keys()]) if (!items.some((i) => i.id === id && i.has_photo)) thumbs.delete(id);
+    if (!items.length) return box.replaceChildren(stateBox('box', 'Nothing saved yet. Text the bot a photo and where it is.'));
+    const asked = S.q.trim();
+    const q = fold(asked);
+    const hits = q ? items.filter((i) => fold([i.name, i.place, i.description].join('\n')).includes(q)) : items;
+    count.textContent = (q ? hits.length + ' of ' : '') + plural(items.length, 'thing') + (items.length >= 500 ? ' (the newest 500)' : '');
+    if (!hits.length) return box.replaceChildren(stateBox('search', 'Nothing matches “' + asked + '”.'));
+    const groups = new Map(); // by place, whatever its letter case
+    for (const i of hits) {
+      const key = fold(i.place).trim();
+      if (!groups.has(key)) groups.set(key, { key, place: String(i.place || '').trim(), items: [] });
+      groups.get(key).items.push(i);
+    }
+    const sorted = [...groups.values()].sort((a, b) => !a.key - !b.key || a.key.localeCompare(b.key));
+    box.replaceChildren(h('div', { class: 'groups' }, sorted.map((g) => h('section', { class: 'group' },
+      h('h3', { class: 'place' }, icon('pin'), h('bdi', null, g.place || 'No place given')),
+      h('ul', { class: 'rows' }, g.items.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(itemRow))))));
+  }
+  function itemRow(i) {
+    const more = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'More for ' + i.name, 'aria-haspopup': 'menu', 'aria-expanded': 'false', data: { k: 'it-' + i.id } }, icon('dots'));
+    more.addEventListener('click', () => openMenu(more, i));
+    return h('li', { class: 'row item' },
+      i.has_photo && thumb(i),
+      h('div', { class: 'who' },
+        h('p', { class: 'name', dir: 'auto' }, i.name),
+        i.description && h('p', { class: 'desc', dir: 'auto' }, i.description),
+        h('p', { class: 'meta' }, 'saved by ', h('bdi', null, i.saved_by), ', ', agoSpan(i.updated_at))),
+      more);
+  }
+
+  /** The photo of an item: an <img> from the photo route, or a drawn placeholder in mock mode (no network). */
+  function picture(i, alt) {
+    const src = api.photo(i.id);
+    if (!src) {
+      const drawn = svg('pic', 'pic');
+      drawn.style.setProperty('--pb', ['#0B5754', '#14232B', '#2F424B'][String(i.name).length % 3]);
+      return drawn;
+    }
+    const img = h('img', { alt, loading: alt ? null : 'lazy', decoding: 'async', src });
+    img.addEventListener('error', () => img.replaceWith(alt ? h('span', null, 'This photo could not be loaded.') : icon('photo')));
+    return img;
+  }
+  function thumb(i) {
+    let b = thumbs.get(i.id);
+    if (!b) {
+      b = h('button', { type: 'button', class: 'thumb', data: { k: 'th-' + i.id }, onclick: () => openViewer(i.id) }, picture(i, ''));
+      thumbs.set(i.id, b);
+    }
+    b.setAttribute('aria-label', 'Open the photo of ' + i.name);
+    return b;
+  }
+  function openViewer(id) {
+    const i = S.data && S.data.items.find((x) => x.id === id);
+    if (!i) return;
+    closeMenu();
+    $('viewer-pic').replaceChildren(picture(i, 'Photo of ' + i.name));
+    $('viewer-cap').replaceChildren(h('b', { dir: 'auto' }, i.name), h('span', { dir: 'auto' }, i.place));
+    if (viewer.showModal) viewer.showModal();
+    else viewer.setAttribute('open', '');
+    $('viewer-x').focus();
+  }
+  function closeViewer() {
+    if (viewer.close) viewer.close();
+    else viewer.removeAttribute('open');
+    $('viewer-pic').replaceChildren();
+  }
+  $('viewer-x').addEventListener('click', closeViewer);
+  viewer.addEventListener('close', () => $('viewer-pic').replaceChildren());
+  viewer.addEventListener('click', (e) => {
+    if (!e.target.closest('img, .pic, button, #viewer-cap')) closeViewer(); // a tap beside the photo closes it
+  });
+
+  // The "..." menu of an item. One at a time; Esc, a tap elsewhere or leaving it with Tab closes it.
+  function closeMenu(refocus) {
+    if (!menu) return;
+    const { el, btn } = menu;
+    menu = null;
+    el.remove();
+    btn.setAttribute('aria-expanded', 'false');
+    if (refocus) btn.focus();
+  }
+  function openMenu(btn, i) {
+    const same = menu && menu.btn === btn;
+    closeMenu();
+    if (same) return;
+    const del = h('button', { type: 'button', role: 'menuitem', onclick: () => {
+      closeMenu(true);
+      ask({
+        title: 'Delete “' + i.name + '”?',
+        text: 'It is removed for everyone in your home. The bot will no longer find it.',
+        ok: 'Delete',
+        danger: true,
+        panel: 'p-things',
+        go: () => api.removeItem(i.id),
+        done: () => toast('Deleted ' + i.name + '.', 'good'),
+      });
+    } }, icon('trash'), 'Delete');
+    const el = h('div', { class: 'menu', role: 'menu', 'aria-label': 'Actions for ' + i.name }, del);
+    el.addEventListener('focusout', (e) => {
+      if (menu && menu.el === el && e.relatedTarget && !el.contains(e.relatedTarget) && e.relatedTarget !== btn) closeMenu();
+    });
+    btn.parentNode.append(el);
+    btn.setAttribute('aria-expanded', 'true');
+    menu = { el, btn };
+    del.focus();
+  }
+  document.addEventListener('click', (e) => {
+    if (menu && !menu.el.contains(e.target) && !menu.btn.contains(e.target)) closeMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (menu) {
+      e.preventDefault();
+      closeMenu(true);
+    } else if (viewer.open && !viewer.showModal) {
+      closeViewer();
+    }
+  });
+
+  // ---- top bar, tabs, search, copy ----
+  const TABS = ['requests', 'people', 'things'];
+  const tabBar = document.querySelector('.tabs');
+  function setTab(name, focus) {
+    closeMenu();
+    const panels = $('panels');
+    panels.dataset.tab = name;
+    for (const t of TABS) {
+      const b = $('tab-' + t);
+      b.setAttribute('aria-selected', String(t === name));
+      b.tabIndex = t === name ? 0 : -1;
+      if (t === name && focus) b.focus();
+    }
+    // a new panel starts at its top, right under the tab bar
+    const top = panels.getBoundingClientRect().top + window.scrollY - tabBar.offsetHeight;
+    if (window.scrollY > top) window.scrollTo(0, top);
+  }
+  TABS.forEach((t, n) => {
+    const b = $('tab-' + t);
+    b.addEventListener('click', () => setTab(t));
+    b.addEventListener('keydown', (e) => {
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      setTab(TABS[(n + step + TABS.length) % TABS.length], true);
+    });
+  });
+
+  $('q').addEventListener('input', (e) => {
+    S.q = e.target.value;
+    renderThings();
+  });
+
+  $('copy').addEventListener('click', async () => {
+    const code = S.data ? S.data.home.invite_code : '';
+    if (!code) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(code);
+      ok = true;
+    } catch (e) {
+      const t = h('textarea', { class: 'sr', readonly: true, 'aria-hidden': 'true' });
+      t.value = code;
+      document.body.append(t);
+      t.select();
+      try {
+        ok = document.execCommand('copy');
+      } catch (e2) { /* told below */ }
+      t.remove();
+      $('copy').focus();
+    }
+    toast(ok ? 'Copied ' + code + '.' : 'Could not copy. Press and hold the code to copy it.', ok ? 'good' : 'bad');
+  });
+
+  $('reload').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    busy(b, true);
+    const ok = await refresh();
+    busy(b, false);
+    if (ok) toast('Up to date.', 'good');
+  });
+
+  $('logout').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    busy(b, true);
+    try {
+      await api.logout();
+      gate('out');
+    } catch (err) {
+      fail(err, () => b.click());
+    }
+    busy(b, false);
+  });
+
+  $('reset').addEventListener('click', () => ask({
+    title: 'Start the sample home over?',
+    text: 'Everything you changed here or saved in the web tester is replaced by the samples.',
+    ok: 'Start over',
+    danger: true,
+    panel: 'p-requests',
+    go: () => api.reset(),
+    done: () => {
+      S.flash = {};
+      toast('The sample home is as new again.', 'good');
+    },
+  }));
+
+  // ---- clocks: countdowns every second, "3 min ago" every half minute, fresh data when the page is back ----
+  let ticks = 0;
+  setInterval(() => {
+    if (S.phase !== 'ready' || document.hidden) return;
+    let ranOut = false;
+    for (const el of document.querySelectorAll('[data-exp]')) {
+      const left = el.dataset.exp - now();
+      if (left > 0) el.lastChild.textContent = clock(left);
+      else {
+        ranOut = true;
+        flash(el.dataset.id, 'clock', 'Expired. Nobody answered in time, they can ask again.', 5000);
+      }
+    }
+    if (ranOut) keepFocus(renderRequests);
+    if (++ticks % 30 === 0) for (const el of document.querySelectorAll('[data-ago]')) el.textContent = ago(Number(el.dataset.ago));
+  }, 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && S.phase === 'ready' && !sheet.open && !viewer.open && !working && Date.now() - loadedAt > 20000) refresh(true);
+  });
+
+  // ---- page chrome that depends on the mode ----
+  {
+    // The tab icon: the brand mark on marigold, built here so the page asks for no extra file.
+    const d = (cls) => document.querySelector('#mark .' + cls).getAttribute('d');
+    const art = '<svg xmlns="' + NS + '" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#F2B134"/><g transform="translate(4.91 4.78) scale(.85)">' +
+      '<path fill="#14232B" fill-rule="evenodd" d="' + d('mk-tag') + '"/><path fill="none" stroke="#14232B" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" d="' + d('mk-str') + '"/></g></svg>';
+    document.querySelector('link[rel="icon"]').href = 'data:image/svg+xml,' + enc(art);
+    // The headline font of the companion page, from our own server. Mock mode stays on system fonts (no network).
+    if (MODE !== 'mock') {
+      document.head.append(h('style', null, '@font-face { font-family: "Bricolage Grotesque"; font-weight: 700; font-display: swap; src: url(/brand/fonts/BricolageGrotesque-Bold-subset.woff2) format("woff2"); }'));
+    }
+    if (MODE !== 'real') {
+      $('banner').hidden = false;
+      $('banner-text').textContent = MODE === 'demo'
+        ? 'Sample home. Changes here are not real and reset within a day.'
+        : 'Preview with built-in sample data. Nothing leaves this page.';
+      $('reset').hidden = $('back').hidden = MODE !== 'demo';
+      $('logout').hidden = MODE === 'demo'; // the sample home has no login
+    }
+  }
+
+  // ---- start ----
+  // A new link opened in this same tab only changes the part after the #, so the page is not loaded again.
+  window.addEventListener('hashchange', () => {
+    if (takeToken() && MODE === 'real') {
+      wipe();
+      start();
+    }
+  });
+  if (MODE === 'real') start();
+  else if (MODE === 'mock' && qs.get('expired') === '1') gate('expired');
+  else {
+    showApp();
+    render();
+    refresh();
+  }
+
+  // ---- mock mode: the same api, answered from memory after 400 ms. No request ever leaves the page. ----
+  // Extra switches for a reviewer: &expired=1 (the expired-link screen), &empty=1 (a new home), &fail=1 (the first read fails).
+  function mockApi() {
+    const T = Date.now();
+    const MIN = 60000;
+    const DAY = 86400000;
+    const id = (n) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+    const bare = qs.get('empty') === '1';
+    let fails = qs.get('fail') === '1' ? 1 : 0;
+    let seq = 100;
+    const db = {
+      home: { name: 'The Millers', invite_code: 'MAPLE-42' },
+      me: { member_id: id(1), role: 'owner' },
+      languages: [{ code: 'en', label: 'English' }, { code: 'de', label: 'German' }, { code: 'es', label: 'Spanish' }, { code: 'fr', label: 'French' }],
+      members: [
+        { id: id(1), display_name: 'Sara', hint: '***14', role: 'owner', lang: 'en', preferred_lang: null, joined_at: T - 90 * DAY },
+        { id: id(2), display_name: 'Tom', hint: '***32', role: 'member', lang: 'en', preferred_lang: null, joined_at: T - 88 * DAY },
+        { id: id(3), display_name: 'Oma Lotte', hint: '***88', role: 'member', lang: 'de', preferred_lang: 'de', joined_at: T - 40 * DAY },
+      ].slice(0, bare ? 1 : 3),
+      invites: bare ? [] : [{ id: 7, hint: '***07', name: 'Abuela', lang: 'es', created_at: T - 2 * DAY }],
+      requests: bare ? [] : [
+        { id: id(11), hint: '***31', created_at: T - 3 * MIN, expires_at: T + 12 * MIN, status: 'pending' },
+        { id: id(12), hint: '***58', created_at: T - 50 * MIN, expires_at: T - 35 * MIN, status: 'expired' },
+        { id: id(13), hint: '***73', created_at: T - 180 * MIN, expires_at: T - 165 * MIN, status: 'locked' },
+        { id: id(14), hint: '***88', created_at: T - 600 * MIN, expires_at: T - 585 * MIN, status: 'approved' },
+      ],
+      items: bare ? [] : [
+        ['Christmas lights', 'garage, top shelf', 'warm white, in the blue box', true, 'Sara', 21],
+        ['Camping stove', 'garage, top shelf', 'with two gas cartridges', false, 'Tom', 120],
+        ['Winter tyres', 'garage, left side', 'four, on steel rims', false, 'Tom', 55],
+        ['Bike pump', 'garage, left side', '', false, 'Sara', 3],
+        ['Passports', 'office desk, top drawer', 'the whole family', false, 'Sara', 14],
+        ['Spare keys', 'office desk, top drawer', 'front door and garage', true, 'Tom', 9],
+        ['Adventskranz', 'Keller, Regal 2', 'mit vier roten Kerzen', true, 'Oma Lotte', 20],
+        ['Weihnachtskugeln', 'Keller, Regal 2', 'Kugeln und Sterne, zwei Kartons', false, 'Oma Lotte', 19],
+      ].map(([name, place, description, has_photo, saved_by, days], n) => ({ id: id(20 + n), name, place, description, has_photo, saved_by, updated_at: T - days * DAY })),
+    };
+    const later = (fn) => new Promise((resolve, reject) => setTimeout(() => {
+      try {
+        resolve(fn());
+      } catch (e) {
+        reject(e);
+      }
+    }, 400));
+    const bad = (status, code, extra) => Object.assign(new Error(code), { status, code, data: { error: code, ...extra } });
+    const find = (list, key) => {
+      const hit = db[list].find((x) => String(x.id) === String(key));
+      if (!hit) throw bad(404, 'not_found');
+      return hit;
+    };
+    const drop = (list, key) => {
+      const hit = find(list, key);
+      db[list] = db[list].filter((x) => x !== hit);
+      return { ok: true };
+    };
+    const state = (r) => (r.status === 'pending' && Date.now() >= r.expires_at ? 'expired' : r.status);
+    const settle = (key, status) => later(() => {
+      const r = find('requests', key);
+      if (state(r) !== 'pending') throw bad(409, 'not_pending', { status: state(r) });
+      r.status = status;
+      if (status === 'approved') {
+        db.members.push({ id: id(++seq), display_name: 'Member ' + (db.members.length + 1), hint: r.hint, role: 'member', lang: null, preferred_lang: null, joined_at: Date.now() });
+      }
+      return { ok: true, request: { ...r }, notified: { requester: true, owner: true } };
+    });
+    return {
+      session: () => later(() => ({ ok: true })),
+      logout: () => later(() => ({ ok: true })),
+      load: () => later(() => {
+        if (fails-- > 0) throw Object.assign(new Error('network'), { network: true });
+        const copy = JSON.parse(JSON.stringify(db));
+        copy.requests.forEach((r) => (r.status = state(r)));
+        return copy;
+      }),
+      addInvite: ({ contact, lang, name }) => later(() => {
+        const c = String(contact).trim().toLowerCase();
+        const mail = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(c);
+        const phone = c.replace(/[\s.()-]/g, '').replace(/^00/, '+');
+        if (!mail && !/^\+\d{8,15}$/.test(phone)) throw bad(400, 'invalid_contact');
+        if (!db.languages.some((l) => l.code === lang)) throw bad(400, 'invalid_lang');
+        const hint = mail ? c[0] + '***' + c.slice(c.indexOf('@')) : '***' + phone.slice(-2);
+        if (db.members.some((m) => m.hint === hint)) throw bad(400, 'already_member');
+        db.invites = db.invites.filter((i) => i.hint !== hint);
+        const invite = { id: ++seq, hint, name: String(name || '').trim().slice(0, 60) || null, lang, created_at: Date.now() };
+        db.invites.push(invite);
+        return { ok: true, invite };
+      }),
+      removeInvite: (key) => later(() => drop('invites', key)),
+      approve: (key) => settle(key, 'approved'),
+      deny: (key) => settle(key, 'denied'),
+      setLang: (key, lang) => later(() => {
+        const m = find('members', key);
+        m.preferred_lang = lang;
+        return { ok: true, member: { ...m } };
+      }),
+      removeMember: (key) => later(() => {
+        if (find('members', key).role === 'owner') throw bad(400, 'cannot_remove_owner');
+        return drop('members', key);
+      }),
+      removeItem: (key) => later(() => drop('items', key)),
+      photo: () => null,
+    };
+  }
+})();
+</script>
+</body>
+</html>
