@@ -73,6 +73,9 @@ const CASES = [
     expect: { types: ['undo'], lang: 'en' },
   },
   { label: 'EN delete everything', text: 'delete everything', expect: { types: ['forget_all_request'], lang: 'en' } },
+  { label: 'AR dashboard link (free wording)', text: 'أعطني رابط الداشبورد', expect: { types: ['dashboard_link'], lang: 'ar' } },
+  { label: 'EN dashboard link (free wording)', text: 'can you send me the link to manage our home?', expect: { types: ['dashboard_link'], lang: 'en' } },
+  { label: 'DE settings (free wording)', text: 'wo sind die Einstellungen?', expect: { types: ['dashboard_link'], lang: 'de' } },
   { label: 'EN small talk', text: "thanks, you're great!", expect: { types: ['none'], lang: 'en' } },
   { label: 'EN not in the catalog', text: 'where is the snowboard?', expect: { types: ['none'], photos: 'none', lang: 'en' } },
 ];

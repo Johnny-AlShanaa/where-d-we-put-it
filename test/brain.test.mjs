@@ -116,6 +116,17 @@ test('prompt: undo is decided by meaning, in any language and wording, never by 
   assert.match(prompt, /If LAST ACTION is none, use none and say there is nothing to undo/);
 });
 
+test('prompt: any wording that asks for the dashboard or settings is dashboard_link, never "there is no dashboard"', async () => {
+  const client = fakeClient(message(NONE));
+  await brainWith(client).think(INPUT);
+  const prompt = client.calls[0].params.system[0].text;
+  assert.match(prompt, /any message, in any language, dialect or wording, that asks for the home's dashboard, control panel, settings or admin page, or for a link to manage the home/i);
+  assert.match(prompt, /uses dashboard_link and nothing else/);
+  assert.match(prompt, /The home owner has a web dashboard, so never say there is no dashboard/);
+  assert.match(prompt, /"where is the dashboard camera" is a search for an item, not dashboard_link/);
+  assert.doesNotMatch(prompt, /[\u2013\u2014]/, 'no em or en dash');
+});
+
 test('prompt: still one static string with the cache marker, and the rest of the rules are intact', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);
@@ -129,7 +140,7 @@ test('prompt: still one static string with the cache marker, and the rest of the
   }
 });
 
-test('output schema is strict: every object closed, all eight action types present', async () => {
+test('output schema is strict: every object closed, all nine action types present', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);
   const schema = client.calls[0].params.output_config.format.schema;
@@ -146,7 +157,7 @@ test('output schema is strict: every object closed, all eight action types prese
   })(schema);
   assert.deepEqual(
     enums.sort(),
-    ['add_items', 'delete_item', 'forget_all_request', 'move_item', 'need_place', 'none', 'rename_item', 'undo'],
+    ['add_items', 'dashboard_link', 'delete_item', 'forget_all_request', 'move_item', 'need_place', 'none', 'rename_item', 'undo'],
   );
   assert.deepEqual(Object.keys(schema.properties), ['lang', 'actions', 'show_photos', 'reply']);
 });
@@ -270,9 +281,26 @@ test('every action type passes validation', () => {
       { type: 'delete_item', item_id: 'i2' },
       { type: 'undo' },
       { type: 'forget_all_request' },
+      { type: 'dashboard_link' },
     ],
   }, known);
-  assert.deepEqual(d.actions.map((a) => a.type), ['add_items', 'need_place', 'move_item', 'rename_item', 'delete_item', 'undo', 'forget_all_request']);
+  assert.deepEqual(d.actions.map((a) => a.type), ['add_items', 'need_place', 'move_item', 'rename_item', 'delete_item', 'undo', 'forget_all_request', 'dashboard_link']);
+});
+
+test('dashboard_link has no fields: it is accepted alone, extra fields are dropped, near misses are rejected', () => {
+  const ok = validateDecision({ ...NONE, reply: 'One moment.', actions: [{ type: 'dashboard_link' }] }, new Set());
+  assert.deepEqual(ok.actions, [{ type: 'dashboard_link' }]);
+  const junk = validateDecision({ ...NONE, reply: 'One moment.', actions: [{ type: 'dashboard_link', url: 'https://evil.example', item_id: 'x' }] }, new Set());
+  assert.deepEqual(junk.actions, [{ type: 'dashboard_link' }], 'the model cannot smuggle a link or any field into the action');
+  assert.deepEqual(
+    validateDecision({ ...NONE, actions: [{ type: 'none' }, { type: 'dashboard_link' }] }, new Set()).actions,
+    [{ type: 'dashboard_link' }],
+    'none is dropped when the dashboard is asked for',
+  );
+  for (const type of ['dashboard', 'dashboard_links', 'Dashboard_link', 'open_dashboard', '']) {
+    assert.throws(() => validateDecision({ ...NONE, actions: [{ type }] }, new Set()), { code: 'INVALID_OUTPUT' }, type);
+  }
+  assert.throws(() => validateDecision({ ...NONE, actions: [{ type: 'dashboard_link' }], reply: '' }, new Set()), { code: 'INVALID_OUTPUT' });
 });
 
 test('show_photos is capped at 3, deduplicated, and only keeps real catalog ids', async () => {

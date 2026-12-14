@@ -27,7 +27,7 @@ export const DEMO_HELP =
 export const DEMO_NO_JOIN =
   "Joining a home needs the owner's approval: the owner gets a one-time code on their own phone and gives it to you. That works over iMessage, with a second phone. This web sandbox is a single home, so just ask me about it.";
 export const DEMO_DASHBOARD =
-  'The owner dashboard opens from a one-time link that is texted to the home owner. In this web sandbox the same dashboard data is available without a phone: see GET /api/demo/home.';
+  'The owner dashboard opens from a one-time link that is texted to the home owner. For this sample home, open it without a phone at /home?demo=1';
 
 /** About eight realistic items, no photos, across places and languages. daysAgo spreads the dates. */
 export const SEED = [
@@ -78,7 +78,16 @@ export function demoSender(session) {
 export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:'), ttlMs = DEMO_HOME_TTL_MS, maxHomes = MAX_DEMO_HOMES }) {
   const salt = crypto.randomBytes(16);
   const hash = (sender) => crypto.createHmac('sha256', salt).update(String(sender)).digest('hex');
-  const deps = { db, brain, media: NO_PHOTOS, hash, now, uploadsEnabled: false };
+  // The sandbox never makes a dashboard token: when the brain reads a message as a request for the dashboard
+  // (the free wording of the command word), the visitor gets the same note as for the word itself.
+  const sandboxBrain = {
+    think: async (input) => {
+      const decision = await brain.think(input);
+      if (!decision?.actions?.some?.((a) => a?.type === 'dashboard_link')) return decision;
+      return { ...decision, actions: [{ type: 'none' }], show_photos: [], reply: DEMO_DASHBOARD };
+    },
+  };
+  const deps = { db, brain: sandboxBrain, media: NO_PHOTOS, hash, now, uploadsEnabled: false };
   const busy = new Map(); // sender hash -> requests in flight: that home is not purged under them
   let lastPurge = 0;
 

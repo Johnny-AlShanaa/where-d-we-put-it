@@ -1033,7 +1033,7 @@ test('demo: HIDDEN_LANGS codes are always left out, even when a sample member us
 test('demo: asking for the dashboard in the web tester never makes a token', async (t) => {
   const d = await setupDemo(t);
   const out = await d.sandbox.reply({ text: 'dashboard', session: S1 });
-  assert.match(out.reply, /GET \/api\/demo\/home/);
+  assert.match(out.reply, /\/home\?demo=1/);
   assert.equal(count(d.sandbox.db, 'dashboard_tokens'), 0);
   assert.equal(count(d.sandbox.db, 'dashboard_sessions'), 0);
 });

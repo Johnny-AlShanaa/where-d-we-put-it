@@ -194,6 +194,7 @@ Action =
   | { type: 'delete_item', item_id: string }
   | { type: 'undo' }
   | { type: 'forget_all_request' }                       // agent asks for YES/NO
+  | { type: 'dashboard_link' }                           // no fields: agent answers like the DASHBOARD command word
   | { type: 'none' }
 ```
 
@@ -205,6 +206,7 @@ Action =
 - When the message names a place, the brain saves with `add_items` at once and never asks to confirm it; `need_place` is only for a missing place.
 - One language per reply: items and places saved in another language are named naturally in the reply language (what is stored does not change).
 - Any message that asks to reverse the member's last change, in any language and wording, is an `undo` action.
+- Any message that asks for the owner's dashboard, control panel, settings or a link to manage the home, in any language and wording, is a `dashboard_link` action. The agent runs it alone: it gives the owner the one-time link (anyone else gets the owner-only reply) and never sends the brain's own reply text. The single command word (`DASHBOARD_RE`, which also takes "dash board" and the Arabic spellings of the word) still skips the brain.
 - On timeout or error, `think` throws; agent.js sends a short "try again" reply.
 - Model id comes only from the env var `AI_MODEL`. It is never written in the code or in committed files.
 

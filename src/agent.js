@@ -20,7 +20,7 @@ import { claimInvite, contactHint, senderHasher, senderKey } from './core/invite
 import { requestJoin, verifyJoinPin } from './core/joins.js';
 import { createDashboardToken } from './core/dashboard.js';
 import { safeBaseUrl } from './brand.js';
-import { detectLang, resolveLang } from './lang.js';
+import { baseLang, detectLang, resolveLang, SUPPORTED_LANGS } from './lang.js';
 import {
   addItems,
   catalog,
@@ -225,15 +225,15 @@ export const COPY = {
   },
   help: {
     en: (code) =>
-      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- Say "forget everything" to wipe the memory (I'll ask first).`,
+      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- The owner of the home can send DASHBOARD to get a link to manage the home.\n- Say "forget everything" to wipe the memory (I'll ask first).`,
     ar: (code) =>
-      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
+      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- يمكن لصاحب البيت إرسال DASHBOARD للحصول على رابط لإدارة البيت.\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
     de: (code) =>
-      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
+      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Die Person, der das Zuhause gehört, kann DASHBOARD schicken und bekommt einen Link, um das Zuhause zu verwalten.\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
     es: (code) =>
-      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
+      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- El dueño del hogar puede enviar DASHBOARD para recibir un enlace con el que gestionar el hogar.\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
     fr: (code) =>
-      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
+      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
   },
   tryAgain: {
     en: "Sorry, I couldn't process that just now. Please try again in a moment.",
@@ -319,15 +319,17 @@ export function fixedReply(name, lang, ...args) {
 const JOIN_RE = /^(?:join|انضمام|انضم)(?:[\s:]+(.*))?$/is;
 const CODE_SHAPE = /^[\p{L}]{2,20}(?:[\s_-]?\d{1,3})?$/u; // maple-42, maple 42, maple42, even a bare word
 export const HELP_RE = /^(?:help|start|activate|menu|\?|hilfe|ayuda|aide|ajuda|مساعدة|ساعدني|ابدأ|ابدا)[\s.!؟?]*$/i;
-// The owner asks for the dashboard link: one word per language (the command words, like HELP_RE).
+// The owner asks for the dashboard link: one word per language (the command words, like HELP_RE), with the
+// common spellings of the borrowed word (English "dash board", and the Arabic spellings with or without the
+// article and the space). Any other wording is understood by the brain (the dashboard_link action), not here.
 export const DASHBOARD_RE =
-  /^(?:dashboard|settings|einstellungen|ajustes|configuraci[oó]n|panel|param[eè]tres|r[eé]glages|tableau de bord|لوحة التحكم|لوحة|الاعدادات|الإعدادات|اعدادات|إعدادات)[\s.!؟?]*$/i;
+  /^(?:dashboard|dash board|(?:ال)?داش ?بورد|settings|einstellungen|ajustes|configuraci[oó]n|panel|param[eè]tres|r[eé]glages|tableau de bord|لوحة التحكم|لوحة|الاعدادات|الإعدادات|اعدادات|إعدادات)[\s.!؟?]*$/i;
 // A language the dashboard word itself belongs to (English words are shared, so they say nothing).
 const DASHBOARD_WORD_LANG = [
   ['de', /^einstellungen/i],
   ['es', /^(?:ajustes|configuraci[oó]n|panel)/i],
   ['fr', /^(?:param[eè]tres|r[eé]glages|tableau de bord)/i],
-  ['ar', /^[\u0600-\u06FF]/],
+  ['ar', /^(?:(?:\u0627\u0644)?\u062F\u0627\u0634 ?\u0628\u0648\u0631\u062F|[\u0600-\u06FF])/],
 ];
 // A one-time join code: 4 digits alone, or after JOIN. Arabic-Indic digits are read as digits.
 const PIN_RE = /^(?:(?:join|انضمام|انضم)[\s:]+)?(\d{4})[\s.!]*$/i;
@@ -656,6 +658,15 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     return reply(call(COPY.tryAgain, lang));
   }
 
+  // 4b. The brain recognised a request for the dashboard in free wording (any language, any phrasing):
+  // the answer is the same as for the command word, and the brain's own reply text is never sent.
+  // The action stands alone: nothing else the decision lists is run.
+  if (Array.isArray(decision?.actions) && decision.actions.some((a) => a?.type === 'dashboard_link')) {
+    rememberBrainLang(db, member, decision);
+    const brainLang = baseLang(decision.lang);
+    return dashboardReply(deps, { member, text, lang, now, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
+  }
+
   // 5. Run the actions in order, all or nothing.
   const carriedPhotoId = photoId ?? (typeof pending?.payload?.photoId === 'string' ? pending.payload.photoId : null);
   let outcome;
@@ -669,9 +680,7 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   // A photo that now belongs to saved items is uploaded ahead of time (not awaited, errors only warn).
   if (deps.uploadsEnabled) for (const id of outcome.storedPhotos) warmOutboundPhoto(deps, id);
 
-  if (typeof decision?.lang === 'string' && decision.lang && decision.lang !== member.lang) {
-    setMemberLang(db, member.id, decision.lang.slice(0, 12));
-  }
+  rememberBrainLang(db, member, decision);
 
   // 6. Build the parts: one text part first, then up to 3 photos.
   if (outcome.askForget) {
@@ -783,15 +792,22 @@ function pinReply(outcome, { lang }) {
  * The magic link for the owner's dashboard: `<PUBLIC_URL>/home#t=<token>`. The token is after the #, so it
  * never reaches a server log or a referrer. The `summary` (logs, public mirror) has no token in it.
  */
-function dashboardReply(deps, { member, text, lang, now }) {
+function dashboardReply(deps, { member, text, lang, now, brainLang }) {
   const wordLang = DASHBOARD_WORD_LANG.find(([, re]) => re.test(text.trim()))?.[0];
-  const useLang = detectLang(text) ?? wordLang ?? lang;
+  const useLang = brainLang ?? detectLang(text) ?? wordLang ?? lang; // brainLang: the brain's own read of a free wording
   const made = createDashboardToken(deps.db, member, { now });
   if (!made.ok) return reply(call(COPY.dashboardOwnerOnly, useLang));
   const base = safeBaseUrl(deps.publicUrl ?? process.env.PUBLIC_URL);
   const copy = base ? COPY.dashboardLink : COPY.dashboardLinkRelative;
   const link = `${base}/home#t=${made.token}`;
   return { parts: [{ type: 'text', value: call(copy, useLang, link) }], summary: call(copy, useLang, '[link]') };
+}
+
+/** The language the brain answered in becomes the member's last detected language. */
+function rememberBrainLang(db, member, decision) {
+  if (typeof decision?.lang === 'string' && decision.lang && decision.lang !== member.lang) {
+    setMemberLang(db, member.id, decision.lang.slice(0, 12));
+  }
 }
 
 /** Add the one-line welcome (with the JOIN code) after the answer, in the same text part. */
