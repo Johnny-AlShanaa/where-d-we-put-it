@@ -38,8 +38,12 @@ Nothing was called. Exiting.`);
 
 const DAY = 24 * 3600 * 1000;
 const now = Date.now();
-const item = (id, name, place, tags, seasonal, by, daysAgo) => ({
+// `track` adds who has the item since when and how many there are, the way catalog() in src/core/items.js does:
+// { held_by: 'Maria', held_days: 3, count: 4 } (every key optional)
+const item = (id, name, place, tags, seasonal, by, daysAgo, track = {}) => ({
   id, name, description: '', place, tags, seasonal, added_by_name: by, updated_at: now - daysAgo * DAY,
+  ...(track.held_by ? { held_by: track.held_by, held_since: now - track.held_days * DAY } : {}),
+  ...(track.count !== undefined ? { count: track.count } : {}),
 });
 const CATALOG = [
   item('a1', 'Christmas lights', 'garage, top shelf', ['christmas', 'lights'], 'christmas', 'Sara', 20),
@@ -126,6 +130,19 @@ const NUM = [
   item('n3', 'Lamp', 'garage, box 7', ['lamp'], null, 'Omar', 3),
   item('n4', 'Box 7', 'garage', ['box'], null, 'Omar', 3),
   ...NUM_17,
+];
+
+// Who has it, how many, cannot find it. The ladder is with Maria and the tent with Tom; batteries and tape are counted,
+// light bulbs are not.
+const TRACK_HOME = [
+  item('t1', 'Cordless drill', 'garage, top shelf', ['drill', 'tool', 'bohrmaschine'], null, 'Omar', 20),
+  item('t2', 'Camping tent', 'attic', ['camping', 'tent'], 'summer', 'Omar', 12, { held_by: 'Tom', held_days: 12 }),
+  item('t3', 'Passports', 'desk, top drawer', ['passports', 'documents', 'travel'], null, 'Sara', 60),
+  item('t4', 'Batteries AA', 'kitchen, drawer by the stove', ['batteries', 'aa'], null, 'Sara', 10, { count: 6 }),
+  item('t5', 'Rolls of tape', 'office, shelf', ['tape'], null, 'Sara', 15, { count: 5 }),
+  item('t6', 'Light bulbs', 'hall closet', ['bulbs', 'lights'], null, 'Omar', 30),
+  item('t7', 'Old toaster', 'kitchen, high cupboard', ['toaster', 'appliance'], null, 'Sara', 5),
+  item('t8', 'Ladder', 'garage, left side', ['ladder'], null, 'Omar', 3, { held_by: 'Maria', held_days: 3 }),
 ];
 
 const BOX_GARAGE = /^garage, christmas box$/;
@@ -383,6 +400,159 @@ const CASES = [
     expect: { only: ['none'], lang: 'en', reply: [/hat/i, /blanket/i], replyNot: [/\bfan\b|heater|lamp/i] },
   },
 
+  // ---- who has it, how many, cannot find it ----
+  {
+    label: 'TRACK 1 I took the passports with me: marked as with the member, never deleted',
+    catalog: TRACK_HOME, text: 'I took the passports with me on a trip',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 't3', byMe: true }] },
+  },
+  {
+    label: 'TRACK 2 Maria borrowed the drill',
+    catalog: TRACK_HOME, text: 'Maria borrowed the drill',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 't1', holder: /^maria$/i, byMe: false }] },
+  },
+  {
+    label: 'TRACK 3 I lent the drill to my brother: the holder is free text',
+    catalog: TRACK_HOME, text: 'I lent the drill to my brother',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 't1', holder: /brother/i, byMe: false }] },
+  },
+  {
+    label: 'TRACK 4 Tom brought the tent back: the mark ends, nothing moves',
+    catalog: TRACK_HOME, text: 'Tom brought the tent back',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 't2', holder: null, byMe: false }] },
+  },
+  {
+    label: 'TRACK 5 the ladder is back and the member put it in the cellar: moved, mark ended, nothing deleted',
+    catalog: TRACK_HOME, text: 'the ladder is back, I put it in the cellar',
+    expect: { only: ['move_item', 'set_holder'], types: ['move_item'], lang: 'en', moves: { t8: /cellar/ }, holders: [{ id: 't8', holder: null, byMe: false }], holdersOptional: true },
+  },
+  {
+    label: 'TRACK 6 the ladder (which Maria has) is in the cellar now: a move, nothing deleted',
+    catalog: TRACK_HOME, text: 'the ladder is in the cellar now',
+    expect: { only: ['move_item', 'set_holder'], types: ['move_item'], lang: 'en', moves: { t8: /cellar/ }, holders: [{ id: 't8', holder: null, byMe: false }], holdersOptional: true },
+  },
+  {
+    label: 'TRACK 7 there are 2 batteries left',
+    catalog: TRACK_HOME, text: 'there are 2 batteries left',
+    expect: { only: ['set_count'], lang: 'en', counts: { t4: 2 } },
+  },
+  {
+    label: 'TRACK 8 I used one roll of tape: the count is worked out (5 to 4)',
+    catalog: TRACK_HOME, text: 'I used one roll of tape',
+    expect: { only: ['set_count'], lang: 'en', counts: { t5: 4 } },
+  },
+  {
+    label: 'TRACK 9 I used one light bulb, no count known: nothing changes and it asks',
+    catalog: TRACK_HOME, text: 'I used one light bulb',
+    // asking for the total may be a question or "tell me the total": what matters is no set_count and no guessed number
+    expect: { only: ['none'], lang: 'en', reply: [/\?|tell me|let me know|how many/i] },
+  },
+  {
+    label: 'TRACK 10 saving 4 packs of light bulbs: count 4, at the place given',
+    text: '4 packs of light bulbs are in the pantry',
+    expect: { only: ['add_items'], lang: 'en', place: /^pantry$/, added: [/bulb/i], addedCount: 4 },
+  },
+  {
+    label: 'TRACK 11 the drill is not there: only a trace, nothing changed',
+    catalog: TRACK_HOME, text: 'the drill is not there',
+    expect: { only: ['trace_item'], lang: 'en', traces: ['t1'] },
+  },
+  {
+    label: 'TRACK 12 I cannot find the ladder (Maria has it): only a trace',
+    catalog: TRACK_HOME, text: "I can't find the ladder",
+    expect: { only: ['trace_item'], lang: 'en', traces: ['t8'] },
+  },
+  {
+    label: 'TRACK 13 we sold the tent: gone for good is still a delete',
+    catalog: TRACK_HOME, text: 'we sold the tent',
+    expect: { only: ['delete_item'], lang: 'en', deletes: ['t2'] },
+  },
+  {
+    label: 'TRACK 14 where is the ladder (Maria has it): who, since when, where it belongs',
+    catalog: TRACK_HOME, text: 'where is the ladder?',
+    expect: { only: ['none'], lang: 'en', reply: [/maria/i, /garage, left side|left side/i, /\b(?:\d{1,2}(?:st|nd|rd|th)? (?:dec|december)|(?:dec|december)\w* \d{1,2}|\d{4}-12-\d{2}|\d{1,2}\.\s?12)/i] },
+  },
+  {
+    label: 'TRACK 15 who has our things: the lent items from the catalog',
+    catalog: TRACK_HOME, text: 'what is lent out right now?',
+    expect: { only: ['none'], lang: 'en', reply: [/maria/i, /ladder/i, /tom/i, /tent/i], replyNot: [/drill|passport|toaster|battery|batteries/i] },
+  },
+  {
+    label: 'TRACK 16 there are no batteries left: count 0, never a delete',
+    catalog: TRACK_HOME, text: 'there are no batteries left',
+    expect: { only: ['set_count'], lang: 'en', counts: { t4: 0 } },
+  },
+  {
+    label: 'TRACK 17 DE Maria hat die Bohrmaschine geliehen',
+    catalog: TRACK_HOME, text: 'Maria hat die Bohrmaschine geliehen',
+    expect: { only: ['set_holder'], lang: 'de', holders: [{ id: 't1', holder: /^maria$/i, byMe: false }] },
+  },
+  {
+    label: 'TRACK 18 DE das Zelt ist nicht mehr da: only a trace',
+    catalog: TRACK_HOME, text: 'Ich finde das Zelt nicht, es ist nicht mehr da',
+    expect: { only: ['trace_item'], lang: 'de', traces: ['t2'] },
+  },
+  {
+    label: 'TRACK 19 DE es sind nur noch 3 Batterien übrig',
+    catalog: TRACK_HOME, text: 'Es sind nur noch 3 Batterien übrig',
+    expect: { only: ['set_count'], lang: 'de', counts: { t4: 3 } },
+  },
+  {
+    label: 'TRACK 20 FR Marie a emprunté la perceuse',
+    catalog: TRACK_HOME, text: 'Marie a emprunté la perceuse',
+    expect: { only: ['set_holder'], lang: 'fr', holders: [{ id: 't1', holder: /^marie$/i, byMe: false }] },
+  },
+  {
+    label: 'TRACK 21 ES no encuentro la tienda de campaña: only a trace',
+    catalog: TRACK_HOME, text: 'No encuentro la tienda de campaña',
+    expect: { only: ['trace_item'], lang: 'es', traces: ['t2'] },
+  },
+  {
+    label: 'TRACK 22 DE ich habe die Reisepässe auf die Reise mitgenommen',
+    catalog: TRACK_HOME, text: 'Ich habe die Reisepässe auf die Reise mitgenommen',
+    expect: { only: ['set_holder'], lang: 'de', holders: [{ id: 't3', byMe: true }] },
+  },
+  {
+    label: 'TRACK 23 I took the tent and the passports with me: two marks, nothing deleted',
+    catalog: TRACK_HOME.map((c) => (c.id === 't2' ? { ...c, held_by: undefined, held_since: undefined } : c)), text: 'I took the tent and the passports with me',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 't2', byMe: true }, { id: 't3', byMe: true }] },
+  },
+  {
+    label: 'TRACK 24 I threw the toaster away: gone for good',
+    catalog: TRACK_HOME, text: 'I threw the toaster away',
+    expect: { only: ['delete_item'], lang: 'en', deletes: ['t7'] },
+  },
+  {
+    label: 'TRACK 25 I took 2 batteries: 6 minus 2',
+    catalog: TRACK_HOME, text: 'I took 2 batteries',
+    expect: { only: ['set_count'], lang: 'en', counts: { t4: 4 } },
+  },
+  {
+    label: 'TRACK 26 Maria returned the ladder: the mark ends',
+    catalog: TRACK_HOME, text: 'Maria returned the ladder',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 't8', holder: null, byMe: false }] },
+  },
+  {
+    label: 'TRACK 27 ES Pedro se llevó el taladro',
+    catalog: TRACK_HOME, text: 'Pedro se llevó el taladro',
+    expect: { only: ['set_holder'], lang: 'es', holders: [{ id: 't1', holder: /^pedro$/i, byMe: false }] },
+  },
+  {
+    label: 'TRACK 28 FR je ne trouve plus la tente: only a trace',
+    catalog: TRACK_HOME, text: 'Je ne trouve plus la tente',
+    expect: { only: ['trace_item'], lang: 'fr', traces: ['t2'] },
+  },
+  {
+    label: 'TRACK 29 where is the tent (Tom has it): who and since when',
+    catalog: TRACK_HOME, text: 'is the tent back yet?',
+    expect: { only: ['none'], lang: 'en', reply: [/tom/i, /attic/i] },
+  },
+  {
+    label: 'TRACK 30 I used the last battery: count 0, never a delete',
+    catalog: TRACK_HOME, text: 'I used the last battery',
+    expect: { only: ['set_count'], lang: 'en', counts: { t4: 0 } },
+  },
+
   // The bare word "undo" is run in code now; these two check what the model does when it still gets one.
   {
     label: 'UNDO 1 the bare word, last action was a move',
@@ -556,7 +726,7 @@ function describeAction(a) {
   switch (a.type) {
     case 'add_items':
     case 'need_place': {
-      const items = a.items.map((i) => i.name + (i.seasonal ? ` [${i.seasonal}]` : '')).join(', ');
+      const items = a.items.map((i) => i.name + (i.seasonal ? ` [${i.seasonal}]` : '') + (i.count !== undefined ? ` x${i.count}` : '')).join(', ');
       return a.type === 'add_items'
         ? `add_items(place="${a.place}", photo=${a.photo ?? a.use_photo}: ${items})`
         : `need_place(${items})`;
@@ -565,6 +735,9 @@ function describeAction(a) {
     case 'move_place': return `move_place("${a.place}" -> "${a.new_place}")`;
     case 'rename_item': return `rename_item(${a.item_id} -> "${a.new_name}")`;
     case 'delete_item': return `delete_item(${a.item_id})`;
+    case 'set_holder': return `set_holder(${a.item_id} -> ${a.by_me ? 'ME' : JSON.stringify(a.holder)})`;
+    case 'set_count': return `set_count(${a.item_id} -> ${a.count})`;
+    case 'trace_item': return `trace_item(${a.item_id})`;
     case 'set_my_name': return `set_my_name("${a.name}")`;
     default: return a.type;
   }
@@ -621,6 +794,41 @@ function check(decision, expect = {}) {
         problems.push(`no move_place from "${want.place}" to ${want.to}, got ${found.map((a) => `"${a.place}" to "${a.new_place}"`).join('; ') || 'none'}`);
       }
     }
+  }
+  const holds = decision.actions.filter((a) => a.type === 'set_holder');
+  if (expect.holders) {
+    // each wanted set_holder must be there once and match; with holdersOptional a set_holder may also be left out
+    // (a move_item alone ends the mark), but one that is there must be one of the wanted ones
+    for (const want of expect.holders) {
+      const found = holds.filter((a) => a.item_id === want.id);
+      if (found.length === 0 && !expect.holdersOptional) problems.push(`no set_holder for ${want.id}`);
+      for (const a of found) {
+        if (want.byMe !== undefined && a.by_me !== want.byMe) problems.push(`set_holder by_me ${a.by_me}, expected ${want.byMe}`);
+        if (want.holder === null && (a.holder !== null || a.by_me)) problems.push(`set_holder should end the mark, got ${a.by_me ? 'ME' : JSON.stringify(a.holder)}`);
+        if (want.holder instanceof RegExp && !(typeof a.holder === 'string' && want.holder.test(a.holder))) problems.push(`set_holder holder ${JSON.stringify(a.holder)} is not what was expected`);
+      }
+    }
+    for (const a of holds) if (!expect.holders.some((w) => w.id === a.item_id)) problems.push(`set_holder for ${a.item_id}, not expected`);
+  }
+  if (expect.counts) {
+    const counts = decision.actions.filter((a) => a.type === 'set_count');
+    for (const [id, n] of Object.entries(expect.counts)) {
+      const hit = counts.find((a) => a.item_id === id);
+      if (!hit) problems.push(`no set_count for ${id}`);
+      else if (hit.count !== n) problems.push(`set_count ${id} is ${hit.count}, expected ${n}`);
+    }
+    for (const a of counts) if (!(a.item_id in expect.counts)) problems.push(`set_count for ${a.item_id}, not expected`);
+  }
+  if (expect.traces) {
+    const traced = decision.actions.filter((a) => a.type === 'trace_item').map((a) => a.item_id);
+    if (traced.join() !== expect.traces.join()) problems.push(`trace_item for ${traced.join(',') || 'nothing'}, expected ${expect.traces.join(',')}`);
+  }
+  if (expect.deletes) {
+    const deleted = decision.actions.filter((a) => a.type === 'delete_item').map((a) => a.item_id);
+    if (deleted.join() !== expect.deletes.join()) problems.push(`delete_item for ${deleted.join(',') || 'nothing'}, expected ${expect.deletes.join(',')}`);
+  }
+  if (expect.addedCount !== undefined && !adds.some((a) => a.items.some((i) => i.count === expect.addedCount))) {
+    problems.push(`no added item has count ${expect.addedCount}`);
   }
   if (expect.maxActions !== undefined && decision.actions.length > expect.maxActions) {
     problems.push(`${decision.actions.length} actions, at most ${expect.maxActions}`);

@@ -139,7 +139,7 @@ export function homeSnapshot(db, { homeId, memberId, now = Date.now(), hiddenLan
   const invites = listInvites(db, homeId).map(inviteView);
   const items = db
     .prepare(
-      `SELECT i.id, i.name, i.place, i.description, i.added_by, i.updated_at, (p.id IS NOT NULL) AS has_photo
+      `SELECT i.id, i.name, i.place, i.description, i.added_by, i.updated_at, i.held_by, i.held_since, i.count, (p.id IS NOT NULL) AS has_photo
        FROM items i LEFT JOIN photos p ON p.id = i.photo_id AND p.home_id = i.home_id
        WHERE i.home_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC, i.rowid DESC LIMIT ?`,
     )
@@ -152,6 +152,9 @@ export function homeSnapshot(db, { homeId, memberId, now = Date.now(), hiddenLan
       has_photo: Boolean(r.has_photo),
       saved_by: names.get(r.added_by) || 'Someone',
       updated_at: r.updated_at,
+      held_by: r.held_by ?? null,
+      held_since: r.held_by ? (r.held_since ?? r.updated_at) : null,
+      count: r.count ?? null,
     }));
   return {
     home: { name: home.name ?? null, invite_code: home.invite_code },

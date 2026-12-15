@@ -153,7 +153,10 @@ const SCHEMA = `
     added_by TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
-    deleted_at INTEGER
+    deleted_at INTEGER,
+    held_by TEXT,
+    held_since INTEGER,
+    count INTEGER
   );
   CREATE INDEX IF NOT EXISTS items_home ON items (home_id, deleted_at);
 
@@ -234,6 +237,12 @@ function migrate(d) {
   // This column did not bump user_version: the check above is what decides, like the two before it.
   if (!columnNames(d, 'turns').includes('public')) {
     d.exec('ALTER TABLE turns ADD COLUMN public INTEGER NOT NULL DEFAULT 0');
+  }
+  // Item tracking: who has an item right now (free text, sealed with the key) and since when, and how many there
+  // are. All three are NULL on every row that was saved before, which means "at its place" and "not counted".
+  const itemColumns = columnNames(d, 'items');
+  for (const [column, type] of [['held_by', 'TEXT'], ['held_since', 'INTEGER'], ['count', 'INTEGER']]) {
+    if (!itemColumns.includes(column)) d.exec(`ALTER TABLE items ADD COLUMN ${column} ${type}`);
   }
 }
 

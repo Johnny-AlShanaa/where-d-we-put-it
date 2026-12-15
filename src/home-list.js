@@ -16,7 +16,7 @@ import { detectType } from './media.js';
 import { readPhotoBytes } from './core/photo-files.js';
 import { getHome, memberNames } from './core/homes.js';
 import { listForExport } from './core/items.js';
-import { SUPPORTED_LANGS } from './lang.js';
+import { shortDate, SUPPORTED_LANGS } from './lang.js';
 
 export const MAX_PHOTOS = 150;
 export const MAX_PHOTO_BYTES = 100 * 1024 * 1024; // all photos together, before the sandbox shrinks them
@@ -124,6 +124,9 @@ export async function collectHomeList(db, homeId, { dataDir } = {}) {
     place: r.place || '',
     savedBy: names.get(r.added_by) ?? null,
     savedAt: r.created_at,
+    heldBy: r.held_by || null,
+    heldSince: r.held_by ? (r.held_since ?? r.updated_at) : null,
+    count: r.count ?? null,
     photo: r.photo_id ? (named.get(r.photo_id) ?? null) : null,
   }));
   const places = new Set(items.map((i) => fold(i.place)));
@@ -192,6 +195,7 @@ h2 svg { flex: none; width: 4.4mm; height: 4.4mm; fill: none; stroke: currentCol
 .name { font-weight: 700; font-size: 11pt; overflow-wrap: anywhere; }
 .desc { color: ${INK_SOFT}; overflow-wrap: anywhere; }
 .meta { margin-top: 0.6mm; color: ${INK_SOFT}; font-size: 8.5pt; }
+.track { color: ${SPRUCE}; font-weight: 700; }
 .note { margin-top: 6mm; color: ${INK_SOFT}; font-size: 9pt; }
 /* The footer is the table footer: the browser repeats it at the bottom of every page and keeps the content clear of it. */
 .sheet { width: 100%; border-collapse: collapse; }
@@ -201,12 +205,22 @@ h2 svg { flex: none; width: 4.4mm; height: 4.4mm; fill: none; stroke: currentCol
 .proof b { color: ${SPRUCE}; }
 `;
 
-function entryHtml(item, lang, names) {
+const isolate = (s) => `\u2068${s}\u2069`; // first-strong isolate: a Latin name inside an Arabic line stays in place
+
+/** "With Maria since 3 Dec" and "Count: 4", for a thing someone has or that is counted (empty when neither). */
+function trackingHtml(item, lang, now) {
+  const lines = [];
+  if (item.heldBy) lines.push(fixedReply('listHeldBy', lang, isolate(item.heldBy), shortDate(item.heldSince ?? item.savedAt, lang, now)));
+  if (Number.isInteger(item.count)) lines.push(fixedReply('listCount', lang, item.count));
+  return lines.map((line) => `<p class="meta track">${esc(line)}</p>`).join('');
+}
+
+function entryHtml(item, lang, names, now) {
   const when = formatDate(item.savedAt, lang);
-  const who = `\u2068${item.savedBy ?? names.someone}\u2069`; // first-strong isolate: a Latin name inside an Arabic line stays in place
+  const who = isolate(item.savedBy ?? names.someone);
   return `<div class="entry"><p class="name" dir="auto"><bdi>${esc(item.name)}</bdi></p>${
     item.description ? `<p class="desc" dir="auto"><bdi>${esc(item.description)}</bdi></p>` : ''
-  }<p class="meta">${esc(fixedReply('listSavedBy', lang, who, when))}</p></div>`;
+  }${trackingHtml(item, lang, now)}<p class="meta">${esc(fixedReply('listSavedBy', lang, who, when))}</p></div>`;
 }
 
 /**
@@ -230,7 +244,7 @@ export function buildListHtml(list, { lang = 'en', proof, now = Date.now() } = {
       const cards = g.cards
         .map((card) => {
           const pic = card.photo ? `<div class="pic"><img src="${esc(card.photo)}" alt=""></div>` : '';
-          return `<li class="card">${pic}<div class="body">${card.entries.map((e) => entryHtml(e, l, names)).join('')}</div></li>`;
+          return `<li class="card">${pic}<div class="body">${card.entries.map((e) => entryHtml(e, l, names, now)).join('')}</div></li>`;
         })
         .join('');
       return `<section class="place"><h2 dir="auto"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${PIN_PATH}"/><circle cx="12" cy="8.7" r="1.6"/><path d="M4 21h16"/></svg><bdi>${esc(g.place || noPlace)}</bdi></h2><ul>${cards}</ul></section>`;

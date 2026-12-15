@@ -123,8 +123,29 @@ export function memberNames(db, homeId) {
 export function setMemberName(db, memberId, name) {
   const clean = name === null || name === undefined ? null : cleanPersonName(name);
   if (name !== null && name !== undefined && !clean) return { ok: false, reason: 'invalid_name' };
-  const done = db.prepare('UPDATE members SET display_name = ? WHERE id = ?').run(seal(db, 'members.display_name', clean), memberId);
-  return done.changes === 1 ? { ok: true, name: clean } : { ok: false, reason: 'unknown_member' };
+  const row = getMember(db, memberId);
+  if (!row) return { ok: false, reason: 'unknown_member' };
+  return transaction(db, () => {
+    const before = memberNames(db, row.home_id);
+    db.prepare('UPDATE members SET display_name = ? WHERE id = ?').run(seal(db, 'members.display_name', clean), memberId);
+    renameHolders(db, row.home_id, before, memberNames(db, row.home_id));
+    return { ok: true, name: clean };
+  });
+}
+
+/**
+ * "Who has it" (items.held_by) is kept as the name that was shown then ("Member 2"). When the names people go by
+ * change, the marks follow, so a thing is never with somebody the home no longer knows by that name. (One member's new
+ * name can change another's label too: the second Tom makes them "Tom (#2)" and "Tom (#4)".)
+ */
+function renameHolders(db, homeId, before, after) {
+  const changed = new Map([...before].filter(([id, name]) => after.get(id) !== name).map(([id, name]) => [name.toLowerCase(), after.get(id)]));
+  if (changed.size === 0) return;
+  const update = db.prepare('UPDATE items SET held_by = ? WHERE id = ?');
+  for (const item of db.prepare('SELECT id, held_by FROM items WHERE home_id = ? AND held_by IS NOT NULL').all(homeId)) {
+    const name = changed.get(String(item.held_by).toLowerCase());
+    if (name) update.run(seal(db, 'items.held_by', name), item.id);
+  }
 }
 
 // ---- what a member may do ----

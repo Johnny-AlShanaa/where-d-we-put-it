@@ -18,6 +18,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 |---|---|---|
 | Item names, descriptions, places, tags, season | SQLite database `DATA_DIR/app.db` | Encrypted field by field (needs `DATA_KEY`) |
 | Place history of an item (from and to) | database | Encrypted |
+| Who has an item right now ("With Maria"), as the member said it or his own name | database | Encrypted (`items.held_by`) |
 | Names of homes, display names of members, hints ("last 2 digits"), chat ids | database | Encrypted |
 | The name a member goes by (said in chat, set by the owner in the dashboard, or given in an invite) | database (`members.display_name`) | Encrypted, like every other personal text. It is checked first: one line, up to 40 characters, no number or address |
 | Names and hints of people invited in advance | database | Encrypted |
@@ -29,7 +30,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 | Who is who: a member's sender | database | A keyed hash (HMAC-SHA256) only, never the number or e-mail |
 | Join codes, dashboard links, dashboard sessions | database | Keyed hashes only, never the value |
 | The server's own hashing secret, when `TURNS_SALT` is not set | database (`meta` table) | Encrypted |
-| Ids, timestamps, roles, language codes, counters, the hashes above | database | Not encrypted (they say nothing about what you stored) |
+| Ids, timestamps, roles, language codes, counters, the hashes above, and for an item the date since someone has it (`held_since`) and how many there are (`count`) | database | Not encrypted (a date and a number say nothing about what you stored; the person and the thing are encrypted) |
 | A member's number in the home ("Member 3"), whether the bot asked for their name, and what they may do (delete things, erase the home) | database | Not encrypted: numbers and on/off switches, no text |
 | Home invite code (like `TEA-31`) | database | Not encrypted: it is looked up by its text, and it grants nothing by itself (the owner must approve every newcomer) |
 | Photo file path, type and size | database | Not encrypted (no content, and the file itself is encrypted) |

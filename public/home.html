@@ -190,6 +190,7 @@ input::placeholder { color: var(--ink-soft); opacity: 1; }
 .item { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 6px 10px 14px; }
 .item .name { display: block; }
 .desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-soft); font-size: 0.9375rem; }
+.held { color: var(--spruce); font-weight: 700; }
 .thumb { display: grid; place-items: center; flex: none; width: 56px; height: 56px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink-soft); }
 .thumb img, .thumb .pic { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pb { fill: var(--pb, #0B5754); }
@@ -586,6 +587,11 @@ dialog { color: var(--ink); }
     return plural(Math.round(days / 365), 'year') + ' ago';
   }
   const agoSpan = (t) => h('span', { data: { ago: t } }, ago(t));
+  /** "3 Dec", with the year when it is not this year (UTC days, like the PDF list). */
+  function shortDay(t) {
+    const other = new Date(t).getUTCFullYear() !== new Date(now()).getUTCFullYear();
+    return new Date(t).toLocaleDateString('en-GB', Object.assign({ day: 'numeric', month: 'short', timeZone: 'UTC' }, other ? { year: 'numeric' } : {}));
+  }
   const waitText = (sec) => (sec >= 90 ? 'about ' + Math.ceil(sec / 60) + ' minutes' : sec > 0 ? plural(Math.ceil(sec), 'second') : 'a minute');
   function langLabel(code) {
     const list = S.data ? S.data.languages : [];
@@ -1152,7 +1158,7 @@ dialog { color: var(--ink); }
     if (!items.length) return box.replaceChildren(stateBox('box', 'Nothing saved yet. Text the bot a photo and where it is.'));
     const asked = S.q.trim();
     const q = fold(asked);
-    const hits = q ? items.filter((i) => fold([i.name, i.place, i.description].join('\n')).includes(q)) : items;
+    const hits = q ? items.filter((i) => fold([i.name, i.place, i.description, i.held_by].join('\n')).includes(q)) : items;
     count.textContent = (q ? hits.length + ' of ' : '') + plural(items.length, 'thing') + (items.length >= 500 ? ' (the newest 500)' : '');
     if (!hits.length) return box.replaceChildren(stateBox('search', 'Nothing matches “' + asked + '”.'));
     const groups = new Map(); // by place, whatever its letter case
@@ -1174,6 +1180,8 @@ dialog { color: var(--ink); }
       h('div', { class: 'who' },
         h('p', { class: 'name', dir: 'auto' }, i.name),
         i.description && h('p', { class: 'desc', dir: 'auto' }, i.description),
+        i.held_by && h('p', { class: 'meta held' }, 'With ', h('bdi', null, i.held_by), ' since ', shortDay(i.held_since || i.updated_at)),
+        Number.isInteger(i.count) && h('p', { class: 'meta held' }, 'Count: ' + i.count),
         h('p', { class: 'meta' }, 'saved by ', h('bdi', null, i.saved_by), ', ', agoSpan(i.updated_at))),
       more);
   }
@@ -1500,14 +1508,17 @@ dialog { color: var(--ink); }
       ],
       items: bare ? [] : [
         ['Christmas lights', 'garage, top shelf', 'warm white, in the blue box', true, 'Sara', 21],
-        ['Camping stove', 'garage, top shelf', 'with two gas cartridges', false, 'Tom', 120],
+        ['Camping stove', 'garage, top shelf', 'with two gas cartridges', false, 'Tom', 120, 'Tom', 9, 1],
         ['Winter tyres', 'garage, left side', 'four, on steel rims', false, 'Tom', 55],
-        ['Bike pump', 'garage, left side', '', false, 'Sara', 3],
+        ['Bike pump', 'garage, left side', '', false, 'Sara', 3, null, 0, 3],
         ['Passports', 'office desk, top drawer', 'the whole family', false, 'Sara', 14],
         ['Spare keys', 'office desk, top drawer', 'front door and garage', true, 'Tom', 9],
         ['Adventskranz', 'Keller, Regal 2', 'mit vier roten Kerzen', true, 'Oma Lotte', 20],
         ['Weihnachtskugeln', 'Keller, Regal 2', 'Kugeln und Sterne, zwei Kartons', false, 'Oma Lotte', 19],
-      ].map(([name, place, description, has_photo, saved_by, days], n) => ({ id: id(20 + n), name, place, description, has_photo, saved_by, updated_at: T - days * DAY })),
+      ].map(([name, place, description, has_photo, saved_by, days, held_by, held_days, count], n) => ({
+        id: id(20 + n), name, place, description, has_photo, saved_by, updated_at: T - days * DAY,
+        held_by: held_by || null, held_since: held_by ? T - held_days * DAY : null, count: Number.isInteger(count) ? count : null,
+      })),
     };
     const later = (fn) => new Promise((resolve, reject) => setTimeout(() => {
       try {

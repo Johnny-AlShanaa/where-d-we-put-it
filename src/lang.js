@@ -113,3 +113,18 @@ export function baseLang(code) {
 export function resolveLang(text, member) {
   return detectLang(text) ?? baseLang(member?.preferred_lang) ?? baseLang(member?.lang) ?? 'en';
 }
+
+const DATE_LOCALES = { en: 'en-GB', de: 'de-DE', es: 'es-ES', fr: 'fr-FR', ar: 'ar-u-nu-latn' };
+
+/**
+ * A short date in the language ("3 Dec", "3. Dez.", Arabic with Latin digits), with the year added when it is not the
+ * year of `now`. Days are UTC days, like the dates of the home list. Used for "with Maria since 3 Dec".
+ */
+export function shortDate(ms, lang, now = Date.now()) {
+  const withYear = new Date(ms).getUTCFullYear() !== new Date(now).getUTCFullYear();
+  try {
+    return new Intl.DateTimeFormat(DATE_LOCALES[lang] ?? 'en-GB', { day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}

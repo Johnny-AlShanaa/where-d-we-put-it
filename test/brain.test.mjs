@@ -167,7 +167,7 @@ test('prompt: still one static string with the cache marker, and the rest of the
   }
 });
 
-test('output schema is strict: every object closed, all thirteen action types present', async () => {
+test('output schema is strict: every object closed, all sixteen action types present', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);
   const schema = client.calls[0].params.output_config.format.schema;
@@ -184,7 +184,7 @@ test('output schema is strict: every object closed, all thirteen action types pr
   })(schema);
   assert.deepEqual(
     enums.sort(),
-    ['add_items', 'dashboard_link', 'delete_item', 'export_list', 'forget_all_request', 'invite_help', 'move_item', 'move_place', 'need_place', 'none', 'rename_item', 'set_my_name', 'undo'],
+    ['add_items', 'dashboard_link', 'delete_item', 'export_list', 'forget_all_request', 'invite_help', 'move_item', 'move_place', 'need_place', 'none', 'rename_item', 'set_count', 'set_holder', 'set_my_name', 'trace_item', 'undo'],
   );
   assert.deepEqual(Object.keys(schema.properties), ['lang', 'actions', 'show_photos', 'reply']);
 });
@@ -573,7 +573,8 @@ async function promptText() {
   return client.calls[0].params.system[0].text;
 }
 const BOX_HEADING = '\nBOXES AND NUMBERED BOXES\n';
-const boxBlock = (prompt) => prompt.slice(prompt.indexOf(BOX_HEADING), prompt.indexOf('\nOTHER\n'));
+// the box block ends where the tracking block starts (that one is checked in test/track.test.mjs)
+const boxBlock = (prompt) => prompt.slice(prompt.indexOf(BOX_HEADING), prompt.indexOf('\nWHO HAS IT, HOW MANY, CANNOT FIND IT\n'));
 
 test('prompt: a box is the last part of the place; numbers never mix (box 7 is not box 17); a bare number is that box', async () => {
   const block = boxBlock(await promptText());

@@ -20,6 +20,7 @@ import {
   getOwner,
   homeLang,
   markNameAsked,
+  memberName,
   memberNames,
   nameQuestionOpen,
   normalizeCode,
@@ -33,7 +34,7 @@ import { hasOpenJoinRequest, requestJoin, verifyJoinPin } from './core/joins.js'
 import { createDashboardToken } from './core/dashboard.js';
 import { adminHashes, createAdminToken, isAdminCommand } from './core/admin.js';
 import { safeBaseUrl } from './brand.js';
-import { baseLang, detectLang, resolveLang, SUPPORTED_LANGS } from './lang.js';
+import { baseLang, detectLang, resolveLang, shortDate, SUPPORTED_LANGS } from './lang.js';
 import {
   addItems,
   catalog,
@@ -44,12 +45,15 @@ import {
   forgetAll,
   getPending,
   insertPhoto,
+  itemTrail,
   lastAction,
   moveItem,
   movePlace,
   photosForItems,
   places,
   renameItem,
+  setCount,
+  setHolder,
   setPending,
   undoGroup,
   undoLast,
@@ -369,6 +373,21 @@ export const COPY = {
     es: (name, date) => `Guardado por ${name}, ${date}`,
     fr: (name, date) => `Enregistré par ${name}, ${date}`,
   },
+  // "With Maria since 3 Dec" and "Count: 4" under a thing in the list
+  listHeldBy: {
+    en: (who, date) => `With ${who} since ${date}`,
+    ar: (who, date) => `عند ${who} منذ ${date}`,
+    de: (who, date) => `Bei ${who} seit ${date}`,
+    es: (who, date) => `Con ${who} desde el ${date}`,
+    fr: (who, date) => `Chez ${who} depuis le ${date}`,
+  },
+  listCount: {
+    en: (n) => `Count: ${n}`,
+    ar: (n) => `العدد: ${n}`,
+    de: (n) => `Anzahl: ${n}`,
+    es: (n) => `Cantidad: ${n}`,
+    fr: (n) => `Quantité : ${n}`,
+  },
   listSomeone: {
     en: 'Someone',
     ar: 'شخص ما',
@@ -506,6 +525,42 @@ export const COPY = {
     fr: "Je n'ai pas trouvé cet objet. Redis-le avec le nom de l'objet.",
   },
   done: { en: 'Done.', ar: 'تم.', de: 'Erledigt.', es: 'Hecho.', fr: "C'est fait." },
+  // ---- "I can't find it": written from the real history, the brain's own reply is not used (traceReply) ----
+  trailNothing: {
+    en: "I haven't changed anything.",
+    ar: 'لم أغيّر شيئاً.',
+    de: 'Ich habe nichts geändert.',
+    es: 'No cambié nada.',
+    fr: "Je n'ai rien changé.",
+  },
+  trailPlace: {
+    en: (name, place) => `${name} belongs in ${place}.`,
+    ar: (name, place) => `مكان ${name} هو ${place}.`,
+    de: (name, place) => `${name} gehört in ${place}.`,
+    es: (name, place) => `${name} va en ${place}.`,
+    fr: (name, place) => `${name} va dans ${place}.`,
+  },
+  trailHeld: {
+    en: (who, date) => `${who} has had it since ${date}.`,
+    ar: (who, date) => `هو عند ${who} منذ ${date}.`,
+    de: (who, date) => `${who} hat es seit ${date}.`,
+    es: (who, date) => `${who} lo tiene desde el ${date}.`,
+    fr: (who, date) => `${who} l'a depuis le ${date}.`,
+  },
+  trailPut: {
+    en: (who, date) => `${who} put it there on ${date}.`,
+    ar: (who, date) => `${who} وضعه هناك في ${date}.`,
+    de: (who, date) => `${who} hat es am ${date} dort hingelegt.`,
+    es: (who, date) => `${who} lo puso allí el ${date}.`,
+    fr: (who, date) => `${who} l'a rangé là le ${date}.`,
+  },
+  trailMoved: {
+    en: (who, date, from) => `${who} moved it there on ${date}, from ${from}.`,
+    ar: (who, date, from) => `${who} نقله إلى هناك في ${date}، من ${from}.`,
+    de: (who, date, from) => `${who} hat es am ${date} von ${from} dorthin gelegt.`,
+    es: (who, date, from) => `${who} lo movió allí el ${date}, desde ${from}.`,
+    fr: (who, date, from) => `${who} l'a déplacé là le ${date}, depuis ${from}.`,
+  },
 };
 
 /** " (Sara)" after "the owner of the home" when the owner's name is known, else nothing. */
@@ -1065,7 +1120,16 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     return exportReply(msg, deps, { home, text, lang, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
   }
 
-  // 4d. How to add somebody: the real answer depends on who asks (the owner has the code and the dashboard), so the
+  // 4d. "I can't find it": nothing is changed. The answer is written here from the item's real history (who put it
+  // there, when, where it was before, who has it), in the member's language, and the brain's own text is not sent.
+  // Whatever else the decision lists is not run.
+  if (Array.isArray(decision?.actions) && decision.actions.some((a) => a?.type === 'trace_item')) {
+    rememberBrainLang(db, member, decision);
+    const brainLang = baseLang(decision.lang);
+    return traceReply(db, { home, ids: decision.actions.filter((a) => a?.type === 'trace_item').map((a) => a.item_id), text, lang, now, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
+  }
+
+  // 4e. How to add somebody: the real answer depends on who asks (the owner has the code and the dashboard), so the
   // app writes it, not the model. It stands alone too.
   if (Array.isArray(decision?.actions) && decision.actions.some((a) => a?.type === 'invite_help')) {
     rememberBrainLang(db, member, decision);
@@ -1304,6 +1368,30 @@ function exportReply(msg, deps, { home, text, lang, brainLang }) {
   return { ...reply(call(COPY.listAck, useLang)), followUp: { chatId: msg.chatId, job, cancel: () => started.cancel() } };
 }
 
+/**
+ * The answer to "I can't find the drill": where it belongs, who has it (when someone does), and the last time its place
+ * was set (who, when, and where it was before). Every fact is read from the item and its history rows. An id that is
+ * not an item of this home is left out; when none is left the reply is the usual "couldn't find that item".
+ */
+function traceReply(db, { home, ids, text, lang, now, brainLang }) {
+  const useLang = brainLang ?? detectLang(text) ?? lang;
+  const blocks = [...new Set(ids)].slice(0, 3).flatMap((id) => {
+    const trail = itemTrail(db, home.id, id);
+    if (!trail) return [];
+    const { item, last } = trail;
+    const someone = call(COPY.listSomeone, useLang);
+    const lines = [call(COPY.trailPlace, useLang, item.name, item.place)];
+    if (item.held_by) lines.push(call(COPY.trailHeld, useLang, item.held_by, shortDate(item.held_since ?? item.updated_at, useLang, now)));
+    if (last) {
+      const when = shortDate(last.at, useLang, now);
+      lines.push(last.action === 'move' && last.from ? call(COPY.trailMoved, useLang, last.by ?? someone, when, last.from) : call(COPY.trailPut, useLang, last.by ?? someone, when));
+    }
+    return [lines.join(' ')];
+  });
+  if (blocks.length === 0) return reply(call(COPY.notFound, useLang));
+  return reply([call(COPY.trailNothing, useLang), ...blocks].join('\n\n'));
+}
+
 /** The name of the home's owner when they gave one, else ''. */
 function ownerNameOf(db, homeId) {
   return getOwner(db, homeId)?.display_name || '';
@@ -1401,6 +1489,13 @@ function runActions(db, { decision, home, member, photos, now }) {
       }
       case 'rename_item':
         step(out, renameItem(db, { ...ctx, itemId: action.item_id, newName: action.new_name }));
+        break;
+      case 'set_holder':
+        // by_me: the member's own name, the same one the catalog shows as "added by"; a null holder ends the mark
+        step(out, setHolder(db, { ...ctx, itemId: action.item_id, holder: action.by_me ? memberName(db, member) : action.holder }));
+        break;
+      case 'set_count':
+        step(out, setCount(db, { ...ctx, itemId: action.item_id, count: action.count }));
         break;
       case 'delete_item':
         // May this member remove things? Read from the database at this moment (the owner always may). The other actions

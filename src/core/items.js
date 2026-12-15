@@ -8,6 +8,8 @@ import { seal } from './crypto.js';
 export const PENDING_TTL_MS = 30 * 60 * 1000;
 export const MAX_ITEMS_PER_ADD = 40; // the same number the brain allows in one add_items; more is refused, never cut
 export const CATALOG_LIMIT = 500;
+export const MAX_COUNT = 99999; // how many of a thing: a whole number from 0 (none left) to this
+export const MAX_HOLDER_CHARS = 60;
 
 const idOf = (x) => (x && typeof x === 'object' ? x.id : x);
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -24,6 +26,16 @@ function rowToItem(r) {
   return { ...r, tags: Array.isArray(tags) ? tags : [] };
 }
 
+/** A count is a whole number from 0 to MAX_COUNT, else null (not counted). */
+export function cleanCount(v) {
+  return Number.isInteger(v) && v >= 0 && v <= MAX_COUNT ? v : null;
+}
+
+/** Who has an item: the person as the member said it (one line, at most MAX_HOLDER_CHARS), or null for nobody. */
+export function cleanHolder(v) {
+  return text(v, MAX_HOLDER_CHARS) || null;
+}
+
 function cleanItem(raw) {
   const name = text(raw?.name, 120);
   if (!name) return null;
@@ -35,6 +47,7 @@ function cleanItem(raw) {
     description: text(raw.description, 500),
     tags,
     seasonal: text(raw.seasonal, 40).toLowerCase() || null,
+    count: cleanCount(raw.count),
   };
 }
 
@@ -113,6 +126,9 @@ export function catalog(db, homeId, limit = CATALOG_LIMIT) {
       seasonal: r.seasonal,
       added_by_name: names.get(r.added_by) || 'Someone',
       updated_at: new Date(r.updated_at).toISOString(),
+      // only items that have a holder or a count carry these keys, so the model's lines grow only for them
+      ...(r.held_by ? { held_by: r.held_by, held_since: new Date(r.held_since ?? r.updated_at).toISOString() } : {}),
+      ...(r.count !== null && r.count !== undefined ? { count: r.count } : {}),
     }));
 }
 
@@ -120,14 +136,15 @@ export const EXPORT_LIMIT = 1000;
 
 /**
  * Everything saved in a home, for the PDF list: name, description, place, who saved it and when (a member
- * id and the first save time), and the stored photo if there is one (its file path and type). Newest
- * change first, at most EXPORT_LIMIT. Phone numbers and hashes are not part of it.
+ * id and the first save time), who has it right now and since when, how many there are, and the stored photo
+ * if there is one (its file path and type). Newest change first, at most EXPORT_LIMIT. Phone numbers and
+ * hashes are not part of it.
  */
 export function listForExport(db, homeId, limit = EXPORT_LIMIT) {
   return db
     .prepare(
       `SELECT i.id, i.name, i.description, i.place, i.added_by, i.created_at, i.updated_at,
-              i.photo_id, p.path AS photo_path, p.mime AS photo_mime
+              i.held_by, i.held_since, i.count, i.photo_id, p.path AS photo_path, p.mime AS photo_mime
        FROM items i LEFT JOIN photos p ON p.id = i.photo_id AND p.home_id = i.home_id
        WHERE i.home_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC, i.rowid DESC LIMIT ?`,
     )
@@ -240,6 +257,30 @@ function setName(db, homeId, itemId, name, memberId, now) {
   return item;
 }
 
+/** Write who has an item and since when (null, null: it is at its place). The place is never touched here. */
+function setHeld(db, homeId, itemId, { holder, since }, now) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  db.prepare('UPDATE items SET held_by = ?, held_since = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(
+    seal(db, 'items.held_by', holder),
+    holder ? since : null,
+    now,
+    itemId,
+    homeId,
+  );
+  return item;
+}
+
+function setCounted(db, homeId, itemId, count, now) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  db.prepare('UPDATE items SET count = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(count, now, itemId, homeId);
+  return item;
+}
+
+/** The inverse op that puts back whoever had the item (nobody, when it was at its place). */
+const holderOp = (item) => ({ op: 'set_holder', item_id: item.id, holder: item.held_by ?? null, since: item.held_by ? (item.held_since ?? null) : null });
+
 /**
  * Revert the member's last action. The inverse ops run newest first.
  * @returns {{ok: true, summary: string} | {ok: false}}
@@ -265,6 +306,8 @@ export function undoLast(db, { home, member, now = Date.now() }) {
       else if (op.op === 'restore') done = setRestored(db, homeId, op.item_id, memberId, now);
       else if (op.op === 'set_place') done = setPlace(db, homeId, op.item_id, op.place, memberId, now);
       else if (op.op === 'set_name') done = setName(db, homeId, op.item_id, op.name, memberId, now);
+      else if (op.op === 'set_holder') done = setHeld(db, homeId, op.item_id, { holder: op.holder ?? null, since: op.since ?? null }, now);
+      else if (op.op === 'set_count') done = setCounted(db, homeId, op.item_id, cleanCount(op.count), now);
       if (done) applied++;
     }
     return applied > 0 ? { ok: true, summary: row.summary } : { ok: false };
@@ -294,8 +337,8 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
   return transaction(db, () => {
     const photo = photoId && getPhoto(db, homeId, photoId) ? photoId : null;
     const insert = db.prepare(
-      `INSERT INTO items (id, home_id, name, description, place, tags, seasonal, photo_id, added_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO items (id, home_id, name, description, place, tags, seasonal, photo_id, added_by, created_at, updated_at, count)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const saved = clean.map((c) => {
       const id = crypto.randomUUID();
@@ -311,6 +354,7 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
         memberId,
         now,
         now,
+        c.count,
       );
       writeHistory(db, { itemId: id, action: 'add', to: where, memberId, now });
       return id;
@@ -331,7 +375,14 @@ export function moveItem(db, { home, member, itemId, newPlace, undo = null, now 
     const before = setPlace(db, homeId, itemId, place, memberId, now);
     if (!before) return null;
     const summary = `Moved ${before.name} from ${before.place} to ${place}`;
-    track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_place', item_id: itemId, place: before.place }], summary);
+    const ops = [{ op: 'set_place', item_id: itemId, place: before.place }];
+    // Putting a thing somewhere is how it comes back: whoever had it does not any more. (move_place does not do
+    // this: moving the box a thing belongs in changes nothing about who is holding it.)
+    if (before.held_by) {
+      setHeld(db, homeId, itemId, { holder: null, since: null }, now);
+      ops.push(holderOp(before));
+    }
+    track(db, { home: homeId, member: memberId, undo, now }, ops, summary);
     return getItem(db, homeId, itemId);
   });
 }
@@ -397,6 +448,65 @@ export function renameItem(db, { home, member, itemId, newName, undo = null, now
     track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_name', item_id: itemId, name: before.name }], summary);
     return getItem(db, homeId, itemId);
   });
+}
+
+/**
+ * Mark who has an item right now ("Maria has the drill", "I took the passports with me"), since `now`, or clear the
+ * mark with a null holder (it is back). The place stays: it is where the thing belongs. Saying who already has it
+ * changes nothing, and the date is kept. Returns the item, or null when it is not an item of this home.
+ */
+export function setHolder(db, { home, member, itemId, holder, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  const who = cleanHolder(holder);
+  return transaction(db, () => {
+    const before = getItem(db, homeId, itemId);
+    if (!before) return null;
+    if (normPlace(before.held_by) !== normPlace(who)) {
+      setHeld(db, homeId, itemId, { holder: who, since: now }, now);
+      const summary = who ? `Marked ${before.name} as with ${who}` : `Marked ${before.name} as back at ${before.place}`;
+      track(db, { home: homeId, member: memberId, undo, now }, [holderOp(before)], summary);
+    }
+    return getItem(db, homeId, itemId);
+  });
+}
+
+/**
+ * Set how many of an item there are: a whole number from 0 to MAX_COUNT. Zero means none left, the item stays saved
+ * with its place. Returns the item, or null (not an item of this home, or not a count).
+ */
+export function setCount(db, { home, member, itemId, count, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  const n = cleanCount(count);
+  if (n === null) return null;
+  return transaction(db, () => {
+    const before = getItem(db, homeId, itemId);
+    if (!before) return null;
+    if (before.count !== n) {
+      setCounted(db, homeId, itemId, n, now);
+      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_count', item_id: itemId, count: before.count ?? null }], `Set ${before.name} to ${n}`);
+    }
+    return getItem(db, homeId, itemId);
+  });
+}
+
+/**
+ * What the history knows about an item, for "I can't find it": the item (its place is where it belongs, and who has
+ * it, if someone does) and the last time its place was set: who, when, and where it was before (null when it was
+ * saved there). `last` is null when the history holds no such row, or the row does not end at the current place:
+ * nothing is said that the rows do not show. Nothing is changed.
+ * @returns {{item: object, last: {action: 'add' | 'move', by: string | null, at: number, from: string | null} | null} | null}
+ */
+export function itemTrail(db, homeId, itemId) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  const names = memberNames(db, homeId);
+  const last = historyFor(db, itemId)
+    .filter((h) => h.action === 'add' || h.action === 'move')
+    .at(-1);
+  const found = last && normPlace(last.to_place) === normPlace(item.place);
+  return { item, last: found ? { action: last.action, by: names.get(last.by_member) ?? null, at: last.at, from: last.from_place ?? null } : null };
 }
 
 /** Soft delete (the row stays, with deleted_at). Returns the deleted item, or null. */
