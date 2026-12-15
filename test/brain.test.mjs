@@ -167,7 +167,7 @@ test('prompt: still one static string with the cache marker, and the rest of the
   }
 });
 
-test('output schema is strict: every object closed, all sixteen action types present', async () => {
+test('output schema is strict: every object closed, all seventeen action types present', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);
   const schema = client.calls[0].params.output_config.format.schema;
@@ -184,7 +184,7 @@ test('output schema is strict: every object closed, all sixteen action types pre
   })(schema);
   assert.deepEqual(
     enums.sort(),
-    ['add_items', 'dashboard_link', 'delete_item', 'export_list', 'forget_all_request', 'invite_help', 'move_item', 'move_place', 'need_place', 'none', 'rename_item', 'set_count', 'set_holder', 'set_my_name', 'trace_item', 'undo'],
+    ['add_items', 'add_note', 'dashboard_link', 'delete_item', 'export_list', 'forget_all_request', 'invite_help', 'move_item', 'move_place', 'need_place', 'none', 'rename_item', 'set_count', 'set_holder', 'set_my_name', 'trace_item', 'undo'],
   );
   assert.deepEqual(Object.keys(schema.properties), ['lang', 'actions', 'show_photos', 'reply']);
 });
@@ -528,6 +528,7 @@ test('only the box and where it is, written as a place with nothing in it: the b
 test('a move of something the member did not name is questioned once, and the second answer is taken', async () => {
   const places = ['attic, box 2', 'garage, top shelf', 'attic'];
   const decide = (...actions) => ({ ...NONE, reply: 'Done.', actions });
+  const inLang = (d, lang, reply) => ({ ...d, lang, reply });
   const run = async (text, first, extra = {}) => {
     const second = decide({ type: 'add_items', place: 'garage', use_photo: false, photo: null, items: [thing('Christmas box')] });
     const client = fakeClient((n) => message(n === 1 ? first : second));
@@ -541,7 +542,11 @@ test('a move of something the member did not name is questioned once, and the se
 
   // named by its number, its name, Arabic digits, or by what the last action was about: not questioned
   const box2 = decide({ type: 'move_place', place: 'attic, box 2', new_place: 'garage, box 2' });
-  for (const text of ['box 2 is in the garage now', 'Kiste 2 steht jetzt in der Garage', 'صندوق ٢ صار بالكراج']) assert.equal((await run(text, box2)).calls, 1, text);
+  for (const [text, answer] of [
+    ['box 2 is in the garage now', box2],
+    ['Kiste 2 steht jetzt in der Garage', inLang(box2, 'de', 'Erledigt.')],
+    ['صندوق ٢ صار بالكراج', inLang(box2, 'ar', 'تم.')],
+  ]) assert.equal((await run(text, answer)).calls, 1, text);
   assert.equal((await run('it is in the garage now', box2, { lastAction: { summary: 'Saved fan in attic, box 2' } })).calls, 1);
   assert.equal((await run('box 12 is in the garage now', box2)).calls, 2, 'box 12 is not box 2');
   assert.equal((await run('everything in the attic is in the Christmas box in the garage', decide({ type: 'move_place', place: 'attic', new_place: 'garage, Christmas box' }))).calls, 1);

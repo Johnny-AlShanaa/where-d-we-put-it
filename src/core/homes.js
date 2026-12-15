@@ -137,6 +137,7 @@ export function setMemberName(db, memberId, name) {
  * "Who has it" (items.held_by) is kept as the name that was shown then ("Member 2"). When the names people go by
  * change, the marks follow, so a thing is never with somebody the home no longer knows by that name. (One member's new
  * name can change another's label too: the second Tom makes them "Tom (#2)" and "Tom (#4)".)
+ * A place that names a member without a name ("Member 2's room", written for "my room") follows as well.
  */
 function renameHolders(db, homeId, before, after) {
   const changed = new Map([...before].filter(([id, name]) => after.get(id) !== name).map(([id, name]) => [name.toLowerCase(), after.get(id)]));
@@ -145,6 +146,13 @@ function renameHolders(db, homeId, before, after) {
   for (const item of db.prepare('SELECT id, held_by FROM items WHERE home_id = ? AND held_by IS NOT NULL').all(homeId)) {
     const name = changed.get(String(item.held_by).toLowerCase());
     if (name) update.run(seal(db, 'items.held_by', name), item.id);
+  }
+  const numbered = [...changed].filter(([old]) => /^member \d+$/.test(old)).map(([old, name]) => [new RegExp(`${old}(?!\\d)`, 'gi'), name]);
+  if (numbered.length === 0) return;
+  const move = db.prepare('UPDATE items SET place = ? WHERE id = ?');
+  for (const item of db.prepare('SELECT id, place FROM items WHERE home_id = ?').all(homeId)) {
+    const place = numbered.reduce((p, [old, name]) => p.replace(old, () => name), String(item.place));
+    if (place !== item.place) move.run(seal(db, 'items.place', place), item.id);
   }
 }
 

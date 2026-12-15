@@ -1,0 +1,288 @@
+// Small answers that were valid and still wrong (found by hand on 2026-12-15): one of several chargers moved without
+// asking, a reply in another language, an "unidentified item" from a blank photo, the same thing saved twice, a fact
+// ("the box says FRAGILE") that was confirmed and not kept, "my room" read by somebody else. First the second look the
+// app takes at an answer of the model (a fake one here), then what is kept in the database.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createBrain, validateDecision } from '../src/brain.js';
+import { createHomeFor, joinHome, setMemberName } from '../src/core/homes.js';
+import { addItems, addNote, catalog, countItems, getItem, insertPhoto, lastAction, setHolder, undoLast } from '../src/core/items.js';
+import { openDb } from '../src/store.js';
+import { decision, makeWorld } from './helpers.mjs';
+
+const row = (id, name, place, extra = {}) => ({ id, name, description: '', place, tags: [], seasonal: null, added_by_name: 'Sara', updated_at: '2026-11-02T10:00:00.000Z', ...extra });
+const CHARGERS = [
+  row('c1', 'phone charger', 'hallway, drawer'),
+  row('c2', 'laptop charger', 'living room, desk'),
+  row('c3', 'camera charger', 'attic, box 2', { added_by_name: 'Omar' }),
+  row('d1', 'drill', 'garage, shelf', { held_by: 'Maria', held_since: '2026-11-03T10:00:00.000Z' }),
+  row('d2', 'drill bits', 'garage, drawer'),
+  row('l1', 'Christmas lights', 'garage, top shelf', { tags: ['christmas', 'lights'] }),
+];
+const ASK = { lang: 'en', reply: 'Which one do you mean?', actions: [{ type: 'none' }], show_photos: [] };
+const answer = (action, extra = {}) => ({ lang: 'en', reply: 'Done.', actions: [action], show_photos: [], ...extra });
+const thing = (name, tags = []) => ({ name, description: '', tags, seasonal: null, count: null });
+const add = (place, ...items) => ({ type: 'add_items', place, use_photo: false, photo: null, items });
+
+/** Runs one message through the brain: the model answers `first`, then `second`. Tells how often it was asked and why. */
+async function ask(text, first, { second = ASK, catalog: rows = CHARGERS, ...input } = {}) {
+  const notes = [];
+  let n = 0;
+  const client = {
+    messages: {
+      create: async (params) => {
+        n++;
+        if (n > 1) notes.push(params.messages[0].content.at(-1).text);
+        return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(n === 1 ? first : second) }], usage: {} };
+      },
+    },
+  };
+  const brain = createBrain({ apiKey: 'k', model: 'test-model', client, log: () => {}, sleep: async () => {} });
+  const d = await brain.think({ text, catalog: rows, places: [...new Set(rows.map((r) => r.place))], memberName: 'Tom', ...input });
+  return { asked: n, note: notes[0] ?? '', types: d.actions.map((a) => a.type), reply: d.reply };
+}
+
+const move = (id, to) => answer({ type: 'move_item', item_id: id, new_place: to });
+
+// ---- which one? ----
+
+test('one of several things with the same name is never picked in silence: the model is told which ones fit', async () => {
+  const r = await ask('move the charger to the office', move('c1', 'office'));
+  assert.deepEqual([r.asked, r.types], [2, ['none']]);
+  assert.match(r.note, /several saved things equally well: "phone charger" \(hallway, drawer\), "laptop charger" \(living room, desk\), "camera charger" \(attic, box 2\)/);
+  assert.match(r.note, /use none and ask which one/);
+  // the same for a delete, a rename, a holder, a number and a note
+  for (const action of [
+    { type: 'delete_item', item_id: 'c2' },
+    { type: 'rename_item', item_id: 'c2', new_name: 'old charger' },
+    { type: 'set_holder', item_id: 'c2', holder: 'Kim', by_me: false },
+    { type: 'set_count', item_id: 'c2', count: 2 },
+    { type: 'add_note', item_id: 'c2', note: 'broken' },
+  ]) assert.equal((await ask('the charger is something', answer(action))).asked, 2, action.type);
+});
+
+test('a message that does say which one is done at once', async () => {
+  const once = async (text, first, extra) => assert.equal((await ask(text, first, extra)).asked, 1, text);
+  await once('move the laptop charger to the office', move('c2', 'office')); // its own word
+  await once('move the charger from the attic to the office', move('c3', 'office')); // its place
+  await once("move Omar's charger to the office", move('c3', 'office')); // who saved it
+  await once('the drill is in the cellar', move('d1', 'cellar')); // the exact name, not the drill bits
+  await once('move it to the office', move('c1', 'office')); // no name at all: the last thing they talked about
+  await once('no, the charger is in the office', move('c2', 'office'), { lastAction: { summary: 'Saved laptop charger in living room, desk' } });
+  await once('move the charger to the office', move('c1', 'office'), { catalog: CHARGERS.filter((c) => c.id !== 'c2' && c.id !== 'c3') });
+  await once('move all the chargers to the office', { ...move('c1', 'office'), actions: ['c1', 'c2', 'c3'].map((id) => ({ type: 'move_item', item_id: id, new_place: 'office' })) });
+});
+
+test('the one that is out is the one that comes back, and a twin at the same place is not a question', async () => {
+  const twoDrills = [row('x1', 'red drill', 'garage', { held_by: 'Maria', held_since: '2026-11-03T10:00:00.000Z' }), row('x2', 'blue drill', 'garage')];
+  const back = answer({ type: 'set_holder', item_id: 'x1', holder: null, by_me: false });
+  assert.equal((await ask('the drill is back', back, { catalog: twoDrills })).asked, 1);
+  const twins = [row('y1', 'lamp', 'cellar'), row('y2', 'lamp', 'cellar')];
+  assert.equal((await ask('move the lamp to the hall', move('y1', 'hall'), { catalog: twins })).asked, 1);
+});
+
+// ---- already saved somewhere else ----
+
+test('a thing that is saved somewhere else has moved: an answer that saves it a second time is questioned', async () => {
+  const second = move('l1', 'garage, Christmas box');
+  const r = await ask('the Christmas lights are in the Christmas box in the garage', answer(add('garage, Christmas box', thing('Christmas lights'))), { second });
+  assert.deepEqual([r.asked, r.types], [2, ['move_item']]);
+  assert.match(r.note, /"Christmas lights" looks like "Christmas lights" \(id l1\), saved at "garage, top shelf"/);
+  // in another language the search words tell
+  const de = { lang: 'de', reply: 'Gespeichert.' };
+  const r2 = await ask('die Lichterkette ist im Keller', { ...answer(add('Keller', thing('Lichterkette', ['lights', 'christmas']))), ...de }, { second: { ...second, ...de } });
+  assert.equal(r2.asked, 2);
+  // another thing, or the same thing that the answer moves already: nothing to ask
+  assert.equal((await ask('the Christmas baubles are in the cellar', answer(add('cellar', thing('Christmas baubles', ['christmas', 'baubles']))))).asked, 1);
+  const both = { ...second, actions: [add('garage, Christmas box', thing('tree stand')), second.actions[0]] };
+  assert.equal((await ask('the Christmas lights and the tree stand are in the Christmas box in the garage', both)).asked, 1);
+});
+
+test('a numbered box nobody mentioned is questioned', async () => {
+  const rows = [row('a', 'baubles', 'attic, box 3')];
+  const wrong = answer(add('attic, box 3', thing('star')));
+  const r = await ask('I put the star in the Christmas box', wrong, { catalog: rows, second: answer(add('Christmas box', thing('star'))) });
+  assert.equal(r.asked, 2);
+  assert.match(r.note, /does not name "attic, box 3"/);
+  assert.equal((await ask('I put the star in box 3', wrong, { catalog: rows })).asked, 1);
+  assert.equal((await ask('and the star too', wrong, { catalog: rows, lastAction: { summary: 'Saved baubles in attic, box 3' } })).asked, 1);
+});
+
+// ---- the language of the reply ----
+
+test('a reply in another language than the message is answered again, once', async () => {
+  const german = { lang: 'de', reply: 'Das Zelt ist auf dem Dachboden und nicht in der Garage.', actions: [{ type: 'none' }], show_photos: [] };
+  const english = { ...ASK, reply: 'The tent is in the attic.' };
+  const r = await ask('where is the tent?', german, { second: english });
+  assert.deepEqual([r.asked, r.reply], [2, english.reply]);
+  assert.match(r.note, /MESSAGE is written in "en"/);
+  assert.equal((await ask('where is the tent?', { ...german, lang: 'en' }, { second: english })).asked, 2, 'lang says English, the words are German');
+  assert.equal((await ask('where is the tent?', german, { second: german })).reply, german.reply, 'the second answer is taken as it is');
+});
+
+test('the language check leaves alone what it cannot judge', async () => {
+  const once = async (text, lang, reply) => assert.equal((await ask(text, { ...ASK, lang, reply })).asked, 1, text);
+  await once('wo ist das Zelt?', 'de', 'Das Zelt ist auf dem Dachboden.');
+  await once('tent', 'de', 'Das Zelt ist auf dem Dachboden.'); // one word says nothing about the language
+  await once('waar is de tent?', 'nl', 'De tent is op zolder.'); // a language this check does not know
+  await once('where is it?', 'en', 'It is at "الرف العلوي" in the garage.'); // a saved name inside an English reply
+});
+
+// ---- nothing recognised ----
+
+test('"unidentified item" is not a thing, in any wording; a real name with such a word is', () => {
+  const save = (name) => validateDecision(answer({ type: 'add_items', place: 'cellar', use_photo: true, photo: null, items: [thing(name)] }), new Set());
+  for (const name of ['unidentified item', 'Unknown object', 'an unclear thing', 'blank image', 'unidentified', 'unbekannter Gegenstand', 'nicht erkennbares Objekt', 'objeto no identificado', 'objet non identifié', 'غرض غير معروف']) {
+    assert.throws(() => save(name), (err) => err.code === 'INVALID_OUTPUT' && /is not a thing/.test(err.message), name);
+  }
+  for (const name of ['unknown cable adapter', 'blank notebook', 'blank CDs', 'picture frame', 'box of things']) assert.equal(save(name).actions[0].items[0].name, name);
+});
+
+// ---- notes ----
+
+test('add_note: checked like every action, and the model sees the fact the next time', async () => {
+  const known = new Set(['c1']);
+  const d = validateDecision(answer({ type: 'add_note', item_id: 'c1', note: ' needs a\n new cable ' }), known);
+  assert.deepEqual(d.actions, [{ type: 'add_note', item_id: 'c1', note: 'needs a new cable' }]);
+  assert.throws(() => validateDecision(answer({ type: 'add_note', item_id: 'zz', note: 'x' }), known), { code: 'INVALID_OUTPUT' });
+  assert.throws(() => validateDecision(answer({ type: 'add_note', item_id: 'c1', note: ' ' }), known), { code: 'INVALID_OUTPUT' });
+});
+
+function home() {
+  const db = openDb(':memory:');
+  const a = createHomeFor(db, { senderHash: 'hash-a', chatId: 'chat-a' });
+  const ctx = { home: a.home.id, member: a.member.id };
+  const save = (place, item, extra = {}) => addItems(db, { ...ctx, place, items: [typeof item === 'string' ? { name: item } : item], ...extra }).items[0];
+  return { db, a, ctx, save };
+}
+
+test('a note goes after the description, is kept once, undo takes it away, and another home cannot add one', () => {
+  const { db, a, ctx, save } = home();
+  const box = save('attic', { name: 'Christmas box', description: 'red lid' });
+  assert.equal(addNote(db, { ...ctx, itemId: box.id, note: 'says FRAGILE' }).description, 'red lid; says FRAGILE');
+  assert.equal(addNote(db, { ...ctx, itemId: box.id, note: 'Says  fragile' }).description, 'red lid; says FRAGILE', 'the same fact twice');
+  assert.equal(lastAction(db, a.member.id, a.home.id).summary, 'Noted about Christmas box: says FRAGILE');
+  assert.equal(catalog(db, a.home.id)[0].description, 'red lid; says FRAGILE');
+  assert.equal(undoLast(db, ctx).ok, true);
+  assert.equal(getItem(db, a.home.id, box.id).description, 'red lid');
+  const other = createHomeFor(db, { senderHash: 'hash-b', chatId: 'chat-b' });
+  assert.equal(addNote(db, { home: other.home.id, member: other.member.id, itemId: box.id, note: 'mine now' }), null);
+  for (let i = 0; i < 12; i++) addNote(db, { ...ctx, itemId: box.id, note: `fact ${i} ${'x'.repeat(60)}` });
+  const long = getItem(db, a.home.id, box.id).description;
+  assert.ok(long.length <= 500 && long.includes('fact 11') && !long.includes('red lid'), 'the oldest facts go first');
+});
+
+// ---- saved twice ----
+
+test('the same thing saved again at the same place is one entry', () => {
+  const { db, a, ctx, save } = home();
+  const first = save('Cellar, shelf', 'Drill');
+  const again = save('cellar,  shelf', { name: 'drill', description: 'blue', count: 2 });
+  assert.equal(again.id, first.id);
+  assert.equal(countItems(db, a.home.id), 1);
+  assert.deepEqual([again.name, again.description, again.count], ['Drill', 'blue', 2]);
+  assert.equal(undoLast(db, ctx).ok, true);
+  const back = getItem(db, a.home.id, first.id);
+  assert.deepEqual([back.description, back.count], ['', null], 'undo puts back what it was, and the thing stays');
+  assert.notEqual(save('garage', 'Drill').id, first.id, 'another place is another thing');
+  const two = addItems(db, { ...ctx, place: 'attic', items: [{ name: 'lamp' }, { name: 'Lamp' }, { name: 'fan' }] });
+  assert.deepEqual([two.items.length, two.summary], [2, 'Saved lamp, fan in attic']);
+});
+
+test('saved again with a new photo: the newer photo, undo brings the older one back; it is at its place, so nobody has it', () => {
+  const { db, a, ctx, save } = home();
+  for (const id of ['p1', 'p2']) insertPhoto(db, { id, homeId: a.home.id, path: `x/${id}.jpg` });
+  const tent = save('attic', 'Tent', { photoId: 'p1' });
+  setHolder(db, { ...ctx, itemId: tent.id, holder: 'Maria' });
+  const again = save('attic', 'Tent', { photoId: 'p2' });
+  assert.deepEqual([again.id, again.photo_id, again.held_by], [tent.id, 'p2', null]);
+  assert.equal(save('attic', 'Tent').photo_id, 'p2', 'without a photo the old one stays');
+  undoLast(db, ctx); // nothing had changed: nothing to put back, and the tent is not removed
+  assert.equal(getItem(db, a.home.id, tent.id).photo_id, 'p2');
+  save('attic', 'Tent', { photoId: 'p1' });
+  undoLast(db, ctx);
+  assert.equal(getItem(db, a.home.id, tent.id).photo_id, 'p2');
+});
+
+// ---- "my room" ----
+
+test('"Member 2\'s room" follows when Member 2 gives a name, and Member 21 is somebody else', () => {
+  const { db, a, save } = home();
+  const b = createHomeFor(db, { senderHash: 'hash-b', chatId: 'chat-b' });
+  assert.equal(joinHome(db, b.member.id, a.home.invite_code).ok, true);
+  const bag = save("Member 2's room", 'gym bag');
+  const ski = save("Member 21's room", 'skis');
+  setMemberName(db, b.member.id, 'Tom');
+  assert.equal(getItem(db, a.home.id, bag.id).place, "Tom's room");
+  assert.equal(getItem(db, a.home.id, ski.id).place, "Member 21's room");
+  setMemberName(db, b.member.id, 'Thomas');
+  assert.equal(getItem(db, a.home.id, bag.id).place, "Tom's room", 'a later name change leaves the words of a place alone');
+});
+
+// ---- through the app ----
+
+test('a note sent in chat is kept, and undo takes it away', async () => {
+  const w = await makeWorld();
+  try {
+    const A = '+10000000001';
+    w.brain.next = decision({ actions: [{ type: 'add_items', place: 'attic', use_photo: false, items: [{ name: 'Glasses box' }] }] });
+    await w.send(A, 'the glasses box is in the attic');
+    const item = () => w.db.prepare('SELECT * FROM items').all()[0];
+    w.brain.next = decision({ reply: 'Noted: it says FRAGILE.', actions: [{ type: 'add_note', item_id: item().id, note: 'says FRAGILE' }] });
+    const r = await w.send(A, 'the box says FRAGILE');
+    assert.match(r.parts[0].value, /^Noted: it says FRAGILE\./);
+    assert.equal(item().description, 'says FRAGILE');
+    w.brain.next = decision({ actions: [{ type: 'undo' }] });
+    await w.send(A, 'undo');
+    assert.equal(item().description, '');
+  } finally {
+    await w.cleanup();
+  }
+});
+
+test('"my ..." in a message tells the model whose place it is; without it the line stays as it was', async () => {
+  const line = async (text, extra = {}) => {
+    let sent = '';
+    const client = { messages: { create: async (p) => ((sent ||= p.messages[0].content.at(-1).text), { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(ASK) }], usage: {} }) } };
+    await createBrain({ apiKey: 'k', model: 'm', client, log: () => {} }).think({ text, catalog: [], places: [], memberName: 'Member 2', memberNamed: false, ...extra });
+    return /^MEMBER: (.*)$/m.exec(sent)[1];
+  };
+  const told = 'Member 2 (no name set). A place that is "my ..." is written "Member 2\'s ..."';
+  for (const text of ['my gym bag is in my room', 'Die Tasche ist in meinem Zimmer', 'la bolsa est\u00e1 en mi cuarto', 'le sac est dans ma chambre', '\u0627\u0644\u0634\u0646\u0637\u0629 \u0628\u063a\u0631\u0641\u062a\u064a']) {
+    assert.equal(await line(text), told, text);
+  }
+  for (const text of ['the mystery box is in the attic', 'the bag is in the room', 'die Minze ist im Keller']) assert.equal(await line(text), 'Member 2 (no name set)', text);
+});
+
+// ---- slips the app puts right by itself ----
+
+async function settled(text, first, input) {
+  const client = { messages: { create: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(first) }], usage: {} }) } };
+  return (await createBrain({ apiKey: 'k', model: 'm', client, log: () => {} }).think({ text, catalog: CHARGERS, places: [], memberName: 'Tom', ...input })).actions;
+}
+
+test('the answer to "where is this?" never loses the photo the things were seen in', async () => {
+  const items = [thing('glue gun'), thing('scissors')];
+  const pending = { kind: 'need_place', payload: { items, photoId: 'p1' } };
+  const [one] = await settled('in the hall', answer(add('hall', ...items)), { pending });
+  assert.equal(one.use_photo, true);
+  const two = { kind: 'need_place', payload: { photoId: null, photos: [1, 2], items: [{ ...items[0], photo: 1 }, { ...items[1], photo: 2 }] } };
+  const split = await settled('in the hall', { ...ASK, reply: 'Saved.', actions: [add('hall', items[0]), add('hall', items[1])] }, { pending: two });
+  assert.deepEqual(split.map((a) => [a.use_photo, a.photo]), [[true, 1], [true, 2]]);
+  const [mixed] = await settled('in the hall', answer(add('hall', ...items)), { pending: two });
+  assert.equal(mixed.use_photo, false, 'things of two photos in one action: which photo is not clear');
+  const [other] = await settled('the keys are in the hall', answer(add('hall', thing('keys'))), { pending });
+  assert.equal(other.use_photo, false, 'something else has nothing to do with the photo');
+  const [text] = await settled('in the hall', answer(add('hall', ...items)), { pending: { kind: 'need_place', payload: { items, photoId: null } } });
+  assert.equal(text.use_photo, false, 'no photo was waiting');
+});
+
+test('moved to a place and saved there as new in one answer is one thing', async () => {
+  const to = 'garage, Christmas box';
+  const actions = await settled('the Christmas lights and a tree stand are in the Christmas box in the garage', {
+    ...ASK, reply: 'Saved.', actions: [add(to, thing('Christmas lights'), thing('tree stand')), { type: 'move_item', item_id: 'l1', new_place: to }],
+  });
+  assert.deepEqual(actions.map((a) => a.items?.map((i) => i.name) ?? a.item_id), [['tree stand'], 'l1']);
+  const only = await settled('the Christmas lights are in the Christmas box in the garage', { ...ASK, reply: 'Saved.', actions: [add(to, thing('christmas lights')), { type: 'move_item', item_id: 'l1', new_place: to }] });
+  assert.deepEqual(only.map((a) => a.type), ['move_item']);
+});

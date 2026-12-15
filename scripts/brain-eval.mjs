@@ -147,6 +147,25 @@ const TRACK_HOME = [
   item('t8', 'Ladder', 'garage, left side', ['ladder'], null, 'Omar', 3, { held_by: 'Maria', held_days: 3 }),
 ];
 
+const CHARGERS = [
+  item('c1', 'Phone charger', 'hallway, drawer', ['charger', 'phone'], null, 'Sara', 9),
+  item('c2', 'Laptop charger', 'living room, desk', ['charger', 'laptop'], null, 'Omar', 14),
+  item('c3', 'Camera charger', 'attic, box 2', ['charger', 'camera'], null, 'Sara', 30),
+  item('c4', 'Camera', 'attic, box 2', ['camera'], null, 'Sara', 30),
+];
+const HALLWAY = [
+  item('h1', 'Umbrellas', 'hallway, stand', ['umbrella'], null, 'Sara', 3),
+  item('h2', 'Dog lead', 'hallway, hook', ['dog', 'lead'], null, 'Omar', 4),
+  item('h3', 'Blender', 'kitchen, counter', ['blender'], null, 'Omar', 4),
+  item('h4', 'Winter scarves', 'hallway, basket', ['scarf', 'winter'], 'winter', 'Sara', 5),
+  item('h5', 'Spare keys', 'hallway, drawer', ['keys'], null, 'Sara', 6),
+  item('h6', 'Torch', 'hallway, drawer', ['torch', 'flashlight'], null, 'Omar', 7),
+  item('h7', 'Shoe polish', 'hallway, shoe cabinet', ['shoes', 'polish'], null, 'Sara', 8),
+  item('h8', 'Face masks', 'hallway, drawer', ['masks'], null, 'Sara', 9),
+  item('h9', 'Phone charger', 'hallway, drawer', ['charger'], null, 'Sara', 9),
+];
+const noteOn = (id, re) => (d) => (d.actions.some((a) => a.type === 'add_note' && a.item_id === id && re.test(a.note)) ? [] : [`no note ${re} on ${id}`]);
+
 const BOX_GARAGE = /^garage, christmas box$/;
 // An Arabic message may keep the home's own spelling of the place ("garage") as well as write it in Arabic.
 const AR_BOX_GARAGE = /^((ال)?(كراج|جراج)|garage), (صندوق (ال|عيد ال)?(ميلاد|كريسماس)|christmas box)$/;
@@ -626,6 +645,69 @@ const CASES = [
     pending: { kind: 'ask_name', payload: {} }, text: '0151 2345678',
     expect: { forbid: ['set_my_name'] },
   },
+
+  // ---- small things that were wrong in a hand test (2026-12-15) ----
+  {
+    label: 'SMALL 1 one of three chargers: ask which one, change nothing',
+    catalog: CHARGERS, text: 'move the charger to the office',
+    expect: { only: ['none'], lang: 'en', reply: [/phone/i, /laptop/i, /camera/i, /\?/] },
+  },
+  {
+    label: 'SMALL 2 the charger that is named is moved at once',
+    catalog: CHARGERS, text: 'move the laptop charger to the office',
+    expect: { only: ['move_item'], lang: 'en', moves: { c2: /office/ } },
+  },
+  {
+    label: 'SMALL 3 "my room" says whose room it is',
+    memberName: 'Tom', memberNamed: true, memberRole: 'member',
+    text: 'my gym bag is in my room',
+    expect: { only: ['add_items'], lang: 'en', added: [/gym bag/i], place: /tom.?s room/ },
+  },
+  {
+    label: 'SMALL 4 "my room" of a member without a name',
+    memberName: 'Member 2', memberNamed: false, memberRole: 'member',
+    text: 'my gym bag is in my room',
+    expect: { only: ['add_items'], lang: 'en', added: [/gym bag/i], place: /member 2.?s room/ },
+  },
+  {
+    label: 'SMALL 5 a fact about a saved thing is kept as a note',
+    catalog: TRACK_HOME, text: 'the drill needs a new battery',
+    expect: { only: ['add_note'], lang: 'en', custom: noteOn('t1', /battery/i) },
+  },
+  {
+    label: 'SMALL 6 DE a fact about a saved thing',
+    catalog: TRACK_HOME, text: 'Die Leiter hat eine kaputte Sprosse',
+    expect: { only: ['add_note'], lang: 'de', custom: noteOn('t8', /sprosse/i) },
+  },
+  {
+    label: 'SMALL 7 a fact about a new box goes into its description',
+    text: 'The glasses box is in the attic, it says FRAGILE on it',
+    expect: {
+      only: ['add_items'], lang: 'en', place: /^attic$/,
+      custom: (d) => (d.actions.some((a) => a.items?.some((i) => /fragile/i.test(i.description))) ? [] : ['no description says FRAGILE']),
+    },
+  },
+  {
+    label: 'SMALL 8 a question is answered from a note',
+    catalog: [...TRACK_HOME, { ...item('t9', 'Box of wine glasses', 'cellar, shelf', ['glasses'], null, 'Sara', 4), description: 'says FRAGILE' }],
+    text: 'which of our things are fragile?',
+    expect: { only: ['none'], lang: 'en', reply: [/wine glasses/i, /cellar/i] },
+  },
+  {
+    label: 'SMALL 9 everything at a place is named',
+    catalog: HALLWAY, text: "what's in the hallway?",
+    expect: { only: ['none'], lang: 'en', reply: [/umbrella/i, /dog lead/i, /scar(f|ves)/i, /keys/i, /torch/i, /shoe/i, /mask/i, /(phone )?charger/i], replyNot: [/blender/i] },
+  },
+  {
+    label: 'SMALL 10 an English message in a home that usually speaks German',
+    defaultLang: 'de', catalog: TRACK_HOME, text: 'where is the ladder?',
+    expect: { only: ['none'], lang: 'en', reply: [/garage/i, /maria/i], replyNot: [/\b(ist|hat|der|die|das|seit)\b/i] },
+  },
+  {
+    label: 'SMALL 11 the same thing at the same place again is saved, not questioned away',
+    catalog: TRACK_HOME, text: 'the batteries are in the drawer by the stove in the kitchen',
+    expect: { types: ['add_items', 'move_item', 'none'], forbid: ['delete_item', 'set_count'], lang: 'en' },
+  },
 ];
 
 // ---- photos of boxes with a printed label ("BOX 7"): need picture files, so they are optional ------------
@@ -752,6 +834,7 @@ function describeAction(a) {
     case 'delete_item': return `delete_item(${a.item_id})`;
     case 'set_holder': return `set_holder(${a.item_id} -> ${a.by_me ? 'ME' : JSON.stringify(a.holder)})`;
     case 'set_count': return `set_count(${a.item_id} -> ${a.count})`;
+    case 'add_note': return `add_note(${a.item_id}: "${a.note}")`;
     case 'trace_item': return `trace_item(${a.item_id})`;
     case 'set_my_name': return `set_my_name("${a.name}")`;
     default: return a.type;
@@ -874,7 +957,7 @@ let flagged = 0;
 /** One call: the decision, the time, and what the checker found (or the error). */
 async function runOnce(c) {
   const home = c.catalog ? { catalog: c.catalog, places: placesOf(c.catalog) } : {};
-  const input = { ...base, ...home, ...(c.memberName ? { memberName: c.memberName, memberNamed: c.memberNamed, memberRole: c.memberRole } : {}), text: c.text, image: c.image, images: c.images?.map((img, i) => ({ n: i + 1, ...img })), pending: c.pending, lastAction: c.lastAction };
+  const input = { ...base, ...home, ...(c.memberName ? { memberName: c.memberName, memberNamed: c.memberNamed, memberRole: c.memberRole } : {}), ...(c.defaultLang ? { defaultLang: c.defaultLang } : {}), text: c.text, image: c.image, images: c.images?.map((img, i) => ({ n: i + 1, ...img })), pending: c.pending, lastAction: c.lastAction };
   const t0 = Date.now();
   try {
     const d = await brain.think(input);

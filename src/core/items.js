@@ -10,6 +10,7 @@ export const MAX_ITEMS_PER_ADD = 40; // the same number the brain allows in one 
 export const CATALOG_LIMIT = 500;
 export const MAX_COUNT = 99999; // how many of a thing: a whole number from 0 (none left) to this
 export const MAX_HOLDER_CHARS = 60;
+export const MAX_DESCRIPTION_CHARS = 500;
 
 const idOf = (x) => (x && typeof x === 'object' ? x.id : x);
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -44,7 +45,7 @@ function cleanItem(raw) {
     : [];
   return {
     name,
-    description: text(raw.description, 500),
+    description: text(raw.description, MAX_DESCRIPTION_CHARS),
     tags,
     seasonal: text(raw.seasonal, 40).toLowerCase() || null,
     count: cleanCount(raw.count),
@@ -278,6 +279,20 @@ function setCounted(db, homeId, itemId, count, now) {
   return item;
 }
 
+function setDescribed(db, homeId, itemId, description, now) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  db.prepare('UPDATE items SET description = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(seal(db, 'items.description', description), now, itemId, homeId);
+  return item;
+}
+
+function setPictured(db, homeId, itemId, photoId, now) {
+  const item = getItem(db, homeId, itemId);
+  if (!item) return null;
+  db.prepare('UPDATE items SET photo_id = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(photoId, now, itemId, homeId);
+  return item;
+}
+
 /** The inverse op that puts back whoever had the item (nobody, when it was at its place). */
 const holderOp = (item) => ({ op: 'set_holder', item_id: item.id, holder: item.held_by ?? null, since: item.held_by ? (item.held_since ?? null) : null });
 
@@ -308,6 +323,9 @@ export function undoLast(db, { home, member, now = Date.now() }) {
       else if (op.op === 'set_name') done = setName(db, homeId, op.item_id, op.name, memberId, now);
       else if (op.op === 'set_holder') done = setHeld(db, homeId, op.item_id, { holder: op.holder ?? null, since: op.since ?? null }, now);
       else if (op.op === 'set_count') done = setCounted(db, homeId, op.item_id, cleanCount(op.count), now);
+      else if (op.op === 'set_description') done = setDescribed(db, homeId, op.item_id, text(op.description, MAX_DESCRIPTION_CHARS), now);
+      else if (op.op === 'set_photo') done = setPictured(db, homeId, op.item_id, op.photo_id && getPhoto(db, homeId, op.photo_id) ? op.photo_id : null, now);
+      else if (op.op === 'touch') done = getItem(db, homeId, op.item_id); // saved again as it was: nothing to put back
       if (done) applied++;
     }
     return applied > 0 ? { ok: true, summary: row.summary } : { ok: false };
@@ -319,8 +337,37 @@ export function undoLast(db, { home, member, now = Date.now() }) {
 const list = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
 
 /**
+ * The same thing saved again at the same place ("the drill is in the cellar" twice, a second photo of the same box) is
+ * one entry, not two: the newer photo and number win, a description only fills an empty one, and it is at its place, so
+ * nobody has it any more. Returns the inverse ops.
+ */
+function saveAgain(db, homeId, before, { photo, count, description }, now) {
+  const ops = [];
+  if (photo && photo !== before.photo_id) {
+    setPictured(db, homeId, before.id, photo, now);
+    ops.push({ op: 'set_photo', item_id: before.id, photo_id: before.photo_id ?? null });
+  }
+  if (count !== null && count !== before.count) {
+    setCounted(db, homeId, before.id, count, now);
+    ops.push({ op: 'set_count', item_id: before.id, count: before.count ?? null });
+  }
+  if (description && !before.description) {
+    setDescribed(db, homeId, before.id, description, now);
+    ops.push({ op: 'set_description', item_id: before.id, description: '' });
+  }
+  if (before.held_by) {
+    setHeld(db, homeId, before.id, { holder: null, since: null }, now);
+    ops.push(holderOp(before));
+  }
+  if (ops.length > 0) return ops;
+  db.prepare('UPDATE items SET updated_at = ? WHERE id = ? AND home_id = ?').run(now, before.id, homeId);
+  return [{ op: 'touch', item_id: before.id }];
+}
+
+/**
  * Save new items, all at one place (and all with the same photo, if any). More than MAX_ITEMS_PER_ADD items
- * are refused as a whole (an empty result), never cut.
+ * are refused as a whole (an empty result), never cut. A thing that is already saved under the same name at the same
+ * place is updated (saveAgain), so the same sentence or the same box photographed twice never makes a second entry.
  * `undo`: pass an undoGroup() to batch several changes into one undo step; without it every call
  * records its own undo step.
  * @returns {{items: object[], summary: string}} items is empty when nothing valid was given
@@ -340,8 +387,20 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
       `INSERT INTO items (id, home_id, name, description, place, tags, seasonal, photo_id, added_by, created_at, updated_at, count)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    const here = new Map(); // what is saved at this place already, by name
+    for (const row of db.prepare('SELECT * FROM items WHERE home_id = ? AND deleted_at IS NULL ORDER BY updated_at, rowid').all(homeId)) {
+      if (normPlace(row.place) === normPlace(where)) here.set(normPlace(row.name), row.id);
+    }
+    const ops = [];
     const saved = clean.map((c) => {
+      const known = here.get(normPlace(c.name));
+      if (known) {
+        ops.push(...saveAgain(db, homeId, getItem(db, homeId, known), { photo, count: c.count, description: c.description }, now));
+        return known;
+      }
       const id = crypto.randomUUID();
+      here.set(normPlace(c.name), id);
+      ops.push({ op: 'remove', item_id: id });
       insert.run(
         id,
         homeId,
@@ -359,9 +418,10 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
       writeHistory(db, { itemId: id, action: 'add', to: where, memberId, now });
       return id;
     });
-    const summary = `Saved ${list(clean.map((c) => c.name))} in ${where}`;
-    track(db, { home: homeId, member: memberId, undo, now }, saved.map((id) => ({ op: 'remove', item_id: id })), summary);
-    return { items: saved.map((id) => getItem(db, homeId, id)), summary };
+    const ids = [...new Set(saved)];
+    const summary = `Saved ${list(ids.map((id) => getItem(db, homeId, id).name))} in ${where}`;
+    track(db, { home: homeId, member: memberId, undo, now }, ops, summary);
+    return { items: ids.map((id) => getItem(db, homeId, id)), summary };
   });
 }
 
@@ -486,6 +546,30 @@ export function setCount(db, { home, member, itemId, count, undo = null, now = D
     if (before.count !== n) {
       setCounted(db, homeId, itemId, n, now);
       track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_count', item_id: itemId, count: before.count ?? null }], `Set ${before.name} to ${n}`);
+    }
+    return getItem(db, homeId, itemId);
+  });
+}
+
+/**
+ * Add a fact to what is known about an item ("the box says FRAGILE", "needs a new battery"): it goes after the
+ * description. Said twice it is kept once; when the text gets too long the oldest facts go first.
+ * Returns the item, or null (not an item of this home, or an empty note).
+ */
+export function addNote(db, { home, member, itemId, note, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  const fact = text(note, 300);
+  if (!fact) return null;
+  return transaction(db, () => {
+    const before = getItem(db, homeId, itemId);
+    if (!before) return null;
+    const parts = before.description ? before.description.split('; ') : [];
+    if (!parts.some((p) => normPlace(p) === normPlace(fact))) {
+      parts.push(fact);
+      while (parts.length > 1 && parts.join('; ').length > MAX_DESCRIPTION_CHARS) parts.shift();
+      setDescribed(db, homeId, itemId, parts.join('; '), now);
+      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_description', item_id: itemId, description: before.description }], `Noted about ${before.name}: ${fact}`);
     }
     return getItem(db, homeId, itemId);
   });

@@ -39,6 +39,7 @@ import { safeBaseUrl } from './brand.js';
 import { baseLang, detectLang, resolveLang, shortDate, SUPPORTED_LANGS } from './lang.js';
 import {
   addItems,
+  addNote,
   catalog,
   clearPending,
   commitUndo,
@@ -1701,6 +1702,9 @@ function runActions(db, { decision, home, member, photos, now }) {
         break;
       case 'set_count':
         step(out, setCount(db, { ...ctx, itemId: action.item_id, count: action.count }));
+        break;
+      case 'add_note':
+        step(out, addNote(db, { ...ctx, itemId: action.item_id, note: action.note }));
         break;
       case 'delete_item':
         // May this member remove things? Read from the database at this moment (the owner always may). The other actions

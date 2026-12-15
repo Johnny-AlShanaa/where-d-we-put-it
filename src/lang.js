@@ -66,6 +66,9 @@ const WEIGHTS = (() => {
   return owners;
 })();
 
+/** True for the short words every sentence has ("the", "my", "der"): they say nothing about which thing is meant. */
+export const isCommonWord = (word) => WEIGHTS.has(word);
+
 /** Lowercase words of a message: letters only, accents removed (dónde -> donde, où -> ou). */
 function latinWords(text) {
   return (

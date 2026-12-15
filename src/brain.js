@@ -11,6 +11,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 import { cleanPersonName, MAX_NAME_CHARS } from './core/names.js';
+import { baseLang, detectLang, isCommonWord, SUPPORTED_LANGS } from './lang.js';
 
 const MAX_REPLY = 600;
 const MAX_PHOTOS = 3;
@@ -20,6 +21,8 @@ const MAX_ITEMS = 40;
 const MAX_COUNT = 99999; // the same number as src/core/items.js: a count is a whole number from 0 (none left) up to this
 const MAX_HOLDER = 60; // characters of "who has it", the same as src/core/items.js
 const MAX_TRACES = 3;
+const MAX_NOTE = 200; // one fact about an item (add_note)
+const MAX_ABOUT = 160; // characters of a description the model sees in a catalog line
 const MAX_TEXT_IN = 2000;
 const MAX_OUTPUT_TOKENS = 4096;
 const MIN_RETRY_MS = 1500; // do not start a second call that cannot finish
@@ -61,7 +64,7 @@ const SYSTEM_PROMPT = `You are the brain of "Where'd We Put It?", a shared home 
 You handle exactly one message per call. You never change data yourself. You return one decision as JSON (the schema is enforced). The app runs your actions in order, then sends your reply and the photos you list.
 
 WHAT YOU RECEIVE
-- CATALOG: every saved item, one per line, newest first: id | name | place | tags | seasonal | added by | updated. After updated a line can add "with <person> since <date>" (that person has the item right now; its place is where it belongs) and "count <n>" (how many there are). It is the only truth about what is stored and where.
+- CATALOG: every saved item, one per line, newest first: id | name | place | tags | seasonal | added by | updated. After updated a line can add "with <person> since <date>" (that person has the item right now; its place is where it belongs), "count <n>" (how many there are) and "about: <facts>" (what is known about it). It is the only truth about what is stored and where.
 - KNOWN PLACES: the places this home already uses.
 - PENDING: something the app is still waiting for from this member, for example items seen in a photo that still need a place, or their name (ask_name).
 - LAST ACTION: what "undo" would revert.
@@ -91,7 +94,7 @@ SAVING
 - A short message that comes together with a photo usually names the place of the item in that photo ("it's on the shelf" with a photo of a glasses case): save the item from the photo at that place.
 - A photo of an open box, a drawer or a shelf: list every item you can clearly identify as a separate entry in ONE add_items, all with the same place, and use_photo true. Skip what is unclear or hidden. Do not guess what is inside closed containers. If you cannot identify anything, use none and ask for a clearer photo.
 - name: short and specific, in the member's language ("blue winter jacket", not "item"). description: one short factual line (colour, size, brand) or an empty string. tags: 2 to 5 lowercase search keywords, including the English word when the member writes another language. seasonal: a lowercase English season or holiday such as "christmas", "summer", "winter", "easter", or null.
-- place: a short phrase from the member's words, in their language ("garage, top shelf"). If KNOWN PLACES already holds the same place, reuse its exact spelling, even if it is in another language. A box is the same place only under the same box name (see BOXES AND NUMBERED BOXES).
+- place: a short phrase from the member's words, in their language ("garage, top shelf"). Everyone in the home reads it, so a place that is "my ..." says whose it is: for MEMBER Tom "my room" is "Tom's room" ("Toms Zimmer" in German), and a later "my room" from Tom is that same place. With no name set, use the label MEMBER shows ("Member 2's room"). If KNOWN PLACES already holds the same place, reuse its exact spelling, even if it is in another language. A box is the same place only under the same box name (see BOXES AND NUMBERED BOXES).
 - Use need_place only when no place is given (a photo with no place and no box label, or "I put the drill away"; a box name, also one read from a label in a photo, counts as a place): put the items in need_place and ask where in the reply. Never guess a place. Its box field is the name of the box the items are in when you know it ("Box 7" from a label, "Christmas box" from the words), else null: the app then saves them in that box right away.
 - If PENDING is need_place and the member now gives a place, return add_items with the items from PENDING and that place. Set use_photo true whenever the pending state holds a photoId, because the items came from that photo. If MESSAGE starts something new, ignore PENDING.
 - If the member says an item that is already in the CATALOG is somewhere else now, use move_item, not add_items.
@@ -108,12 +111,14 @@ SEVERAL PHOTOS
 
 ASKING
 - "Where is X", "what's in the garage", "all the Christmas stuff", "what did Sara put in the kitchen": answer from the CATALOG only. Match by meaning across languages (Weihnachtsschmuck matches christmas decorations). Say where each match is. Put the ids of the best matches in show_photos (at most 3) and use actions [{"type":"none"}].
+- "What's in <a place>": name EVERY thing saved at that place or inside it (names only, no descriptions), the ones somebody has right now too. Never leave one out in silence: when they do not all fit, say how many more there are.
 - Many matches: name the most relevant ones and say how many more there are, within the length limit.
 - No match: say you have nothing saved for it, and mention close matches from the catalog if there are any. Never guess a place.
 - If several items could be meant, list them briefly and ask which one.
 
 CHANGING
-- move_item, rename_item, delete_item, set_holder, set_count and trace_item use catalog ids, copied exactly. To move several items, use one move_item for each. If you cannot tell which item is meant, use none and ask.
+- move_item, rename_item, delete_item, set_holder, set_count, add_note and trace_item use catalog ids, copied exactly. To move several items, use one move_item for each. If you cannot tell which item is meant ("move the charger" when a phone charger and a laptop charger are saved), use none and ask which one, with where each is. Never pick one.
+- A fact about a saved thing that is not its place, its holder or its number ("the box says FRAGILE", "the drill needs a new battery", "the passport expires in May"): one add_note for it, the fact as one short line in the member's words, without secrets. A fact about a thing you are saving in this message goes into its description instead, and so does a fact about a box that has no item of its own yet: add_items with the box itself as the one item, at its location. Never say a fact is noted without one of these.
 - delete_item only when an item is gone for good (sold, thrown away, broken, given away): say it is removed and that "undo" brings it back. Never delete because someone took or lent it, used some of it, or cannot find it (see WHO HAS IT).
 - Undo: any message, in any language and in any wording, that asks to reverse or cancel the member's last change is an undo action, for example "undo", "oops, wrong", "take that back", "ارجع عن آخر تعديل", "لا غلط رجّعها", "rückgängig", "deshacer", "annule". Never require an exact word. If the member gives the correct place instead of asking to undo, use move_item. If LAST ACTION is none, use none and say there is nothing to undo.
 - "delete everything", "forget all", "start over": use forget_all_request and nothing else. The reply says everything will be erased and asks the member to answer YES to confirm or NO to cancel. The app checks whether MEMBER may do it, so still use it.
@@ -219,6 +224,7 @@ const DECISION_SCHEMA = {
           variant(['delete_item', 'trace_item'], { item_id: STRING }),
           variant('set_holder', { item_id: STRING, holder: { anyOf: [STRING, { type: 'null' }] }, by_me: { type: 'boolean' } }),
           variant('set_count', { item_id: STRING, count: { type: 'integer' } }),
+          variant('add_note', { item_id: STRING, note: STRING }),
           variant('set_my_name', { name: STRING }),
           variant(['undo', 'forget_all_request', 'dashboard_link', 'export_list', 'invite_help', 'none']),
         ],
@@ -298,9 +304,10 @@ function catalogSection(catalog) {
       oneLine(r.seasonal, 30) || '-',
       (oneLine(r.added_by_name, 40) || '-') + (r.mine === true ? ' (you)' : ''),
       fmtDate(r.updated_at),
-      // only items that have a holder or a count get these two, so the lines of every other item stay as they were
+      // only items that have a holder, a count or a description get these, so the lines of every other item stay short
       ...(oneLine(r.held_by, MAX_HOLDER) ? [`with ${oneLine(r.held_by, MAX_HOLDER)} since ${fmtDate(r.held_since ?? r.updated_at)}`] : []),
       ...(Number.isInteger(r.count) && r.count >= 0 ? [`count ${r.count}`] : []),
+      ...(oneLine(r.description, MAX_ABOUT) ? [`about: ${oneLine(r.description, MAX_ABOUT)}`] : []),
     ].join(' | '),
   );
   const body = lines.length ? ['id | name | place | tags | seasonal | added by | updated', ...lines] : ['(empty)'];
@@ -397,9 +404,12 @@ function prepare(input) {
 
   // What the member said, plus what "it" and "them" may point at: read by unaskedMove().
   const said = wordsOf([text, last, pending].join(' '));
-  const names = new Map((Array.isArray(input.catalog) ? input.catalog : []).filter(isObj).map((r) => [r.id, r.name]));
-  return { images, labelled, userText, shownIds: cat.shownIds, photoNums, places, photoOnly: images.length > 0 && !text, hasText: !!text, said, names };
+  const rows = new Map((Array.isArray(input.catalog) ? input.catalog : []).filter(isObj).map((r) => [r.id, r]));
+  const names = new Map([...rows].map(([id, r]) => [id, r.name]));
+  return { images, labelled, userText, shownIds: cat.shownIds, photoNums, places, photoOnly: images.length > 0 && !text, hasText: !!text, said, names, rows, text, last, pending: input.pending ?? null };
 }
+
+const POSSESSIVE = /(?<!\p{L})(?:my|mine|mein\p{L}{0,2}|mis?|mon|ma|mes)(?!\p{L})|\p{Script=Arabic}\u064a(?!\p{L})|\u062a\u0628\u0639\u064a|\u0639\u0646\u062f\u064a/iu;
 
 /** The member: their name, with "no name set" when it is only "Member N" and the role when the app knows it. */
 function memberLine(input) {
@@ -407,7 +417,10 @@ function memberLine(input) {
   if (input.memberNamed === false) notes.push('no name set');
   if (input.memberRole === 'owner') notes.push('owner');
   else if (input.memberRole === 'member') notes.push('not the owner');
-  return (oneLine(input.memberName, 60) || 'unknown') + (notes.length ? ` (${notes.join(', ')})` : '');
+  const name = oneLine(input.memberName, 60);
+  const label = (name || 'unknown') + (notes.length ? ` (${notes.join(', ')})` : '');
+  // Said here and not only in the prompt: without a name set the model kept "my room", which the others cannot read.
+  return name && POSSESSIVE.test(String(input.text ?? '')) ? `${label}. A place that is "my ..." is written "${name}'s ..."` : label;
 }
 
 function photosLine(images, unreadable, labelled) {
@@ -443,6 +456,16 @@ function reqId(v, where, known) {
   return v;
 }
 
+// "unidentified item", "unknown object", "unbekannter Gegenstand": the model saw nothing it knows and named that.
+const NOTHING_SEEN = new RegExp(
+  '^(?:(?:an? )?(?:unidentified|unidentifiable|unknown|unclear|unrecogni[sz]able|unrecogni[sz]ed|blank|indistinct|unspecified)(?: (?:\\p{L}+ )?(?:item|object|thing|content|photo|picture|image)s?)?' +
+    '|(?:unbekannt|unklar|unidentifiziert|unkenntlich|nicht erkennbar)(?:e[rsn]?)?(?: (?:gegenstand|gegenst\u00e4nde|objekte?|dinge?|inhalt|foto|bild))?' +
+    '|(?:objetos?|cosas?|art\u00edculos?|elementos?) (?:no identificad|desconocid)[oa]s?' +
+    '|(?:objets?|choses?|articles?) (?:non identifi|inconnu)\u00e9?e?s?' +
+    '|(?:\u063a\u0631\u0636|\u0634\u064a\u0621|\u0639\u0646\u0635\u0631) (?:\u063a\u064a\u0631 (?:\u0645\u0639\u0631\u0648\u0641|\u0645\u062d\u062f\u062f|\u0648\u0627\u0636\u062d)|\u0645\u062c\u0647\u0648\u0644))$',
+  'iu',
+);
+
 function cleanItems(items, where) {
   if (!Array.isArray(items) || items.length === 0) throw invalid(`${where}.items must be a non-empty array`);
   if (items.length > MAX_ITEMS) {
@@ -452,6 +475,9 @@ function cleanItems(items, where) {
     const w = `${where}.items[${i}]`;
     if (!isObj(it)) throw invalid(`${w} must be an object`);
     const name = reqString(it.name, `${w}.name`, 120);
+    if (NOTHING_SEEN.test(name.replace(/\s+/g, ' '))) {
+      throw invalid(`${w}.name "${oneLine(name, 60)}" is not a thing: save only what you clearly recognise. When that is nothing, use none and ask for a clearer photo or for the name`);
+    }
     if (it.description != null && typeof it.description !== 'string') throw invalid(`${w}.description must be a string`);
     if (it.tags != null && (!Array.isArray(it.tags) || it.tags.some((t) => typeof t !== 'string'))) {
       throw invalid(`${w}.tags must be an array of strings`);
@@ -561,6 +587,8 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
     }
     case 'set_count':
       return { type: 'set_count', item_id: reqId(a.item_id, `${where}.item_id`, known), count: cleanCount(a.count, `${where}.count`) };
+    case 'add_note':
+      return { type: 'add_note', item_id: reqId(a.item_id, `${where}.item_id`, known), note: reqString(a.note, `${where}.note`, MAX_NOTE).replace(/\s+/g, ' ') };
     case 'trace_item':
       return { type: 'trace_item', item_id: reqId(a.item_id, `${where}.item_id`, known) };
     case 'set_my_name': {
@@ -706,6 +734,122 @@ function unaskedMove(actions, { places, said, names, hasText }) {
   const unnamed = moves.every((m) => !named(wordsOf(names.get(m.item_id)).filter((w) => !boxWords.some((b) => sameWord(b, w)))));
   return unnamed ? `MESSAGE does not name the things you moved into "${oneLine(box, 40)}". ${only(moves[0].new_place)}. Move only what MESSAGE names, in any language` : null;
 }
+
+const ONE_THING = new Set(['move_item', 'rename_item', 'delete_item', 'set_holder', 'set_count', 'add_note']);
+
+/**
+ * "Move the charger to the office" when a phone charger and a laptop charger are saved: the model sometimes picks one.
+ * When the one thing a decision changes fits MESSAGE no better than other saved things do, this returns a note for the
+ * second try ("ask which one"), or null. An exact name wins ("the drill" is the drill, not the drill bits), and so do a
+ * word that only fits that one (its place, its owner) and the thing the last change was about.
+ */
+function unclearThing(actions, { rows, text, last, hasText }) {
+  if (!hasText || !rows || actions.length !== 1 || !ONE_THING.has(actions[0].type)) return null;
+  const action = actions[0];
+  const target = rows.get(action.item_id);
+  if (!target) return null;
+  const goal = action.new_place ? wordsOf(action.new_place) : [];
+  const words = [...new Set(wordsOf(text))].filter((w) => !isCommonWord(w) && !goal.some((g) => sameWord(g, w)));
+  const hits = (value) => words.filter((w) => wordsOf(value).some((v) => sameWord(v, w)));
+  const named = hits(target.name);
+  if (named.length === 0) return null; // "it", or a home that mixes languages: nothing to compare
+  const full = (row, list) => wordsOf(row.name).filter((w) => !isCommonWord(w)).every((w) => list.some((x) => sameWord(x, w)));
+  const score = (row) => new Set([...hits(row.name), ...hits(row.place), ...hits(row.added_by_name), ...hits(row.description)]).size;
+  const isFull = full(target, words);
+  const before = wordsOf(last);
+  if (last !== 'none' && full(target, before)) return null;
+  const comesBack = action.type === 'set_holder' && !action.holder && !action.by_me;
+  const others = [...rows.values()].filter(
+    (row) =>
+      row.id !== target.id &&
+      !(normPlace(row.name) === normPlace(target.name) && normPlace(row.place) === normPlace(target.place)) &&
+      !(action.new_place && normPlace(row.place) === normPlace(action.new_place)) &&
+      !(comesBack && !row.held_by) &&
+      named.every((w) => hits(row.name).includes(w)) &&
+      (!isFull || full(row, words)) &&
+      score(row) >= score(target),
+  );
+  if (others.length === 0) return null;
+  const show = [target, ...others].slice(0, 5).map((row) => `"${oneLine(row.name, 40)}" (${oneLine(row.place, 40)})`).join(', ');
+  return `MESSAGE fits several saved things equally well: ${show}. Nothing in it says which one is meant, so change nothing: use none and ask which one, with where each is`;
+}
+
+/**
+ * "The lights are in the Christmas box" when the lights are saved on a shelf: they moved, but the model sometimes saves
+ * them a second time. Finds a thing in add_items that has the name of a saved thing at another place (the same words, or
+ * in another language its search words), and returns a note for the second try, or null. Also a numbered box nobody
+ * mentioned ("attic, box 3" for "in the Christmas box"). Not with photos: there the box and its things are what is seen.
+ */
+function savedElsewhere(actions, { rows, said, images, hasText }) {
+  if (!hasText || !rows || images.length > 0) return null;
+  const content = (value) => wordsOf(value).filter((w) => !isCommonWord(w));
+  const within = (a, b) => a.length > 0 && a.every((w) => b.some((x) => sameWord(x, w)));
+  for (const a of actions) {
+    if (a.type !== 'add_items' || a.use_photo) continue;
+    const number = wordsOf(boxPart(a.place)).find((w) => /^\p{N}+$/u.test(w));
+    if (number && !said.includes(number)) {
+      return `MESSAGE does not name "${oneLine(a.place, 60)}". Use the box or place MESSAGE names, and when nothing is saved under that name yet, the box name alone`;
+    }
+    for (const item of a.items) {
+      const name = content(item.name);
+      const tags = content(item.tags.join(' '));
+      for (const row of rows.values()) {
+        if (normPlace(row.place) === normPlace(a.place) || actions.some((x) => x.item_id === row.id)) continue;
+        const other = content(row.name);
+        const same = within(name, other) && within(other, name);
+        const translated = !name.some((w) => other.some((o) => sameWord(o, w))) && within(other, tags);
+        if (same || translated) {
+          return `"${oneLine(item.name, 40)}" looks like "${oneLine(row.name, 40)}" (id ${row.id}), saved at "${oneLine(row.place, 60)}". When MESSAGE means that one, it is at the new place now: move_item for it, and leave it out of add_items. Keep it in add_items only when it is clearly another one`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The reply is in another language than MESSAGE. Only between the languages that can be told apart here (detectLang):
+ * returns a note for the second try, or null. Saved names in another script inside the reply do not count.
+ */
+function otherLanguage({ lang, reply }, { text }) {
+  const asked = detectLang(text);
+  if (!asked || !SUPPORTED_LANGS.includes(baseLang(lang))) return null;
+  const arabic = (reply.match(/\p{Script=Arabic}/gu) ?? []).length;
+  const latin = (reply.match(/\p{Script=Latin}/gu) ?? []).length;
+  const written = arabic > latin ? 'ar' : detectLang(reply.replace(/\p{Script=Arabic}+/gu, ' '));
+  if (baseLang(lang) === asked && (!written || written === asked)) return null;
+  return `MESSAGE is written in "${asked}", your reply is not. Give the same decision with lang "${asked}" and the whole reply in that language, unless MESSAGE itself asks for another language`;
+}
+
+/**
+ * Two slips that need no second try, because the app knows better than the model:
+ *  - the answer to "where is this?" saves the things of a photo without pointing at the photo: it would be lost;
+ *  - a thing is moved to a place and saved there as a new one in the same answer: it is one thing.
+ */
+function settle(decision, { pending, images, rows }) {
+  const same = (a, b) => normPlace(a) === normPlace(b);
+  const payload = pending?.kind === 'need_place' && images.length === 0 ? pending.payload : null;
+  const asked = payload && (payload.photoId || payload.photos?.length) ? (payload.items ?? []).filter(isObj) : [];
+  const moved = decision.actions.filter((a) => a.type === 'move_item').map((a) => ({ name: rows?.get(a.item_id)?.name, place: a.new_place }));
+  const actions = decision.actions.flatMap((a) => {
+    if (a.type !== 'add_items') return [a];
+    const items = a.items.filter((it) => !moved.some((m) => same(m.name, it.name) && same(m.place, a.place)));
+    if (items.length === 0) return [];
+    const from = a.use_photo ? [] : asked.filter((p) => items.some((it) => same(it.name, p.name)));
+    const numbers = new Set(from.map((p) => p.photo ?? null));
+    if (from.length === 0 || numbers.size !== 1) return [{ ...a, items }];
+    const [photo] = numbers;
+    return [{ ...a, use_photo: true, ...(photo === null ? {} : { photo }), items }];
+  });
+  return { ...decision, actions };
+}
+
+/** What a valid answer may have got wrong, as a note for one second try, or null. */
+const secondLook = (decision, prepared) =>
+  unaskedMove(decision.actions, prepared) ??
+  savedElsewhere(decision.actions, prepared) ??
+  unclearThing(decision.actions, prepared) ??
+  otherLanguage(decision, prepared);
 
 function parseMessage(msg, prepared) {
   const stop = msg?.stop_reason;
@@ -884,7 +1028,7 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
       const prepared = prepare(input);
       let retryNote = null;
       let corrected = false; // one second chance for an answer that breaks the rules
-      let questioned = false; // and one for a move the member did not seem to ask for
+      let questioned = false; // and one for an answer that is valid but looks wrong (secondLook)
       let retried = false; // and one for a call that failed for a reason that can pass (overloaded, dropped, hung)
       for (let attempt = 1; ; attempt++) {
         const remaining = started + limitMs - Date.now();
@@ -913,8 +1057,8 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
         tally.cacheRead += u?.cache_read_input_tokens || 0;
         tally.cacheWrite += u?.cache_creation_input_tokens || 0;
         try {
-          const decision = parseMessage(msg, prepared);
-          const doubt = questioned ? null : unaskedMove(decision.actions, prepared);
+          const decision = settle(parseMessage(msg, prepared), prepared);
+          const doubt = questioned ? null : secondLook(decision, prepared);
           if (!doubt || started + limitMs - Date.now() <= MIN_RETRY_MS) return decision;
           questioned = true;
           retryNote = doubt;
