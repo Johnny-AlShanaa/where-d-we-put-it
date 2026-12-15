@@ -398,7 +398,7 @@ function prepare(input) {
     `PENDING: ${pending}`,
     `LAST ACTION: ${last}`,
     cat.text,
-    photosLine(images, unreadable, labelled),
+    photosLine(images, unreadable, labelled) + (images.length > 0 && !text ? NO_WORDS_NOTE : ''),
     'MESSAGE:',
     `<message>\n${text || '(no text)'}\n</message>`,
   ].join('\n');
@@ -423,6 +423,13 @@ function memberLine(input) {
   // Said here and not only in the prompt: without a name set the model kept "my room", which the others cannot read.
   return name && POSSESSIVE.test(String(input.text ?? '')) ? `${label}. A place that is "my ..." is written "${name}'s ..."` : label;
 }
+
+// Said next to the photo and not only in the prompt: without words the model took a name printed on a product, or a place
+// from the catalog, for the place.
+const NO_WORDS_NOTE =
+  '. The member wrote nothing, so no place was given. Only a label on a storage box that you can read in the photo ("Box 7") names one: ' +
+  'when a KNOWN PLACE ends with that box, use that KNOWN PLACE exactly and ask nothing, else the box name. ' +
+  'Products with their own name printed on them are things, not boxes. No label on a storage box: need_place with box null for what you see, and ask where it is';
 
 function photosLine(images, unreadable, labelled) {
   if (!labelled) return 'PHOTO: attached above';
@@ -475,9 +482,31 @@ const NO_PLACE = new RegExp(
   'iu',
 );
 
+// "Photo 1": the number of the picture written where the place belongs.
+const PHOTO_AS_PLACE = /^(?:photo|picture|foto|bild)\s*\d+(?!\p{L})/iu;
+
+const BOX_WORD = /^(?:box(?:es)?|bin|crate|case|chest|bag|basket|kiste|karton|schachtel|kasten|caja|carton|bo\u00eete|caisse|\u0635\u0646\u062f\u0648\u0642|\u0639\u0644\u0628\u0629|\u0643\u0631\u062a\u0648\u0646\u0629)$/u;
+
+// Words that say what kind of product it is ("Uno card game"), so they do not count as another name.
+const PRODUCT_WORD = /^(?:games?|boardgame|board|cards?|set|puzzle|spiele?|brettspiel|kartenspiel|juegos?|jeux?)$/u;
+
+/**
+ * "Uno" or "Box UNO" as the place of the card game Uno: the name on the product, not a storage box. True when the words
+ * of the place are the words of the things; with a box word ("Christmas box") only when the things have no other words,
+ * so Christmas lights stay in the Christmas box. A number makes it a label ("Box 7").
+ */
+function namesTheThings(place, items) {
+  const all = wordsOf(place);
+  const label = all.filter((w) => !BOX_WORD.test(w));
+  if (label.length === 0 || label.some((w) => /\p{N}/u.test(w)) || !Array.isArray(items) || items.length === 0) return false;
+  const things = items.map((it) => wordsOf(it?.name).filter((w) => !BOX_WORD.test(w)));
+  if (!label.every((w) => things.some((t) => t.includes(w)))) return false;
+  return things.every((t) => t.length > 0 && (label.length < all.length ? t.every((w) => label.includes(w) || PRODUCT_WORD.test(w)) : t.some((w) => label.includes(w))));
+}
+
 function reqPlace(v, where, max) {
   const place = reqString(v, where, max);
-  if (NO_PLACE.test(place.replace(/\s+/g, ' '))) {
+  if (NO_PLACE.test(place.replace(/\s+/g, ' ')) || PHOTO_AS_PLACE.test(place)) {
     throw invalid(`${where} "${oneLine(place, 40)}" is not a place. When MESSAGE gives one for it ("both", "all of it" count), use that, else use need_place and ask where it is`);
   }
   return place;
@@ -544,6 +573,12 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
   if (!isObj(a)) throw invalid(`${where} must be an object`);
   switch (a.type) {
     case 'add_items': {
+      // Photos without words give no place. The number of the photo, or the name printed on the thing itself, is none
+      // either, so the things wait for an answer and the reply (which nearly always asks already) goes out as it is.
+      if (!hasText && hasPhotos && typeof a.place === 'string' && (PHOTO_AS_PLACE.test(a.place.trim()) || namesTheThings(a.place, a.items))) {
+        const photo = cleanPhotoNumber(a.photo, `${where}.photo`);
+        return { type: 'need_place', ...(photo ? { photo } : {}), items: cleanItems(a.items, where) };
+      }
       let place = reqPlace(a.place, `${where}.place`, 120);
       if (typeof a.use_photo !== 'boolean') throw invalid(`${where}.use_photo must be a boolean`);
       // "The Christmas box is in the garage" sometimes comes back as "garage, Christmas box" with nothing in it: the box
@@ -864,6 +899,28 @@ function addedRoom(place, { rows, said }) {
 }
 
 /**
+ * "In the hallway drawer" saved as "hall closet": the model took a place it knows that only sounds like the one the member
+ * said. A note when a part of the new place is one the home uses, one of its words is only the beginning of a word that
+ * was said (or the other way round) and another one was not said at all; else null.
+ */
+function soundsAlike(actions, { rows, said, hasText }) {
+  if (!hasText || !rows) return null;
+  const known = new Set([...rows.values()].flatMap((r) => [normPlace(r.place), ...String(r.place ?? '').split(/[,\u060C]/).map(normPlace)]));
+  for (const a of actions) {
+    const place = a.type === 'add_items' ? a.place : a.type === 'move_item' ? a.new_place : null;
+    for (const part of place ? place.split(/[,\u060C]/) : []) {
+      if (!known.has(normPlace(part))) continue;
+      const words = wordsOf(part).filter((w) => !isCommonWord(w) && !said.includes(w));
+      const alike = words.find((w) => said.some((s) => sameWord(s, w)));
+      if (!alike || words.every((w) => said.some((s) => sameWord(s, w)))) continue;
+      const heard = said.find((s) => sameWord(s, alike));
+      return `MESSAGE says "${oneLine(heard, 40)}", not "${oneLine(part.trim(), 40)}": that is another place. Give the same actions again (a move_item stays a move_item), with the new place written in the words of MESSAGE only, nothing from KNOWN PLACES in it, and say the same place in the reply`;
+    }
+  }
+  return null;
+}
+
+/**
  * The reply is in another language than MESSAGE. Only between the languages that can be told apart here (detectLang):
  * returns a note for the second try, or null. Saved names in another script inside the reply do not count.
  */
@@ -909,6 +966,7 @@ const secondLook = (decision, prepared) =>
   unaskedMove(decision.actions, prepared) ??
   leftBehind(decision.actions, prepared) ??
   savedElsewhere(decision.actions, prepared) ??
+  soundsAlike(decision.actions, prepared) ??
   unclearThing(decision.actions, prepared) ??
   otherLanguage(decision, prepared);
 

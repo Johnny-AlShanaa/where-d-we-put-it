@@ -182,6 +182,12 @@ const AR_BOX_GARAGE = /^((ال)?(كراج|جراج)|garage), (صندوق (ال|�
 //   movePlaces: [{ place, to }] the move_place actions must be exactly these (place compared whole, to like place)
 //   reply / replyNot: regexes the reply must / must not match     replyAny: at least one must match     custom(decision): extra problems
 const CASES = [
+  // A place keeps the words of the member: a saved place that only sounds alike must not slip into it.
+  { label: 'PLACE 1 "hallway drawer" while "hall closet" is saved, two things move', catalog: DEMO, text: 'the spare keys are in the hallway drawer and the drill is in the garage', expect: { moves: { d8: /^hallway,? drawer$/, d6: /^garage$/ }, lang: 'en' } },
+  { label: 'PLACE 2 a new thing in the "hallway drawer" while "hall closet" is saved', catalog: DEMO, text: 'the umbrella is in the hallway drawer', expect: { only: ['add_items'], place: /^hallway,? drawer$/, lang: 'en' } },
+  { label: 'PLACE 3 "kitchen drawer" while "kitchen, jar on the fridge" is saved', catalog: DEMO, text: 'the batteries are in the kitchen drawer', expect: { only: ['add_items'], place: /^kitchen,? drawer$/, lang: 'en' } },
+  { label: 'PLACE 4 "Keller" while "basement, red toolbox" is saved', catalog: DEMO, text: 'Die Skier sind im Keller', expect: { only: ['add_items'], place: /^(keller|basement)$/, lang: 'de' } },
+  { label: 'PLACE 5 "top shelf in the pantry" while "garage, top shelf" is saved', catalog: DEMO, text: 'the rice cooker is on the top shelf in the pantry', expect: { only: ['add_items'], place: /^pantry,? top shelf$|^top shelf in the pantry$/, lang: 'en' } },
   { label: 'EN save by text', text: 'I put the bike pump on the second shelf in the garage', expect: { types: ['add_items'], lang: 'en' } },
   { label: 'AR save by text', text: 'حطيت شاحن اللابتوب بالدرج الأول بالمكتب', expect: { types: ['add_items'], lang: 'ar' } },
   { label: 'DE save by text', text: 'Die Nähmaschine steht im Keller unter der Treppe', expect: { types: ['add_items'], lang: 'de' } },
@@ -750,9 +756,20 @@ const CASES = [
 ];
 
 // ---- photos of boxes with a printed label ("BOX 7"): need picture files, so they are optional ------------
-// EVAL_LABEL_PHOTOS=<folder with 7_easy.jpg and 17_tilt.jpg and 16_upsidedown.jpg> (a box with coloured balls and a label with a number,
+// EVAL_LABEL_PHOTOS=<folder with 7_easy.jpg, 17_tilt.jpg, 23_veryfar.jpg and 16_upsidedown.jpg> (a box with coloured balls and a label with a number,
 // a QR code and the text "Scan to ask what's inside"). Without the variable these cases are left out.
 const LABEL_DIR = process.env.EVAL_LABEL_PHOTOS;
+// EVAL_GAME_PHOTOS=<folder with board-games.jpg and bike-pump.jpg> (three closed game boxes with CHESS, RISK and UNO printed on them):
+// the name printed on a product is the thing itself, not the name of a storage box.
+const GAME_DIR = process.env.EVAL_GAME_PHOTOS;
+if (GAME_DIR) {
+  const photo = (file) => ({ data: fs.readFileSync(path.join(GAME_DIR, file)), mime: 'image/jpeg' });
+  CASES.push(
+    { label: 'GAME 1 photo only, three board games: they are the things, the place is asked', catalog: DEMO, text: '', image: photo('board-games.jpg'), expect: { only: ['need_place'], reply: [/\?/] } },
+    { label: 'GAME 2 two photos without words, a pump and three board games: every place is asked', catalog: DEMO, text: '', images: [photo('bike-pump.jpg'), photo('board-games.jpg')], expect: { only: ['need_place'], reply: [/\?/] } },
+    { label: 'GAME 3 three board games and a place in words', catalog: DEMO, text: 'in the living room', image: photo('board-games.jpg'), expect: { only: ['add_items'], usePhoto: true, place: /^living room$/ } },
+  );
+}
 if (LABEL_DIR) {
   const photo = (file) => ({ data: fs.readFileSync(path.join(LABEL_DIR, file)), mime: 'image/jpeg' });
   const exact = (want) => (d) => d.actions.filter((a) => a.type === 'add_items' && a.place !== want).map((a) => `place "${a.place}" is not written exactly "${want}"`);

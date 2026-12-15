@@ -43,6 +43,46 @@ const userText = (params) => params.messages[0].content.at(-1).text;
 
 // ---- what goes into the request ----
 
+test('the number of a photo is never a place: without words the app asks, with words the model answers again', () => {
+  const raw = { lang: 'en', reply: 'I can see a pump. Where is it?', show_photos: [], actions: [{ type: 'add_items', place: 'Photo 1', use_photo: true, photo: 1, items: [{ name: 'pump', description: '', tags: [], seasonal: null, count: null }] }] };
+  const alone = validateDecision(raw, new Set(), { images: [image(1)], photoOnly: true });
+  assert.deepEqual(alone.actions.map((a) => [a.type, a.photo, a.place, a.items[0].name]), [['need_place', 1, undefined, 'pump']]);
+  assert.throws(() => validateDecision(raw, new Set(), { images: [image(1)], hasText: true }), /"Photo 1" is not a place/);
+  const album = { ...raw, actions: [{ ...raw.actions[0], place: 'photo shelf' }] };
+  assert.equal(validateDecision(album, new Set(), { images: [image(1)], hasText: true }).actions[0].place, 'photo shelf');
+});
+
+test('photos without words: the name printed on a thing is not its place, the label of a storage box is', () => {
+  const thing = (name) => ({ name, description: '', tags: [], seasonal: null, count: null });
+  const place = (where, ...names) => {
+    const raw = { lang: 'en', reply: 'Where are they?', show_photos: [], actions: [{ type: 'add_items', place: where, use_photo: true, photo: null, items: names.map(thing) }] };
+    const [a] = validateDecision(raw, new Set(), { images: [image(1)], photoOnly: true }).actions;
+    return a.type === 'need_place' ? 'asks' : a.place;
+  };
+  assert.equal(place('UNO', 'Uno card game'), 'asks');
+  assert.equal(place('Chess', 'chess box'), 'asks');
+  assert.equal(place('Box UNO', 'uno'), 'asks');
+  assert.equal(place('Box CHESS', 'chess game'), 'asks');
+  assert.equal(place('CHESS, RISK, UNO', 'chess', 'Risk', 'Uno'), 'asks');
+  assert.equal(place('Box 7', 'red ball'), 'Box 7');
+  assert.equal(place('Christmas box', 'Christmas lights', 'stockings'), 'Christmas box');
+  assert.equal(place('Christmas box', 'Christmas lights'), 'Christmas box');
+  assert.equal(place('Tools', 'hammer', 'pliers'), 'Tools');
+});
+
+test('photos without words: the model is told next to them that nobody gave a place', async () => {
+  const said = /wrote nothing, so no place was given.*Products with their own name printed on them are things, not boxes/;
+  const sent = async (extra) => {
+    const client = fakeClient(message(NONE));
+    await brainWith(client).think({ ...INPUT, ...extra });
+    return userText(client.calls[0]);
+  };
+  assert.match(await sent({ text: '', images: [image(1)] }), said);
+  assert.match(await sent({ text: '', images: [image(1), image(2)] }), said);
+  assert.doesNotMatch(await sent({ images: [image(1)] }), said); // with words
+  assert.doesNotMatch(await sent({ text: '', images: [] }), said); // without a photo
+});
+
 test('several photos: a label before each image, in arrival order, then the text', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think({ ...INPUT, images: [image(1), image(2), image(3)] });

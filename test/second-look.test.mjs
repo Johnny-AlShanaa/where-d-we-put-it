@@ -314,6 +314,23 @@ test('a room the member did not say is not put in front of the place', async () 
   await once('the glasses are in the garage on the shelf', 'garage, shelf'); // a new place
 });
 
+test('a saved place that only sounds like the one the member said is not used', async () => {
+  const rows = [row('j', 'winter jackets', 'hall closet'), row('k', 'spare keys', 'kitchen, jar on the fridge'), row('t', 'drill', 'basement, red toolbox')];
+  const right = move('k', 'hallway drawer');
+  for (const wrong of ['hall closet', 'hall closet, hallway drawer', 'hall closet, drawer']) {
+    const r = await ask('the spare keys are in the hallway drawer', move('k', wrong), { catalog: rows, second: right });
+    assert.deepEqual([r.asked, r.types], [2, ['move_item']], wrong);
+    assert.match(r.note, /MESSAGE says "hallway", not "hall closet"/);
+  }
+  assert.equal((await ask('the scarf is in the hallway drawer', answer(add('hall closet', thing('scarf'))), { catalog: rows })).asked, 2, 'a new thing');
+  const once = async (text, place, extra) => assert.equal((await ask(text, { ...move('k', place), ...extra }, { catalog: rows })).asked, 1, `${text} -> ${place}`);
+  await once('the spare keys are in the hallway drawer', 'hallway drawer'); // the member's own words
+  await once('the spare keys are in the closet', 'hall closet'); // part of the name of a place that is known
+  await once('the spare keys are in the hall closet', 'hall closet');
+  await once('the spare keys are in the toolbox', 'basement, red toolbox');
+  await once('die Schl\u00fcssel sind im Keller', 'basement', { lang: 'de', reply: 'Erledigt, die Schl\u00fcssel sind im Keller.' }); // another language
+});
+
 test('invisible characters at the end of a reply are removed', () => {
   assert.equal(validateDecision({ ...ASK, reply: 'Already saved. \u00AD\u200B' }, new Set()).reply, 'Already saved.');
 });
