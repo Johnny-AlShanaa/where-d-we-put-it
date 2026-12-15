@@ -563,6 +563,14 @@ export const COPY = {
     es: `Guardé tu foto, pero todavía no puedo leer el formato HEIC. Cuéntame con palabras qué muestra y dónde lo pusiste, por ejemplo: "tijeras, cajón de la cocina". Para enviar una foto normal, elige "Más compatible" en Ajustes, Cámara, Formatos, o envía una captura de pantalla.`,
     fr: `J'ai enregistré ta photo, mais je ne sais pas encore lire le format HEIC. Dis-moi avec des mots ce qu'elle montre et où tu l'as rangé, par exemple : "ciseaux, tiroir de la cuisine". Pour envoyer une photo normale, choisis "Le plus compatible" dans Réglages, Appareil photo, Formats, ou envoie une capture d'écran.`,
   },
+  // The photo arrived and is readable, but nothing in it can be recognised.
+  nothingSeen: {
+    en: "I can't make out what is in this photo. Tell me in words what it is and where you put it, or send a clearer one.",
+    ar: 'لا أستطيع تمييز ما في هذه الصورة. أخبرني بالكلمات ما هو وأين وضعته، أو أرسل صورة أوضح.',
+    de: 'Ich kann auf diesem Foto nichts erkennen. Sag mir in Worten, was es ist und wo du es hingelegt hast, oder schick ein deutlicheres Foto.',
+    es: 'No distingo qué hay en esta foto. Cuéntame con palabras qué es y dónde lo pusiste, o envía una más clara.',
+    fr: "Je n'arrive pas à voir ce qu'il y a sur cette photo. Dis-moi avec des mots ce que c'est et où tu l'as rangé, ou envoie une photo plus nette.",
+  },
   // Every photo of a message was left out. When the message had words too, they were not saved either.
   textNotSaved: {
     en: "Your message wasn't saved either, so please send it all again.",
@@ -1307,7 +1315,13 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   try {
     decision = await deps.brain.think(input);
   } catch (err) {
-    console.error('[agent] brain failed:', err.message);
+    // Only the kind of failure: the message can quote a name or a place.
+    console.error('[agent] brain failed:', err.code || err.name || 'Error', err.status ?? '');
+    if (err.nothingSeen && stored.size > 0) {
+      // The model sees nothing it knows in the photo, twice. The photo is kept for the member's own words.
+      setPending(db, member.id, 'need_place', pendingPayload([], stored, { photo_unreadable: true }), now);
+      return reply(call(COPY.nothingSeen, lang));
+    }
     return reply(call(COPY.tryAgain, lang));
   }
 

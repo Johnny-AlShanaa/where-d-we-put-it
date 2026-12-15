@@ -467,6 +467,22 @@ const NOTHING_SEEN = new RegExp(
   'iu',
 );
 
+// "unknown", "not given", "unbekannt": not a place. Saved like that, the thing is lost and the question is gone.
+const NO_PLACE = new RegExp(
+  '^(?:(?:an? |the )?(?:unknown|unspecified|undefined|unclear)(?: (?:place|location|spot))?|(?:place |location )?(?:not (?:yet )?(?:known|given|said|specified|clear|set)|unknown|missing)|n/?a|none|null|tbd|somewhere|\\?+|-+' +
+    '|(?:ort |platz )?(?:unbekannt(?:er ort)?|unklar|nicht (?:bekannt|angegeben))|irgendwo|(?:lugar )?(?:desconocido|sin especificar)|(?:lieu |endroit )?(?:inconnu|non pr\u00e9cis\u00e9)' +
+    '|(?:\u0645\u0643\u0627\u0646 )?(?:\u063a\u064a\u0631 (?:\u0645\u0639\u0631\u0648\u0641|\u0645\u062d\u062f\u062f)|\u0645\u062c\u0647\u0648\u0644))$',
+  'iu',
+);
+
+function reqPlace(v, where, max) {
+  const place = reqString(v, where, max);
+  if (NO_PLACE.test(place.replace(/\s+/g, ' '))) {
+    throw invalid(`${where} "${oneLine(place, 40)}" is not a place. When MESSAGE gives one for it ("both", "all of it" count), use that, else use need_place and ask where it is`);
+  }
+  return place;
+}
+
 function cleanItems(items, where) {
   if (!Array.isArray(items) || items.length === 0) throw invalid(`${where}.items must be a non-empty array`);
   if (items.length > MAX_ITEMS) {
@@ -477,7 +493,9 @@ function cleanItems(items, where) {
     if (!isObj(it)) throw invalid(`${w} must be an object`);
     const name = reqString(it.name, `${w}.name`, 120);
     if (NOTHING_SEEN.test(name.replace(/\s+/g, ' '))) {
-      throw invalid(`${w}.name "${oneLine(name, 60)}" is not a thing: save only what you clearly recognise. When that is nothing, use none and ask for a clearer photo or for the name`);
+      const err = invalid(`${w}.name "${oneLine(name, 60)}" is not a thing: save only what you clearly recognise. When that is nothing, use none and ask for a clearer photo or for the name`);
+      err.nothingSeen = true; // when the second answer says the same, the app asks for a clearer photo itself
+      throw err;
     }
     if (it.description != null && typeof it.description !== 'string') throw invalid(`${w}.description must be a string`);
     if (it.tags != null && (!Array.isArray(it.tags) || it.tags.some((t) => typeof t !== 'string'))) {
@@ -526,7 +544,7 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
   if (!isObj(a)) throw invalid(`${where} must be an object`);
   switch (a.type) {
     case 'add_items': {
-      let place = reqString(a.place, `${where}.place`, 120);
+      let place = reqPlace(a.place, `${where}.place`, 120);
       if (typeof a.use_photo !== 'boolean') throw invalid(`${where}.use_photo must be a boolean`);
       // "The Christmas box is in the garage" sometimes comes back as "garage, Christmas box" with nothing in it: the box
       // the member named is the item. Any other empty list is an error.
@@ -560,11 +578,11 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
       return {
         type: 'move_item',
         item_id: reqId(a.item_id, `${where}.item_id`, known),
-        new_place: reqString(a.new_place, `${where}.new_place`, 120),
+        new_place: reqPlace(a.new_place, `${where}.new_place`, 120),
       };
     case 'move_place': {
       const from = reqString(a.place, `${where}.place`, 200);
-      const to = reqString(a.new_place, `${where}.new_place`, 120);
+      const to = reqPlace(a.new_place, `${where}.new_place`, 120);
       const exact = knownPlaces.get(normPlace(from));
       if (!exact) throw invalid(`${where}.place "${oneLine(from, 60)}" is not one of the KNOWN PLACES`);
       if (normPlace(to) === normPlace(exact)) throw invalid(`${where}.new_place is the place it is already at`);
@@ -812,6 +830,23 @@ function savedElsewhere(actions, { rows, said, images, hasText }) {
 }
 
 /**
+ * The app asked where several things are ("a pump and three games, where are these?") and the answer ("both are in the
+ * garage") was used for some of them only: the rest would be forgotten, because the question is over. A note that names
+ * what is left, or null. An answer that saves none of them is about something new.
+ */
+function leftBehind(actions, { pending, images, hasText }) {
+  if (!hasText || images.length > 0 || pending?.kind !== 'need_place') return null;
+  const asked = (pending.payload?.items ?? []).filter((p) => isObj(p) && typeof p.name === 'string');
+  const placed = actions.filter((a) => a.type === 'add_items' || a.type === 'need_place').flatMap((a) => a.items);
+  if (asked.length < 2 || placed.length >= asked.length || !actions.some((a) => a.type === 'add_items')) return null;
+  const about = (p) => placed.some((it) => wordsOf(it.name).some((w) => !isCommonWord(w) && wordsOf(p.name).some((x) => sameWord(x, w))));
+  const left = asked.filter((p) => !about(p));
+  if (left.length === 0 || left.length === asked.length) return null;
+  const names = left.slice(0, 6).map((p) => `"${oneLine(p.name, 40)}"${p.photo ? ` (photo ${p.photo})` : ''}`).join(', ');
+  return `PENDING also holds ${names}, and your answer leaves that out. When MESSAGE speaks for everything ("both", "all", one place and nothing else), add_items for it too, with its photo number. When MESSAGE gives no place for it, add a need_place for it and ask`;
+}
+
+/**
  * "On the nightstand" saved as "Tom's room, nightstand": the model put a place it knows in front of the one the member
  * said. A note when the first part of a new place is one the home uses, no word of it was said, and no saved thing (a
  * box) is named like the last part, which would explain it; else null.
@@ -872,6 +907,7 @@ function settle(decision, { pending, images, rows }) {
 /** What a valid answer may have got wrong, as a note for one second try, or null. */
 const secondLook = (decision, prepared) =>
   unaskedMove(decision.actions, prepared) ??
+  leftBehind(decision.actions, prepared) ??
   savedElsewhere(decision.actions, prepared) ??
   unclearThing(decision.actions, prepared) ??
   otherLanguage(decision, prepared);

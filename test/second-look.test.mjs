@@ -325,3 +325,46 @@ test('a photo the app could keep but not read is linked to the one thing its wor
   const both = await settled('the glasses are on the nightstand, the keys in the hall', { ...ASK, reply: 'Saved.', actions: [add('nightstand', thing('glasses')), add('hall', thing('keys'))] }, { pending });
   assert.deepEqual(both.map((a) => a.use_photo), [false, false], 'two places: which one the photo shows is not clear');
 });
+
+// ---- no place, nothing left behind ----
+
+test('"unknown" is not a place, in any wording; a real place with such a word is', () => {
+  const save = (place) => validateDecision(answer(add(place, thing('pump'))), new Set(['c1'])).actions[0].place;
+  for (const place of ['unknown', 'Unknown location', 'not specified', 'location not given', 'n/a', 'null', 'somewhere', '?', 'unbekannt', 'unbekannter Ort', 'irgendwo', 'desconocido', 'inconnu', 'غير معروف']) {
+    assert.throws(() => save(place), (err) => err.code === 'INVALID_OUTPUT' && /is not a place/.test(err.message), place);
+  }
+  for (const place of ['garage', 'shelf of unknown things', 'Nadia', 'none of the drawers, box 2']) assert.equal(save(place), place);
+  assert.throws(() => validateDecision(move('c1', 'unknown'), new Set(['c1'])), { code: 'INVALID_OUTPUT' });
+});
+
+test('"both are in the garage" is for everything that was asked about', async () => {
+  const items = [{ ...thing('pump'), photo: 1 }, { ...thing('Chess'), photo: 2 }, { ...thing('Risk'), photo: 2 }];
+  const pending = { kind: 'need_place', payload: { photoId: null, photos: [1, 2], items } };
+  const games = answer(add('garage', thing('chess box'), thing('risk box')));
+  const all = { ...ASK, reply: 'Saved.', actions: [add('garage', thing('pump')), add('garage', thing('chess'), thing('risk'))] };
+  const r = await ask('both are in the garage', games, { catalog: [], pending, second: all });
+  assert.equal(r.asked, 2);
+  assert.match(r.note, /PENDING also holds "pump" \(photo 1\)/);
+  const once = async (text, first) => assert.equal((await ask(text, first, { catalog: [], pending })).asked, 1, text);
+  await once('both are in the garage', all);
+  await once('the games are in the garage', { ...all, actions: [add('garage', thing('Chess'), thing('Risk')), { type: 'need_place', photo: 1, box: null, items: [thing('pump')] }] });
+  await once('the keys are in the hall', answer(add('hall', thing('keys')))); // something new
+});
+
+test('a photo in which nothing can be recognised: the app asks for words, keeps the photo, and the words are saved with it', async () => {
+  const w = await makeWorld();
+  try {
+    const A = '+10000000001';
+    w.deps.brain = { think: async () => { throw Object.assign(new Error('actions[0].items[0].name "unidentified item" is not a thing'), { code: 'INVALID_OUTPUT', nothingSeen: true }); } };
+    const r = await w.send(A, 'office shelf', w.photo());
+    assert.match(r.parts[0].value, /^I can't make out what is in this photo/);
+    w.deps.brain = { think: async (input) => {
+      assert.equal(input.pending.payload.photo_unreadable, true);
+      return decision({ reply: 'Saved.', actions: [{ type: 'add_items', place: 'office shelf', use_photo: true, items: [{ name: 'stapler' }] }] });
+    } };
+    await w.send(A, 'the stapler, office shelf');
+    assert.ok(w.db.prepare('SELECT * FROM items').all()[0].photo_id, 'linked to the photo that was sent first');
+  } finally {
+    await w.cleanup();
+  }
+});
