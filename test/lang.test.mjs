@@ -115,6 +115,7 @@ const OTHER_ARGS = {
   listSavedBy: ['Anna', '12 Dec 2026'],
   listPhotosOmitted: [3],
   listFooterProof: ['abc123', '131.0.0.0', '4.2'],
+  undone: ['Moved tent from attic to garage'],
   extraPhotos: [6],
   photosUnreadable: [[2, 5]],
 };

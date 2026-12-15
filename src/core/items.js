@@ -6,7 +6,7 @@ import { memberNames } from './homes.js';
 import { seal } from './crypto.js';
 
 export const PENDING_TTL_MS = 30 * 60 * 1000;
-export const MAX_ITEMS_PER_ADD = 30;
+export const MAX_ITEMS_PER_ADD = 40; // the same number the brain allows in one add_items; more is refused, never cut
 export const CATALOG_LIMIT = 500;
 
 const idOf = (x) => (x && typeof x === 'object' ? x.id : x);
@@ -276,7 +276,8 @@ export function undoLast(db, { home, member, now = Date.now() }) {
 const list = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');
 
 /**
- * Save new items, all at one place (and all with the same photo, if any).
+ * Save new items, all at one place (and all with the same photo, if any). More than MAX_ITEMS_PER_ADD items
+ * are refused as a whole (an empty result), never cut.
  * `undo`: pass an undoGroup() to batch several changes into one undo step; without it every call
  * records its own undo step.
  * @returns {{items: object[], summary: string}} items is empty when nothing valid was given
@@ -285,7 +286,9 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
   const homeId = idOf(home);
   const memberId = idOf(member);
   const where = text(place, 200);
-  const clean = (Array.isArray(items) ? items : []).map(cleanItem).filter(Boolean).slice(0, MAX_ITEMS_PER_ADD);
+  const given = Array.isArray(items) ? items : [];
+  if (given.length > MAX_ITEMS_PER_ADD) return { items: [], summary: '' }; // refused whole: a cut list would make the reply claim more than was saved
+  const clean = given.map(cleanItem).filter(Boolean);
   if (!where || clean.length === 0) return { items: [], summary: '' };
 
   return transaction(db, () => {
@@ -330,6 +333,54 @@ export function moveItem(db, { home, member, itemId, newPlace, undo = null, now 
     const summary = `Moved ${before.name} from ${before.place} to ${place}`;
     track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_place', item_id: itemId, place: before.place }], summary);
     return getItem(db, homeId, itemId);
+  });
+}
+
+const normPlace = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** "garage, Christmas box" -> { head: 'garage', last: 'Christmas box' }. The comma may be the Arabic one. */
+function splitPlace(place) {
+  const cut = Math.max(place.lastIndexOf(','), place.lastIndexOf('\u060C'));
+  return cut < 0 ? { head: '', last: place.trim() } : { head: place.slice(0, cut).trim(), last: place.slice(cut + 1).trim() };
+}
+
+/**
+ * Move EVERY live item of the home whose place is `place` (compared trimmed, whitespace collapsed, letter case
+ * ignored) to `newPlace`: one transaction, one history row per item, one undo step, no limit on the count (it reads
+ * the database, not the catalog the model saw). Used for a box ("garage, Christmas box" to "attic, Christmas box")
+ * and for any other place ("garage, top shelf" to "attic"); items already at the new place stay, the rest merge in.
+ * When both places end in the same last part (the box name) and a saved item is named like it and sits at the old
+ * place without that last part ("garage"), that item (the box itself) moves along to the new place without it ("attic").
+ * @returns {{moved: number, contents: number, boxItems: number, summary: string}} moved is 0 when nothing was there
+ */
+export function movePlace(db, { home, member, place, newPlace, undo = null, now = Date.now() }) {
+  const homeId = idOf(home);
+  const memberId = idOf(member);
+  const from = text(place, 200);
+  const to = text(newPlace, 200);
+  const none = { moved: 0, contents: 0, boxItems: 0, summary: '' };
+  if (!from || !to || normPlace(from) === normPlace(to)) return none;
+  return transaction(db, () => {
+    const rows = db
+      .prepare('SELECT * FROM items WHERE home_id = ? AND deleted_at IS NULL ORDER BY rowid')
+      .all(homeId)
+      .map(rowToItem);
+    const inside = rows.filter((r) => normPlace(r.place) === normPlace(from));
+    if (inside.length === 0) return none;
+    const a = splitPlace(from);
+    const b = splitPlace(to);
+    const isBox = Boolean(a.head && b.head) && normPlace(a.last) === normPlace(b.last);
+    const boxItems = isBox ? rows.filter((r) => normPlace(r.name) === normPlace(a.last) && normPlace(r.place) === normPlace(a.head)) : [];
+    const ops = [];
+    for (const [r, target] of [...inside.map((r) => [r, to]), ...boxItems.map((r) => [r, b.head])]) {
+      const before = setPlace(db, homeId, r.id, target, memberId, now);
+      if (before) ops.push({ op: 'set_place', item_id: r.id, place: before.place });
+    }
+    const n = inside.length;
+    const things = `${n} ${n === 1 ? 'thing' : 'things'}`;
+    const summary = isBox ? `Moved ${a.last} (${things}) from ${a.head} to ${b.head}` : `Moved ${things} from ${from} to ${to}`;
+    track(db, { home: homeId, member: memberId, undo, now }, ops, summary);
+    return { moved: ops.length, contents: n, boxItems: boxItems.length, summary };
   });
 }
 

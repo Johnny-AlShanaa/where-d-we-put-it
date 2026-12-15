@@ -84,7 +84,7 @@ test('SEED has about eight items and a few places in two languages', () => {
 test('the seed is not an action: undo has nothing to revert', async () => {
   const w = sandboxWorld();
   w.brain.next = decision({ reply: 'ok', actions: [{ type: 'undo' }] });
-  const out = await w.sandbox.reply({ text: 'undo', session: S1 });
+  const out = await w.sandbox.reply({ text: 'oops, take that back', session: S1 }); // a free wording goes to the brain
   assert.match(out.reply, /nothing to undo/i);
   assert.equal(w.count('items'), 8);
   assert.equal(w.count('undo_log'), 0);

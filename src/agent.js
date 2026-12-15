@@ -35,6 +35,7 @@ import {
   insertPhoto,
   lastAction,
   moveItem,
+  movePlace,
   photosForItems,
   places,
   renameItem,
@@ -416,6 +417,13 @@ export const COPY = {
     es: 'No hay nada que deshacer.',
     fr: "Il n'y a rien à annuler.",
   },
+  undone: {
+    en: (what) => `Undone: ${what}.`,
+    ar: (what) => `تم التراجع: ${what}.`,
+    de: (what) => `Rückgängig gemacht: ${what}.`,
+    es: (what) => `Deshecho: ${what}.`,
+    fr: (what) => `Annulé : ${what}.`,
+  },
   notFound: {
     en: "I couldn't find that item. Please say it again with the item's name.",
     ar: 'لم أجد ذلك الغرض. أعد المحاولة مع ذكر اسمه.',
@@ -522,6 +530,27 @@ export function isYes(text) {
   const w = words(text);
   if (w.length === 0 || w.length > 6 || !YES_WORDS.has(w[0])) return false;
   return w.slice(1).every((x) => YES_WORDS.has(x) || YES_FILLER.has(x));
+}
+
+// "undo" alone: the word, its common forms in the five languages, and at most a polite word. The language of the
+// phrase is the language of the reply. Any other wording of an undo ("oops, take that back") goes to the brain.
+const UNDO_PHRASES = new Map(
+  Object.entries({
+    en: ['undo', 'undo that', 'undo it', 'undo this'],
+    de: ['rückgängig', 'rueckgaengig', 'mach das rückgängig', 'mach es rückgängig', 'mach rückgängig', 'rückgängig machen'],
+    es: ['deshacer', 'deshacer eso', 'deshazlo', 'deshaz eso'],
+    fr: ['annuler', 'annule', 'annuler ça', 'annule ça', 'annuler cela'],
+    ar: ['تراجع', 'تراجع عن ذلك', 'تراجع عن هذا', 'تراجع عن ذلك الان'],
+  }).flatMap(([lang, list]) => list.map((phrase) => [words(phrase).join(' '), lang])),
+);
+const UNDO_POLITE = new Set(['please', 'pls', 'bitte', 'por', 'favor', "s'il", 'vous', 'te', 'plait', 'plaît', 'من', 'فضلك', 'لو', 'سمحت']);
+
+/** The language of an "undo" message when the whole message is just that word (with punctuation, "please", "bitte"), else null. */
+export function undoCommandLang(text) {
+  const w = words(text);
+  if (w.length === 0 || w.length > 8) return null;
+  const rest = w.filter((x) => !UNDO_POLITE.has(x)).join(' ');
+  return UNDO_PHRASES.get(rest) ?? null;
 }
 
 /** A no in many languages: it starts with a no word ("no", "nein danke", "لا"). */
@@ -841,6 +870,13 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     return joinReply(requestJoin(db, { member, code: joinCode, hint, chatId: msg.chatId, now }), lang);
   }
 
+  // "undo" alone is run here, before the model, so it can never come back as a move (see undoCommandLang).
+  const undoLang = mediaParts.length === 0 ? undoCommandLang(text) : null;
+  if (undoLang) {
+    const undone = undoLast(db, { home: home.id, member: member.id, now });
+    return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200)) : call(COPY.nothingToUndo, undoLang));
+  }
+
   const candidates = mediaParts.filter(isImagePart);
   if (HELP_RE.test(text) || (!text && candidates.length === 0)) {
     return reply(call(COPY.help, lang, home.invite_code));
@@ -1114,7 +1150,10 @@ function withWelcomeLine(answer, code, lang, line) {
  * @returns {{applied: number, failure: string | null, askForget: boolean, storedPhotos: Set<string>}}
  */
 function runActions(db, { decision, home, member, photos, now }) {
-  const actions = Array.isArray(decision?.actions) ? decision.actions.slice(0, MAX_ACTIONS) : [];
+  const actions = Array.isArray(decision?.actions) ? decision.actions : [];
+  // Never cut a list: the reply was written for all of it and would claim more than was done. The caller's
+  // transaction is rolled back and the member gets the "try again" reply.
+  if (actions.length > MAX_ACTIONS) throw new Error(`a decision holds at most ${MAX_ACTIONS} actions, got ${actions.length}`);
   const undo = undoGroup();
   const ctx = { db, home: home.id, member: member.id, undo, now };
   const out = { applied: 0, failure: null, askForget: false, storedPhotos: new Set() };
@@ -1152,6 +1191,12 @@ function runActions(db, { decision, home, member, photos, now }) {
       case 'move_item':
         step(out, moveItem(db, { ...ctx, itemId: action.item_id, newPlace: action.new_place }));
         break;
+      case 'move_place': {
+        const result = movePlace(db, { ...ctx, place: action.place, newPlace: action.new_place });
+        if (result.moved > 0) out.applied++;
+        else out.failure ??= 'notFound';
+        break;
+      }
       case 'rename_item':
         step(out, renameItem(db, { ...ctx, itemId: action.item_id, newName: action.new_name }));
         break;

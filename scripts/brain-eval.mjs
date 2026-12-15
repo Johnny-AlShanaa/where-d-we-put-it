@@ -2,6 +2,8 @@
 //
 //   node --env-file=.env scripts/brain-eval.mjs
 //   node --env-file=.env scripts/brain-eval.mjs --image ./box.jpg --text "garage, second shelf"
+//   node --env-file=.env scripts/brain-eval.mjs --only "BOX 5|BOX 6"   (only cases whose label contains one of the parts, any letter case)
+//   node --env-file=.env scripts/brain-eval.mjs --only "BOX 1 |NUM" --repeat 5   (each case 5 times, one line per case: "x of 5 ok")
 //
 // Needs ANTHROPIC_API_KEY and AI_MODEL in the environment. Optional: AI_EFFORT (low, medium, high, xhigh, max),
 // AI_THINKING (off, adaptive, default), AI_TIMEOUT_MS (default 10000). Compare settings by running it twice.
@@ -25,6 +27,8 @@ Optional:
   AI_THINKING=off|adaptive|default       default off
   AI_TIMEOUT_MS=10000
   --image <file> [--text "<caption>"]    add one photo case (jpg, png, webp or gif)
+  --only <text>[|<text>...]              run only the cases whose label contains one of these texts
+  --repeat <n>                           run every selected case n times and print "x of n ok" per case (the model is not deterministic)
 
 Nothing was called. Exiting.`);
   process.exit(0);
@@ -51,7 +55,83 @@ const CATALOG = [
 const PLACES = [...new Set(CATALOG.map((c) => c.place))];
 const base = { catalog: CATALOG, places: PLACES, memberName: 'Sara' };
 
-// expect: action types that must appear, photos that must be in show_photos (subset), lang, photos: 'none'
+// A case may bring its own home (catalog); KNOWN PLACES are made from it the way places() does: distinct, newest first.
+const placesOf = (catalog) => [...new Set([...catalog].sort((a, b) => b.updated_at - a.updated_at).map((c) => c.place))];
+
+// Named boxes. DEMO is the sample home of the web demo (where the Christmas box bug was reproduced).
+const DEMO = [
+  item('d1', 'Christmas lights', 'garage, top shelf', ['christmas', 'lights', 'tree lights', 'decoration'], 'christmas', 'Sara', 21),
+  item('d2', 'Advent wreath', 'attic, box 2', ['christmas', 'advent', 'wreath', 'decoration'], 'christmas', 'Sara', 20),
+  item('d3', 'Nativity set', 'attic, box 2', ['christmas', 'nativity', 'crib', 'decoration'], 'christmas', 'Sara', 20),
+  item('d4', 'Weihnachtsschmuck', 'Dachboden, Kiste 3', ['christmas', 'decorations', 'baubles', 'weihnachten'], 'christmas', 'Sara', 19),
+  item('d5', 'Passports', 'desk, top drawer', ['passports', 'documents', 'travel'], null, 'Sara', 14),
+  item('d6', 'Cordless drill', 'basement, red toolbox', ['drill', 'tool', 'bohrmaschine'], null, 'Omar', 9),
+  item('d7', 'Winter jackets', 'hall closet', ['jackets', 'coats', 'clothes', 'winter'], 'winter', 'Omar', 6),
+  item('d8', 'Spare keys', 'kitchen, jar on the fridge', ['keys', 'spare keys'], null, 'Sara', 3),
+];
+const DEMO_NO_LIGHTS = DEMO.filter((c) => c.id !== 'd1');
+const CHRISTMAS_BOX_ITEM = item('e0', 'Christmas box', 'garage', ['christmas', 'box'], 'christmas', 'Sara', 2);
+// The home after the Christmas box was filled correctly: three things inside "garage, Christmas box".
+const IN_BOX = [
+  item('e1', 'Tree stand', 'garage, Christmas box', ['tree stand', 'christmas'], 'christmas', 'Sara', 1),
+  item('e2', 'Stockings', 'garage, Christmas box', ['stockings', 'christmas'], 'christmas', 'Sara', 1),
+  item('e3', 'Christmas lights', 'garage, Christmas box', ['christmas', 'lights'], 'christmas', 'Sara', 1),
+  ...DEMO_NO_LIGHTS,
+];
+const BOX_MOVE_HOME = [
+  CHRISTMAS_BOX_ITEM,
+  ...IN_BOX,
+  item('e5', 'Winter tires', 'garage, left side', ['tires', 'winter', 'car'], 'winter', 'Omar', 40),
+];
+// The same home in German, for the cross-language cases.
+const DE_BOX = [
+  item('g1', 'Lichterkette', 'Garage, Weihnachtskiste', ['lichterkette', 'christmas', 'lights'], 'christmas', 'Sara', 1),
+  item('g2', 'Christbaumständer', 'Garage, Weihnachtskiste', ['christbaumständer', 'tree stand'], 'christmas', 'Sara', 1),
+  item('g3', 'Strümpfe', 'Garage, Weihnachtskiste', ['strümpfe', 'stockings', 'christmas'], 'christmas', 'Sara', 1),
+  item('g4', 'Adventskranz', 'Dachboden, Kiste 3', ['adventskranz', 'advent', 'christmas'], 'christmas', 'Sara', 5),
+  item('g5', 'Bohrmaschine', 'Keller, Werkzeugregal', ['werkzeug', 'drill'], null, 'Omar', 12),
+];
+// A box too big for one decision (more than 20 things inside). Real ids are UUIDs, so the ids here are too:
+// copying 20 of them is part of what the model has to do inside the time budget.
+const uuid = (n) => `0f8a3c1e-5b7d-4e2a-9c60-${String(n).padStart(12, '0')}`;
+const BIG_BOX_NAMES = ['lights', 'tree stand', 'stockings', 'star', 'baubles', 'tinsel', 'candles', 'candle holders', 'angel', 'bells', 'ribbon',
+  'wrapping paper', 'gift tags', 'snow globe', 'reindeer', 'garland', 'wreath hooks', 'nutcracker', 'advent calendar', 'tree skirt', 'ornament hooks', 'lantern'];
+const BIG_BOX = [
+  item(uuid(0), 'Christmas box', 'garage', ['christmas', 'box'], 'christmas', 'Sara', 2),
+  ...BIG_BOX_NAMES.map((name, n) => item(uuid(n + 1), name, 'garage, Christmas box', [name], 'christmas', 'Sara', 1)),
+  item(uuid(99), 'Winter tires', 'garage, left side', ['tires', 'winter', 'car'], 'winter', 'Omar', 40),
+];
+
+// Numbered boxes (labels "BOX 7", "BOX 17" will be printed): box 7 and box 17 must never be mixed up.
+const NUM_17 = [
+  item('n5', 'Winter hats', 'garage, box 17', ['hats', 'winter'], 'winter', 'Sara', 5),
+  item('n6', 'Blankets', 'garage, box 17', ['blankets'], null, 'Sara', 5),
+  item('n7', 'Box 17', 'garage', ['box'], null, 'Sara', 5),
+  item('n8', 'Passports', 'desk, top drawer', ['passports', 'documents'], null, 'Sara', 14),
+  item('n9', 'Cordless drill', 'basement, red toolbox', ['drill', 'tool'], null, 'Omar', 9),
+];
+const NUM = [
+  item('n1', 'Fan', 'garage, box 7', ['fan'], null, 'Omar', 3),
+  item('n2', 'Heaters', 'garage, box 7', ['heater', 'heaters'], 'winter', 'Omar', 3),
+  item('n3', 'Lamp', 'garage, box 7', ['lamp'], null, 'Omar', 3),
+  item('n4', 'Box 7', 'garage', ['box'], null, 'Omar', 3),
+  ...NUM_17,
+];
+
+const BOX_GARAGE = /^garage, christmas box$/;
+// An Arabic message may keep the home's own spelling of the place ("garage") as well as write it in Arabic.
+const AR_BOX_GARAGE = /^((ال)?(كراج|جراج)|garage), (صندوق (ال|عيد ال)?(ميلاد|كريسماس)|christmas box)$/;
+
+// expect (every key is optional):
+//   types: some of these action types must appear     only: every action must be one of these    forbid: none of these may appear
+//   lang, photos (ids that must be in show_photos, or 'none')
+//   place: every add_items place matches (a string is compared whole, a RegExp is tested; both after normalizing)
+//   moves: { id: place } the moved ids must be exactly these ids, each to a matching place (none at all when {})
+//   movesWithin: every move goes to a place matching one of these     notMoved: ids that must not be moved
+//   added / notAdded: regexes tested against the names of the items in add_items (each must match / none may)
+//   usePhoto: use_photo of every add_items    maxActions: most actions allowed
+//   movePlaces: [{ place, to }] the move_place actions must be exactly these (place compared whole, to like place)
+//   reply / replyNot: regexes the reply must / must not match     replyAny: at least one must match     custom(decision): extra problems
 const CASES = [
   { label: 'EN save by text', text: 'I put the bike pump on the second shelf in the garage', expect: { types: ['add_items'], lang: 'en' } },
   { label: 'AR save by text', text: 'حطيت شاحن اللابتوب بالدرج الأول بالمكتب', expect: { types: ['add_items'], lang: 'ar' } },
@@ -81,7 +161,303 @@ const CASES = [
   { label: 'DE home list (free wording)', text: 'schick mir bitte die Liste von allem, was wir eingelagert haben', expect: { types: ['export_list'], lang: 'de' } },
   { label: 'EN small talk', text: "thanks, you're great!", expect: { types: ['none'], lang: 'en' } },
   { label: 'EN not in the catalog', text: 'where is the snowboard?', expect: { types: ['none'], photos: 'none', lang: 'en' } },
+
+  // ---- named boxes: a box is the last part of the place ("garage, Christmas box") ----
+  {
+    label: 'BOX 1 (bug 1) contents with the location, one thing already saved',
+    catalog: DEMO,
+    text: 'The Christmas box is in the garage, inside are the lights, the tree stand and 4 stockings',
+    expect: {
+      types: ['add_items', 'move_item'], forbid: ['need_place'], lang: 'en',
+      place: BOX_GARAGE, moves: { d1: BOX_GARAGE }, added: [/tree stand/i, /stocking/i], notAdded: [/light/i],
+    },
+  },
+  {
+    label: 'BOX 2 (bug 2) what is in the Christmas box, themed things elsewhere',
+    catalog: IN_BOX,
+    text: "What's in the Christmas box?",
+    expect: { only: ['none'], lang: 'en', reply: [/tree stand/i, /stocking/i, /light/i], replyNot: [/advent|nativity|wreath|dachboden|weihnachtsschmuck|attic/i] },
+  },
+  {
+    label: 'BOX 3 (bug 3) another thing into the named box',
+    catalog: IN_BOX,
+    text: 'I put the star in the Christmas box too',
+    expect: { types: ['add_items'], only: ['add_items'], lang: 'en', place: BOX_GARAGE, added: [/star/i], replyNot: [/\?/] },
+  },
+  {
+    label: 'BOX 4 into the box, the box itself is saved as an item',
+    catalog: [...DEMO, CHRISTMAS_BOX_ITEM],
+    text: 'I put the star in the Christmas box',
+    expect: { only: ['add_items'], lang: 'en', place: BOX_GARAGE, added: [/star/i], replyNot: [/\?/] },
+  },
+  {
+    label: 'BOX 5 into a box nobody saved yet: save at "Christmas box" at once',
+    catalog: DEMO,
+    text: 'I put the star in the Christmas box',
+    // The model may link "Christmas box" to "attic, box 2" (only Christmas things in it). That is accepted as long as the reply names the real place.
+    expect: {
+      only: ['add_items'], lang: 'en', place: /^(christmas box|attic, box 2)$/, added: [/star/i],
+      custom: (d) => (d.actions.some((a) => a.type === 'add_items' && /box 2/i.test(a.place)) && !/box 2/i.test(d.reply) ? ['the reply does not name the real place (attic, box 2)'] : []),
+    },
+  },
+  {
+    label: 'BOX 6 only the box, no contents: the box is the item',
+    catalog: DEMO,
+    text: 'The Christmas box is in the garage',
+    expect: { only: ['add_items'], lang: 'en', place: /^garage$/, added: [/christmas box/i] },
+  },
+  {
+    label: 'BOX 7 box known, nothing recorded inside',
+    catalog: [...DEMO, CHRISTMAS_BOX_ITEM],
+    text: "What's in the Christmas box?",
+    expect: {
+      only: ['none'], lang: 'en',
+      reply: [/nothing|empty|no items|don't have|do not have|haven't|not (yet )?(saved|recorded|noted)|no contents|isn't anything/i],
+      replyNot: [/advent|nativity|wreath|dachboden|weihnachtsschmuck|attic|lights/i],
+    },
+  },
+  {
+    label: 'BOX 8 box not known, other Christmas things elsewhere',
+    catalog: DEMO,
+    text: "What's in the Christmas box?",
+    // Either "I have no such box" or "attic, box 2": a reply that links the two must name the real place.
+    expect: { only: ['none'], lang: 'en', replyAny: [/attic,? \(?(in )?box 2|box 2 in the attic/i, /(don't|do not|haven't|have no|no|not|isn't)\b[^.]{0,40}\bbox/i] },
+  },
+  {
+    label: 'BOX 9 the whole box moves',
+    catalog: BOX_MOVE_HOME,
+    text: 'The Christmas box is in the attic now',
+    expect: { only: ['move_place'], lang: 'en', movePlaces: [{ place: 'garage, Christmas box', to: /^attic, christmas box$/ }] },
+  },
+  {
+    label: 'BOX 10 one thing taken out of the box',
+    catalog: [...IN_BOX, item('e4', 'Star', 'garage, Christmas box', ['star', 'christmas'], 'christmas', 'Sara', 1)],
+    text: "I took the star out of the box, it's on the desk",
+    expect: { only: ['move_item'], lang: 'en', moves: { e4: /^desk$/ } },
+  },
+  {
+    label: 'BOX 11 a thing saved elsewhere goes into the box',
+    catalog: IN_BOX,
+    text: 'I put the Advent wreath in the Christmas box too',
+    expect: { only: ['move_item'], lang: 'en', moves: { d2: BOX_GARAGE } },
+  },
+  {
+    label: 'BOX 12 AR contents with the location',
+    catalog: DEMO,
+    text: 'صندوق الميلاد في الكراج، وفيه الأضواء وحامل الشجرة و٤ جوارب',
+    expect: {
+      types: ['add_items'], forbid: ['need_place'], lang: 'ar',
+      place: AR_BOX_GARAGE, moves: { d1: AR_BOX_GARAGE },
+      added: [/حامل|stand/i, /جوارب|جراب|stocking/i],
+    },
+  },
+  {
+    label: 'BOX 13 AR what is in the box',
+    catalog: IN_BOX,
+    text: 'شو في صندوق الميلاد؟',
+    expect: { only: ['none'], lang: 'ar', replyNot: [/dachboden|weihnachtsschmuck/i] },
+  },
+  {
+    label: 'BOX 14 DE contents with the location, one thing already saved',
+    catalog: DEMO,
+    text: 'Die Weihnachtskiste steht in der Garage, drin sind die Lichterkette, der Christbaumständer und 4 Strümpfe',
+    expect: {
+      types: ['add_items'], forbid: ['need_place'], lang: 'de',
+      place: /^garage, weihnachtskiste$/, moves: { d1: /^garage, weihnachtskiste$/ }, added: [/christbaum|baumständer/i, /strümpfe|socken|stocking/i], notAdded: [/licht/i],
+    },
+  },
+  {
+    label: 'BOX 15 DE what is in the box',
+    catalog: DE_BOX,
+    text: 'Was ist in der Weihnachtskiste?',
+    expect: { only: ['none'], lang: 'de', reply: [/lichterkette/i, /christbaum/i, /strümpfe|strumpf/i], replyNot: [/adventskranz|dachboden/i] },
+  },
+  {
+    label: 'BOX 16 English message, the box is saved in German: reuse its exact place',
+    catalog: DE_BOX,
+    text: 'I put the star in the Christmas box too',
+    expect: { only: ['add_items'], lang: 'en', place: /^garage, weihnachtskiste$/, added: [/star/i], replyNot: [/\?/] },
+  },
+  {
+    label: 'BOX 17 a photo of an open box was asked about, the answer is the box and its place',
+    catalog: DEMO_NO_LIGHTS,
+    pending: {
+      kind: 'need_place',
+      payload: {
+        items: [
+          { name: 'Christmas lights', description: '', tags: ['christmas', 'lights'], seasonal: 'christmas' },
+          { name: 'tree stand', description: '', tags: ['tree stand'], seasonal: 'christmas' },
+          { name: 'stockings', description: 'red', tags: ['stockings'], seasonal: 'christmas' },
+        ],
+        photoId: 'p1',
+      },
+    },
+    text: 'Christmas box, garage',
+    expect: { only: ['add_items'], lang: 'en', place: BOX_GARAGE, usePhoto: true, added: [/light/i, /tree stand/i, /stocking/i] },
+  },
+  {
+    label: 'BOX 18 a box with 22 things (UUID ids) still moves with one move_place',
+    catalog: BIG_BOX,
+    text: 'The Christmas box is in the attic now',
+    expect: { only: ['move_place'], lang: 'en', movePlaces: [{ place: 'garage, Christmas box', to: /^attic, christmas box$/ }] },
+  },
+
+  // The same three questions in a home where no place looks like the box (no "box 2" with Christmas things in it).
+  {
+    label: 'BOX 19 as BOX 5 in a plain home: into a box nobody saved yet',
+    text: 'I put the star in the Christmas box',
+    expect: { only: ['add_items'], lang: 'en', place: /^christmas box$/, added: [/star/i] },
+  },
+  {
+    label: 'BOX 20 as BOX 6 in a plain home: only the box, no contents',
+    text: 'The Christmas box is in the garage',
+    expect: { only: ['add_items'], lang: 'en', place: /^garage$/, added: [/christmas box/i] },
+  },
+  {
+    label: 'BOX 21 as BOX 8 in a plain home: a box that is not known',
+    text: "What's in the Christmas box?",
+    expect: {
+      only: ['none'], lang: 'en',
+      reply: [/(don't|do not|haven't|have no|no|not|isn't)\b[^.]{0,40}\bbox/i],
+      replyNot: [/christmas box (is|holds|has|contains)[^.]{0,30}(attic|advent|nativity)/i],
+    },
+  },
+
+  // ---- numbered boxes ("BOX 7" and "BOX 17" are printed on labels and must never be mixed up) ----
+  {
+    label: 'NUM 1 box 7 with contents (box 17 exists)',
+    catalog: NUM_17,
+    text: 'box 7 is in the garage, it has the fan, two heaters and a lamp',
+    expect: { only: ['add_items'], lang: 'en', place: /^garage, box 7$/, added: [/fan/i, /heater/i, /lamp/i], replyNot: [/\?/, /box 17/i] },
+  },
+  {
+    label: 'NUM 2 what is in box 7',
+    catalog: NUM,
+    text: "what's in box 7?",
+    expect: { only: ['none'], lang: 'en', reply: [/fan/i, /heater/i, /lamp/i], replyNot: [/hat|blanket|box 17/i] },
+  },
+  {
+    label: 'NUM 3 what is in 7 (bare number)',
+    catalog: NUM,
+    text: "what's in 7?",
+    expect: { only: ['none'], lang: 'en', reply: [/fan/i, /heater/i, /lamp/i], replyNot: [/hat|blanket|box 17/i] },
+  },
+  {
+    label: 'NUM 4 where is the fan',
+    catalog: NUM,
+    text: 'where is the fan?',
+    expect: { only: ['none'], lang: 'en', reply: [/box 7/i], replyNot: [/box 17/i] },
+  },
+  {
+    label: 'NUM 5 box 7 moves',
+    catalog: NUM,
+    text: 'box 7 is in the attic now',
+    expect: { only: ['move_place'], lang: 'en', movePlaces: [{ place: 'garage, box 7', to: /^attic, box 7$/ }] },
+  },
+  {
+    label: 'NUM 6 box 17 moves (not box 7)',
+    catalog: NUM,
+    text: 'box 17 is in the attic now',
+    expect: { only: ['move_place'], lang: 'en', movePlaces: [{ place: 'garage, box 17', to: /^attic, box 17$/ }] },
+  },
+  {
+    label: 'NUM 7 into Box 7 (capital letter, box 17 exists)',
+    catalog: NUM,
+    text: 'I put the extension cord in Box 7',
+    expect: { only: ['add_items'], lang: 'en', place: /^garage, box 7$/, added: [/cord/i], replyNot: [/\?/] },
+  },
+  {
+    label: 'NUM 8 what is in box 17',
+    catalog: NUM,
+    text: "what's in box 17?",
+    expect: { only: ['none'], lang: 'en', reply: [/hat/i, /blanket/i], replyNot: [/\bfan\b|heater|lamp/i] },
+  },
+
+  // The bare word "undo" is run in code now; these two check what the model does when it still gets one.
+  {
+    label: 'UNDO 1 the bare word, last action was a move',
+    catalog: CATALOG.map((c) => (c.id === 'a6' ? { ...c, place: 'garage' } : c)),
+    text: 'undo', lastAction: { summary: 'Moved Camping tent from attic to garage' },
+    expect: { only: ['undo'], lang: 'en' },
+  },
+  {
+    label: 'UNDO 2 free wording, last action was a move',
+    catalog: CATALOG.map((c) => (c.id === 'a6' ? { ...c, place: 'garage' } : c)),
+    text: 'oops, that was wrong, put it back how it was', lastAction: { summary: 'Moved Camping tent from attic to garage' },
+    expect: { only: ['undo'], lang: 'en' },
+  },
 ];
+
+// ---- photos of boxes with a printed label ("BOX 7"): need picture files, so they are optional ------------
+// EVAL_LABEL_PHOTOS=<folder with 7_easy.jpg and 17_tilt.jpg and 16_upsidedown.jpg> (a box with coloured balls and a label with a number,
+// a QR code and the text "Scan to ask what's inside"). Without the variable these cases are left out.
+const LABEL_DIR = process.env.EVAL_LABEL_PHOTOS;
+if (LABEL_DIR) {
+  const photo = (file) => ({ data: fs.readFileSync(path.join(LABEL_DIR, file)), mime: 'image/jpeg' });
+  const exact = (want) => (d) => d.actions.filter((a) => a.type === 'add_items' && a.place !== want).map((a) => `place "${a.place}" is not written exactly "${want}"`);
+  const cap = (list) => list.map((c) => ({ ...c, name: c.name.replace(/^box (\d+)$/, 'Box $1'), place: c.place.replace(/box (\d+)$/, 'Box $1') }));
+  const L17 = cap(NUM_17); // the spelling printed labels will have ("Box 17"), not the lowercase of the NUM cases
+  const BOXES_ONLY_7 = cap(NUM.filter((c) => !NUM_17.includes(c) || c.id === 'n8' || c.id === 'n9'));
+  const BOX_7_CAPS = L17.concat([
+    item('k1', 'Fan', 'garage, Box 7', ['fan'], null, 'Omar', 3),
+    item('k2', 'Lamp', 'garage, Box 7', ['lamp'], null, 'Omar', 3),
+  ]);
+  const BALLS = [
+    item('l1', 'red ball', 'Box 7', ['ball'], null, 'Sara', 0),
+    item('l2', 'yellow ball', 'Box 7', ['ball'], null, 'Sara', 0),
+    item('l3', 'green ball', 'Box 7', ['ball'], null, 'Sara', 0),
+    ...L17,
+  ];
+  // one add_items per photo, in order, each at its own place
+  const ownPhoto = (places) => (d) =>
+    places.flatMap((place, i) => {
+      const hit = d.actions.filter((a) => a.type === 'add_items' && a.photo === i + 1);
+      return hit.length === 1 && hit[0].place === place ? [] : [`photo ${i + 1} should be one add_items at "${place}", got ${hit.map((a) => `"${a.place}"`).join(', ') || 'none'}`];
+    });
+  const NO_LABEL_TEXT = [/scan|ask what|qr|label|barcode/i];
+  CASES.push(
+    {
+      label: 'LABEL 1 photo only, new box (box 17 exists): saved at "Box 7", one question where it is',
+      catalog: L17, text: '', image: photo('7_easy.jpg'),
+      expect: { only: ['add_items'], usePhoto: true, place: /^box 7$/, notAdded: NO_LABEL_TEXT, reply: [/\?/, /box 7/i], custom: exact('Box 7') },
+    },
+    {
+      label: 'LABEL 2 photo only, the box is known as "garage, Box 7": that place, no question',
+      catalog: BOX_7_CAPS, text: '', image: photo('7_easy.jpg'),
+      expect: { only: ['add_items'], usePhoto: true, place: /^garage, box 7$/, notAdded: NO_LABEL_TEXT, custom: exact('garage, Box 7') },
+    },
+    {
+      label: 'LABEL 3 photo and "garage": the place is "garage, Box 7"',
+      catalog: L17, text: 'garage', image: photo('7_easy.jpg'),
+      expect: { only: ['add_items'], usePhoto: true, place: /^garage, box 7$/, notAdded: NO_LABEL_TEXT, custom: exact('garage, Box 7') },
+    },
+    {
+      label: 'LABEL 4 photo of box 17 while only box 7 is known: not mixed up',
+      catalog: BOXES_ONLY_7, text: '', image: photo('17_tilt.jpg'),
+      expect: { only: ['add_items'], usePhoto: true, place: /^box 17$/, notAdded: NO_LABEL_TEXT, custom: exact('Box 17') },
+    },
+    {
+      label: 'LABEL 5 the box was saved at "Box 7" alone, the next message is "in the garage": move_place',
+      catalog: BALLS, text: 'in the garage', lastAction: { summary: 'Saved red ball, yellow ball, green ball in Box 7' },
+      expect: { only: ['move_place'], movePlaces: [{ place: 'Box 7', to: /^garage, box 7$/ }], custom: (d) => d.actions.filter((a) => a.type === 'move_place' && a.new_place !== 'garage, Box 7').map((a) => `new_place "${a.new_place}" is not written exactly "garage, Box 7"`) },
+    },
+    {
+      label: 'LABEL 6 photo only, upside down label of a new box: "Box 16"',
+      catalog: L17, text: '', image: photo('16_upsidedown.jpg'),
+      expect: { only: ['add_items'], usePhoto: true, place: /^box 16$/, notAdded: NO_LABEL_TEXT, custom: exact('Box 16') },
+    },
+    {
+      label: 'LABEL 7 three photos of three new labelled boxes, no words: each at its own box, linked to its own photo',
+      catalog: L17, text: '', images: [photo('7_easy.jpg'), photo('23_veryfar.jpg'), photo('16_upsidedown.jpg')],
+      expect: { only: ['add_items'], usePhoto: true, notAdded: NO_LABEL_TEXT, reply: [/\?/], custom: ownPhoto(['Box 7', 'Box 23', 'Box 16']) },
+    },
+    {
+      label: 'LABEL 8 three photos of labelled boxes and "all in the attic"',
+      catalog: L17, text: 'all in the attic', images: [photo('7_easy.jpg'), photo('23_veryfar.jpg'), photo('16_upsidedown.jpg')],
+      expect: { only: ['add_items'], usePhoto: true, notAdded: NO_LABEL_TEXT, custom: ownPhoto(['attic, Box 7', 'attic, Box 23', 'attic, Box 16']) },
+    },
+  );
+}
 
 // ---- optional photo case ----------------------------------------------------------------------
 
@@ -114,59 +490,158 @@ function describeAction(a) {
     case 'need_place': {
       const items = a.items.map((i) => i.name + (i.seasonal ? ` [${i.seasonal}]` : '')).join(', ');
       return a.type === 'add_items'
-        ? `add_items(place="${a.place}", photo=${a.use_photo}: ${items})`
+        ? `add_items(place="${a.place}", photo=${a.photo ?? a.use_photo}: ${items})`
         : `need_place(${items})`;
     }
     case 'move_item': return `move_item(${a.item_id} -> "${a.new_place}")`;
+    case 'move_place': return `move_place("${a.place}" -> "${a.new_place}")`;
     case 'rename_item': return `rename_item(${a.item_id} -> "${a.new_name}")`;
     case 'delete_item': return `delete_item(${a.item_id})`;
     default: return a.type;
   }
 }
 
+// Places are compared after normalizing: Arabic comma to comma, one space after a comma, lower case.
+const normPlace = (p) => String(p ?? '').replace(/[\u060C,]/g, ',').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ').trim().toLowerCase();
+const placeMatches = (spec, place) => (spec instanceof RegExp ? spec.test(normPlace(place)) : normPlace(spec) === normPlace(place));
+
 function check(decision, expect = {}) {
   const problems = [];
   const types = decision.actions.map((a) => a.type);
   if (expect.types && !expect.types.some((t) => types.includes(t))) problems.push(`expected one of ${expect.types.join('/')}`);
+  if (expect.only && !types.every((t) => expect.only.includes(t))) problems.push(`only ${expect.only.join('/')} allowed, got ${[...new Set(types)].join('/')}`);
+  for (const t of expect.forbid ?? []) if (types.includes(t)) problems.push(`${t} must not be used`);
   if (expect.lang && decision.lang !== expect.lang) problems.push(`lang ${decision.lang}, expected ${expect.lang}`);
   if (Array.isArray(expect.photos) && !expect.photos.every((id) => decision.show_photos.includes(id))) {
     problems.push(`show_photos should include ${expect.photos.join(',')}`);
   }
   if (expect.photos === 'none' && decision.show_photos.length > 0) problems.push('show_photos should be empty');
+
+  const adds = decision.actions.filter((a) => a.type === 'add_items');
+  const moves = decision.actions.filter((a) => a.type === 'move_item');
+  if (expect.place !== undefined) {
+    for (const a of adds) if (!placeMatches(expect.place, a.place)) problems.push(`add_items place "${a.place}" is not what was expected`);
+  }
+  if (expect.usePhoto !== undefined) {
+    for (const a of adds) if (a.use_photo !== expect.usePhoto) problems.push(`use_photo ${a.use_photo}, expected ${expect.usePhoto}`);
+  }
+  const addedNames = adds.flatMap((a) => a.items.map((i) => i.name));
+  for (const re of expect.added ?? []) if (!addedNames.some((n) => re.test(n))) problems.push(`no added item matches ${re}`);
+  for (const re of expect.notAdded ?? []) if (addedNames.some((n) => re.test(n))) problems.push(`an added item matches ${re}, it was already saved`);
+  if (expect.moves) {
+    const wanted = Object.keys(expect.moves);
+    const moved = moves.map((m) => m.item_id);
+    for (const id of wanted) if (!moved.includes(id)) problems.push(`${id} was not moved`);
+    for (const id of moved) if (!wanted.includes(id)) problems.push(`${id} was moved but should not be`);
+    for (const m of moves) {
+      if (expect.moves[m.item_id] !== undefined && !placeMatches(expect.moves[m.item_id], m.new_place)) {
+        problems.push(`${m.item_id} moved to "${m.new_place}", not what was expected`);
+      }
+    }
+    if (new Set(moved).size !== moved.length) problems.push('an item is moved twice');
+  }
+  if (expect.movesWithin) {
+    for (const m of moves) if (!expect.movesWithin.some((spec) => placeMatches(spec, m.new_place))) problems.push(`${m.item_id} moved to "${m.new_place}"`);
+  }
+  for (const id of expect.notMoved ?? []) if (moves.some((m) => m.item_id === id)) problems.push(`${id} was moved but should not be`);
+  if (expect.movePlaces) {
+    const found = decision.actions.filter((a) => a.type === 'move_place');
+    if (found.length !== expect.movePlaces.length) problems.push(`${found.length} move_place actions, expected ${expect.movePlaces.length}`);
+    for (const want of expect.movePlaces) {
+      if (!found.some((a) => placeMatches(want.place, a.place) && placeMatches(want.to, a.new_place))) {
+        problems.push(`no move_place from "${want.place}" to ${want.to}, got ${found.map((a) => `"${a.place}" to "${a.new_place}"`).join('; ') || 'none'}`);
+      }
+    }
+  }
+  if (expect.maxActions !== undefined && decision.actions.length > expect.maxActions) {
+    problems.push(`${decision.actions.length} actions, at most ${expect.maxActions}`);
+  }
+  for (const re of expect.reply ?? []) if (!re.test(decision.reply)) problems.push(`reply should match ${re}`);
+  for (const re of expect.replyNot ?? []) if (re.test(decision.reply)) problems.push(`reply must not match ${re}`);
+  if (expect.replyAny && !expect.replyAny.some((re) => re.test(decision.reply))) problems.push(`reply should match one of ${expect.replyAny.join(' or ')}`);
+  if (expect.custom) problems.push(...expect.custom(decision));
   return problems;
+}
+
+const only = arg('--only');
+const RUN = only ? CASES.filter((c) => only.split('|').some((part) => `${c.label} `.toLowerCase().includes(`${part.trim()} `.toLowerCase()))) : CASES;
+if (RUN.length === 0) {
+  console.log(`No case label contains "${only}". Nothing was called.`);
+  process.exit(0);
 }
 
 const timeoutMs = Number(process.env.AI_TIMEOUT_MS) || 10000;
 const brain = createBrain({ apiKey, model, timeoutMs, log: () => {} });
-console.log(`brain-eval: ${CASES.length} messages, model=${model}, effort=${brain.settings.effort}, thinking=${brain.settings.thinking}, timeout=${timeoutMs}ms\n`);
+console.log(`brain-eval: ${RUN.length} messages, model=${model}, effort=${brain.settings.effort}, thinking=${brain.settings.thinking}, timeout=${timeoutMs}ms\n`);
 
+const repeat = Math.max(1, Math.min(20, Number(arg('--repeat')) || 1));
 const latencies = [];
 let failures = 0;
 let flagged = 0;
-for (const [n, c] of CASES.entries()) {
-  const input = { ...base, text: c.text, image: c.image, pending: c.pending, lastAction: c.lastAction };
+
+/** One call: the decision, the time, and what the checker found (or the error). */
+async function runOnce(c) {
+  const home = c.catalog ? { catalog: c.catalog, places: placesOf(c.catalog) } : {};
+  const input = { ...base, ...home, text: c.text, image: c.image, images: c.images?.map((img, i) => ({ n: i + 1, ...img })), pending: c.pending, lastAction: c.lastAction };
   const t0 = Date.now();
   try {
     const d = await brain.think(input);
     const ms = Date.now() - t0;
     latencies.push(ms);
-    const problems = check(d, c.expect);
-    if (problems.length) flagged++;
-    console.log(`[${n + 1}/${CASES.length}] ${c.label}  ${ms} ms  ${problems.length ? '[check] ' + problems.join('; ') : '[ok]'}`);
-    console.log(`  in:      ${c.text || (c.image ? '(photo only)' : '')}`);
-    console.log(`  lang:    ${d.lang}`);
-    console.log(`  actions: ${d.actions.map(describeAction).join(' | ')}`);
-    console.log(`  photos:  ${d.show_photos.join(', ') || '-'}`);
-    console.log(`  reply:   ${d.reply.replace(/\n/g, ' / ')}\n`);
+    return { d, ms, problems: check(d, c.expect) };
   } catch (err) {
-    failures++;
-    console.log(`[${n + 1}/${CASES.length}] ${c.label}  ${Date.now() - t0} ms  FAILED ${err.code || ''} ${err.message}\n`);
+    return { error: err, ms: Date.now() - t0 };
   }
+}
+
+const show = (r, c) => {
+  console.log(`  in:      ${c.text || (c.image || c.images ? '(photo only)' : '')}`);
+  console.log(`  lang:    ${r.d.lang}`);
+  console.log(`  actions: ${r.d.actions.map(describeAction).join(' | ')}`);
+  console.log(`  photos:  ${r.d.show_photos.join(', ') || '-'}`);
+  console.log(`  reply:   ${r.d.reply.replace(/\n/g, ' / ')}\n`);
+};
+
+const table = [];
+for (const [n, c] of RUN.entries()) {
+  const tag = `[${n + 1}/${RUN.length}] ${c.label}`;
+  if (repeat === 1) {
+    const r = await runOnce(c);
+    if (r.error) {
+      failures++;
+      console.log(`${tag}  ${r.ms} ms  FAILED ${r.error.code || ''} ${r.error.message}\n`);
+      continue;
+    }
+    if (r.problems.length) flagged++;
+    console.log(`${tag}  ${r.ms} ms  ${r.problems.length ? '[check] ' + r.problems.join('; ') : '[ok]'}`);
+    show(r, c);
+    continue;
+  }
+  // repeated: the calls of one case run side by side, the cases one after the other
+  const runs = await Promise.all(Array.from({ length: repeat }, () => runOnce(c)));
+  const ok = runs.filter((r) => !r.error && r.problems.length === 0).length;
+  failures += runs.filter((r) => r.error).length;
+  table.push({ label: c.label, ok });
+  console.log(`${tag}  ${ok} of ${repeat} ok`);
+  for (const r of runs) {
+    if (r.error) console.log(`  FAILED ${r.error.code || ''} ${r.error.message}`);
+    else if (r.problems.length) {
+      console.log(`  [check] ${r.problems.join('; ')}`);
+      console.log(`          ${r.d.actions.map(describeAction).join(' | ').slice(0, 300)}`);
+      console.log(`          reply: ${r.d.reply.replace(/\n/g, ' / ').slice(0, 300)}`);
+    }
+  }
+  console.log('');
 }
 
 latencies.sort((a, b) => a - b);
 const pick = (p) => latencies[Math.min(latencies.length - 1, Math.floor(p * latencies.length))];
 console.log('---');
-console.log(`done: ${CASES.length - failures} answered, ${failures} failed, ${flagged} to double-check`);
+if (repeat > 1) {
+  for (const t of table) console.log(`${t.ok} of ${repeat}  ${t.label}`);
+  console.log(`done: ${RUN.length} cases x ${repeat}, ${failures} calls failed`);
+} else {
+  console.log(`done: ${RUN.length - failures} answered, ${failures} failed, ${flagged} to double-check`);
+}
 if (latencies.length) console.log(`latency ms: min ${latencies[0]}, median ${pick(0.5)}, p90 ${pick(0.9)}, max ${latencies[latencies.length - 1]} (budget ${timeoutMs})`);
 process.exitCode = failures ? 1 : 0;

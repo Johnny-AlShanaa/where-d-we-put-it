@@ -208,12 +208,12 @@ test('a photo number that is not a whole number from 1 to 6 is rejected', () => 
 
 test('a number the model was not given is rejected: only the photos of this call (and of the open question) are allowed', () => {
   const given = new Set([1, 3]);
-  assert.equal(validateDecision({ ...NONE, actions: [add('garage', 'drill', { photo: 3 })] }, new Set(), given).actions[0].photo, 3);
-  assert.throws(() => validateDecision({ ...NONE, actions: [add('garage', 'drill', { photo: 2 })] }, new Set(), given), { code: 'INVALID_OUTPUT', message: /photo 2 is not one of the photos you were given: 1, 3/ });
-  assert.throws(() => validateDecision({ ...NONE, actions: [{ type: 'need_place', photo: 4, items: [item('a')] }] }, new Set(), given), { code: 'INVALID_OUTPUT' });
+  assert.equal(validateDecision({ ...NONE, actions: [add('garage', 'drill', { photo: 3 })] }, new Set(), { photoNums: given }).actions[0].photo, 3);
+  assert.throws(() => validateDecision({ ...NONE, actions: [add('garage', 'drill', { photo: 2 })] }, new Set(), { photoNums: given }), { code: 'INVALID_OUTPUT', message: /photo 2 is not one of the photos you were given: 1, 3/ });
+  assert.throws(() => validateDecision({ ...NONE, actions: [{ type: 'need_place', photo: 4, items: [item('a')] }] }, new Set(), { photoNums: given }), { code: 'INVALID_OUTPUT' });
   // no photo at all in the call: any number is wrong, no number is fine (the old behaviour)
-  assert.throws(() => validateDecision({ ...NONE, actions: [add('garage', 'drill', { photo: 1 })] }, new Set(), new Set()), { code: 'INVALID_OUTPUT', message: /none/ });
-  assert.equal('photo' in validateDecision({ ...NONE, actions: [add('garage', 'drill')] }, new Set(), new Set()).actions[0], false);
+  assert.throws(() => validateDecision({ ...NONE, actions: [add('garage', 'drill', { photo: 1 })] }, new Set(), { photoNums: new Set() }), { code: 'INVALID_OUTPUT', message: /none/ });
+  assert.equal('photo' in validateDecision({ ...NONE, actions: [add('garage', 'drill')] }, new Set(), { photoNums: new Set() }).actions[0], false);
 });
 
 test('think() checks the number against the photos it sent: a wrong one is answered once more, with the reason', async () => {

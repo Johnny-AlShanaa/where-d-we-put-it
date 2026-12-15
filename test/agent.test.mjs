@@ -595,7 +595,7 @@ test('move, rename, delete and undo', async () => {
   assert.equal(getItem(w.db, home, id).name, 'garden spade');
 
   w.brain.next = decision({ reply: 'Undone.', actions: [{ type: 'undo' }] });
-  const undone = await w.send(A, 'undo');
+  const undone = await w.send(A, 'oops, that was wrong, take it back'); // a free wording goes to the brain; the bare word is run in code
   assert.equal(undone.parts[0].value, 'Undone.');
   assert.equal(getItem(w.db, home, id).name, 'spade');
   assert.equal(w.brain.calls.at(-1).lastAction.summary, 'Renamed spade to garden spade');
@@ -609,7 +609,7 @@ test('move, rename, delete and undo', async () => {
   await w.send(A, 'throw away the spade');
   assert.equal(getItem(w.db, home, id), null);
   w.brain.next = decision({ reply: 'Restored.', actions: [{ type: 'undo' }] });
-  await w.send(A, 'undo');
+  await w.send(A, 'oops, that was wrong, take it back');
   assert.equal(getItem(w.db, home, id).name, 'spade');
   await w.cleanup();
 });
@@ -630,7 +630,7 @@ test('several actions in one message are one undo step, and run in order', async
   });
   await w.send(A, 'spade to the garage and rake to the cellar');
   w.brain.next = decision({ actions: [{ type: 'undo' }] });
-  await w.send(A, 'undo');
+  await w.send(A, 'oops, that was wrong, take it back');
   assert.equal(getItem(w.db, home, spade).place, 'shed');
   assert.equal(getItem(w.db, home, rake).place, 'shed');
   await w.cleanup();

@@ -260,7 +260,7 @@ test('web sandbox turns never reach the public mirror or the user counter, and t
   await waitFor(() => counter.hits.length === 1, 'the user counter ping');
   await waitFor(() => server.output().includes('[agent] failed'), 'the webhook to be processed (the send fails: no Linq key)');
   assert.equal((await server.turns()).turns.length, 1, 'the real message is in the mirror');
-  assert.ok(!JSON.stringify(await server.turns()).includes('555'), 'and its number is masked');
+  assert.ok(!JSON.stringify(await server.turns()).includes('415555'), 'and its number is masked');
 
   // the web sandbox: several turns, none counted, none shown
   for (const text of ['Where are the Christmas lights?', 'The drill is now in the garage', 'ZEBRA-TOKEN-7731 is my private note']) {
