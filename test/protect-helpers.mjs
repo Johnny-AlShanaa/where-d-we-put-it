@@ -10,6 +10,7 @@ import { addInvite } from '../src/core/invites.js';
 import { setMemberName } from '../src/core/homes.js';
 import { insertTurn, openDb } from '../src/store.js';
 import { decision, fakeBrain } from './helpers.mjs';
+import { makeJpeg } from './image-fixtures.mjs';
 
 export const KEY_A = 'Twfsmw--pN0ICmlyiqsH89pfKy6AVJE-jLai70Gwjm4';
 export const KEY_B = 'daScjuOnG8U-RhDrrLZ8p2tqQlMrcqV8aZoGPHXBFAc';
@@ -34,9 +35,9 @@ export const SEEDS = {
 /** A sender number is only ever hashed: it is never in the database, with or without a key. */
 export const NEVER_STORED = [OWNER.sender, GUEST.sender];
 
-/** Bytes that look like a JPEG, with a marker that stands for the picture itself. */
+/** A real (tiny) JPEG with a marker in its comment that stands for the picture itself: the bytes on disk must not show it. */
 export const PHOTO_MARKER = 'PHOTO-MARKER-9f3a-private-pixels';
-export const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), Buffer.from('JFIF\0'), Buffer.from(PHOTO_MARKER), Buffer.alloc(200, 7)]);
+export const JPEG = await makeJpeg({ width: 40, height: 30, comment: PHOTO_MARKER });
 export const CDN_URL = 'https://cdn.linqapp.com/attachments/partners/p1/a1/photo.jpg';
 
 /** A fresh temporary folder, removed when the test ends. */

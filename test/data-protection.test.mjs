@@ -344,7 +344,10 @@ test('photos round trip with a key: the model, the Linq upload, the dashboard ro
 
   // the brain
   const forModel = await loadForModel(photo.id, { db });
-  assert.deepEqual([forModel.data, forModel.mime], [JPEG, 'image/jpeg']);
+  // the model gets its own scaled copy: a JPEG again, and the metadata (here the comment) is not in it
+  assert.equal(forModel.mime, 'image/jpeg');
+  assert.ok(forModel.data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])), 'a JPEG');
+  assert.ok(!forModel.data.includes(Buffer.from(PHOTO_MARKER)), 'no metadata in the copy for the model');
 
   // a reply or an upload: the bytes Linq receives are the plain picture, the file name has the real extension
   const restore = mockNetwork({ uploads });

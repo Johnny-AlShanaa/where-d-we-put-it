@@ -23,6 +23,16 @@ const MAX_TRACES = 3;
 const MAX_TEXT_IN = 2000;
 const MAX_OUTPUT_TOKENS = 4096;
 const MIN_RETRY_MS = 1500; // do not start a second call that cannot finish
+// A call that failed for a reason that can pass (overloaded, rate limited, a server error, a dropped connection, a
+// hang) is made once more, inside the same time budget. The wait is short; a Retry-After longer than MAX_RETRY_AFTER_MS
+// is not waited for (the member would be told sorry first and may send again).
+const RETRY_WAIT_MS = 400;
+const RETRY_WAIT_BUSY_MS = 1000; // 429 and 529 without a Retry-After: the service asked us to slow down
+const MAX_RETRY_AFTER_MS = 3000;
+// The first call may use this share of the time left, so that a call that hangs still leaves room for the second one.
+// A call without a photo takes 1 to 3 s, so half of the 10 s budget is more than enough for it.
+const FIRST_TRY_SHARE = 0.55;
+const MIN_BUDGET_MS = 2500; // input.budgetMs below this is raised to it: a call needs this long at the very least
 const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const THINKING_MODES = new Set(['off', 'adaptive', 'default']);
@@ -725,6 +735,27 @@ function parseMessage(msg, prepared) {
 // The brain.
 // ---------------------------------------------------------------------------------------------
 
+// Errors a second try can fix. 400, 401, 403, 404, 413 and 422 never: the same request fails the same way.
+const RETRY_STATUSES = new Set([408, 409, 429]);
+const NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH']);
+
+/** The Retry-After of an error response in milliseconds (the seconds or HTTP date form, or retry-after-ms), or null. */
+function retryAfterOf(headers) {
+  const read = (name) => (typeof headers?.get === 'function' ? headers.get(name) : headers?.[name]);
+  try {
+    const ms = Number(read('retry-after-ms'));
+    if (read('retry-after-ms') != null && Number.isFinite(ms) && ms >= 0) return Math.round(ms);
+    const raw = read('retry-after');
+    if (raw == null || raw === '') return null;
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds)) return seconds >= 0 ? Math.round(seconds * 1000) : null;
+    const date = Date.parse(raw);
+    return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+  } catch {
+    return null;
+  }
+}
+
 function mapError(err, timedOut) {
   if (err instanceof BrainError) return err;
   if (timedOut || err instanceof Anthropic.APIConnectionTimeoutError) {
@@ -734,9 +765,26 @@ function mapError(err, timedOut) {
     const status = err.status ? ` ${err.status}` : '';
     const e = new BrainError('API_ERROR', `Model API error${status}: ${oneLine(err.apiMessage || err.message, 300)}`, { cause: err });
     e.status = err.status;
+    // A dropped connection has no status (APIConnectionError); a response with one is retried for these statuses only.
+    e.retryable = !err.status ? err instanceof Anthropic.APIConnectionError : err.status >= 500 || RETRY_STATUSES.has(err.status);
+    e.retryAfterMs = retryAfterOf(err.headers);
     return e;
   }
-  return new BrainError('API_ERROR', `Model call failed: ${oneLine(err?.message, 300)}`, { cause: err });
+  const e = new BrainError('API_ERROR', `Model call failed: ${oneLine(err?.message, 300)}`, { cause: err });
+  e.retryable = NETWORK_CODES.has(err?.code) || NETWORK_CODES.has(err?.cause?.code) || /socket hang up|fetch failed|network error|connection (?:reset|closed|lost)/i.test(err?.message ?? '');
+  return e;
+}
+
+/**
+ * How long to wait before the second try, or null when this error is not worth one. A hang (TIMEOUT) is retried at
+ * once, the wait was the hang itself. A Retry-After the service sent is followed when it is short.
+ */
+function retryWaitFor(err) {
+  if (err?.code === 'TIMEOUT') return 0;
+  if (err?.code !== 'API_ERROR' || !err.retryable) return null;
+  const busy = err.status === 429 || err.status === 529;
+  if (Number.isFinite(err.retryAfterMs)) return err.retryAfterMs <= MAX_RETRY_AFTER_MS ? err.retryAfterMs : null;
+  return busy ? RETRY_WAIT_BUSY_MS : RETRY_WAIT_MS;
 }
 
 /** One API call with a hard deadline (SDK timeout, abort signal and a race, in case a client ignores both). */
@@ -764,11 +812,14 @@ async function callApi(client, params, remainingMs) {
 
 /**
  * @param {{apiKey?: string, model?: string, timeoutMs?: number, client?: object,
- *          effort?: string, thinking?: 'off'|'adaptive'|'default', log?: (line: string) => void}} [opts]
+ *          effort?: string, thinking?: 'off'|'adaptive'|'default', log?: (line: string) => void,
+ *          sleep?: (ms: number) => Promise<void>}} [opts]
  *   effort defaults to env AI_EFFORT, then "low". thinking defaults to env AI_THINKING, then "off".
- *   client is injectable for tests (anything with messages.create).
+ *   client is injectable for tests (anything with messages.create); sleep too (the wait before a second try).
+ *   think(input) takes input.budgetMs: a shorter budget for this one message (the caller has used some of the time).
  */
-export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, thinking, log = console.log } = {}) {
+export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, thinking, log = console.log, sleep } = {}) {
+  const wait = typeof sleep === 'function' ? sleep : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const budgetMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 10000;
   const effortSetting = String(effort || process.env.AI_EFFORT || 'low').trim().toLowerCase();
   const thinkingSetting = String(thinking || process.env.AI_THINKING || 'off').trim().toLowerCase();
@@ -822,19 +873,40 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
 
   async function think(input) {
     const started = Date.now();
-    const tally = { attempts: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const tally = { attempts: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, retries: 0, cause: '' };
     let outcome = 'ok';
     try {
       const { sdk: api, thinkingParam } = ready();
+      // The time this message may take: the brain's own budget, or less when the caller already used some of it.
+      const given = Number(input?.budgetMs);
+      // 0 means the time is already gone (a long wait before this turn): the floor still applies, a call needs it.
+      const limitMs = Number.isFinite(given) && given >= 0 ? Math.min(budgetMs, Math.max(given, MIN_BUDGET_MS)) : budgetMs;
       const prepared = prepare(input);
       let retryNote = null;
       let corrected = false; // one second chance for an answer that breaks the rules
       let questioned = false; // and one for a move the member did not seem to ask for
+      let retried = false; // and one for a call that failed for a reason that can pass (overloaded, dropped, hung)
       for (let attempt = 1; ; attempt++) {
-        const remaining = started + budgetMs - Date.now();
+        const remaining = started + limitMs - Date.now();
         if (remaining <= 0) throw new BrainError('TIMEOUT', 'The model did not answer in time');
         tally.attempts = attempt;
-        const msg = await callApi(api, buildParams(prepared, thinkingParam, retryNote), remaining);
+        // The first call gives up early when a second one would still fit, so a hang does not use up the whole budget.
+        // Not with photos: a full box is a long answer (30 things take about 7 s), and cutting it off would lose it twice.
+        const share = Math.round(remaining * FIRST_TRY_SHARE);
+        const early = attempt === 1 && prepared.images.length === 0 && remaining - share >= MIN_RETRY_MS + RETRY_WAIT_MS;
+        const limit = early ? share : remaining;
+        let msg;
+        try {
+          msg = await callApi(api, buildParams(prepared, thinkingParam, retryNote), limit);
+        } catch (err) {
+          tally.cause = err?.status ? String(err.status) : err?.code === 'TIMEOUT' ? 'timeout' : 'network';
+          const pause = retried ? null : retryWaitFor(err);
+          if (pause === null || started + limitMs - Date.now() - pause <= MIN_RETRY_MS) throw err;
+          retried = true;
+          tally.retries++;
+          if (pause > 0) await wait(pause);
+          continue;
+        }
         const u = msg?.usage;
         tally.input += u?.input_tokens || 0;
         tally.output += u?.output_tokens || 0;
@@ -843,11 +915,11 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
         try {
           const decision = parseMessage(msg, prepared);
           const doubt = questioned ? null : unaskedMove(decision.actions, prepared);
-          if (!doubt || started + budgetMs - Date.now() <= MIN_RETRY_MS) return decision;
+          if (!doubt || started + limitMs - Date.now() <= MIN_RETRY_MS) return decision;
           questioned = true;
           retryNote = doubt;
         } catch (err) {
-          const canRetry = err.code === 'INVALID_OUTPUT' && !corrected && started + budgetMs - Date.now() > MIN_RETRY_MS;
+          const canRetry = err.code === 'INVALID_OUTPUT' && !corrected && started + limitMs - Date.now() > MIN_RETRY_MS;
           if (!canRetry) throw err;
           corrected = true;
           retryNote = err.message;
@@ -857,11 +929,13 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
       outcome = `error ${err?.code || 'UNKNOWN'}`;
       throw err;
     } finally {
-      // One line per call. Counts and timing only: never message text, names or places.
+      // One line per call. Counts and timing only: never message text, names or places. After a failed call that
+      // was tried again: how many times, and the status or kind of the failure ("429", "503", "timeout", "network").
       try {
         log(
           `[brain] ${outcome} ${Date.now() - started}ms attempts=${tally.attempts} in=${tally.input} out=${tally.output}` +
-            ` cache_read=${tally.cacheRead} cache_write=${tally.cacheWrite}`,
+            ` cache_read=${tally.cacheRead} cache_write=${tally.cacheWrite}` +
+            (tally.cause ? ` retries=${tally.retries} cause=${tally.cause}` : ''),
         );
       } catch {
         /* logging must never break a reply */

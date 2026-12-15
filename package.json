@@ -17,7 +17,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
-    "@luxorai/sandbox": "^1.12.1"
+    "@luxorai/sandbox": "^1.12.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

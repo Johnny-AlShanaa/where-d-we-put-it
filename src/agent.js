@@ -7,6 +7,8 @@
 import { rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { transaction } from './store.js';
+import { isAcknowledgement } from './core/ack.js';
+import { sweepPhotos } from './core/photo-sweep.js';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 import {
   canAskName,
@@ -62,6 +64,114 @@ import {
 const MAX_ACTIONS = 20;
 const MAX_PHOTOS_BACK = 3;
 const MAX_REPLY_CHARS = 2000;
+
+// ---- why a photo could not be used ----
+// A photo (or a file) that was left out is named to the member with the real reason, in their language: too large to
+// accept, damaged, the HEIC format, not a picture, or it simply did not arrive. `g` is a group of entries with the same
+// reason: {reason, file, nums, count, many}. `S` is who it is about: "Photo 2", "Photos 2, 4", "That photo", "That file".
+// Only the reasons where sending again can help say so.
+
+/** Entries (a photo number, or {n, reason}; n null is a file that was no picture) grouped by reason, in order of arrival. */
+function groupProblems(entries) {
+  const groups = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const n = typeof entry === 'number' ? entry : entry?.n;
+    const reason = typeof entry === 'number' ? 'failed' : (entry?.reason ?? 'failed');
+    const file = !Number.isInteger(n);
+    let group = groups.find((g) => g.reason === reason && g.file === file);
+    if (!group) groups.push((group = { reason, file, nums: [], count: 0 }));
+    group.count++;
+    if (!file) group.nums.push(n);
+  }
+  for (const g of groups) g.many = g.count > 1;
+  return groups;
+}
+
+const PHOTO_NOTICE = {
+  en: {
+    subject: (g, only) =>
+      g.file ? (g.many ? 'Those files' : 'That file') : only ? 'That photo' : g.many ? `Photos ${g.nums.join(', ')}` : `Photo ${g.nums[0]}`,
+    tooLarge: (g, S) => `${S} ${g.many ? 'are' : 'is'} too large for me to accept. Please send ${g.many ? 'smaller copies' : 'a smaller copy'}.`,
+    damaged: (g, S) =>
+      `${S} ${g.many ? 'look' : 'looks'} damaged or incomplete, so I can't open ${g.many ? 'them' : 'it'}. Please send ${g.many ? 'fresh copies' : 'a fresh copy'}.`,
+    heic: (g, S) =>
+      `${S} ${g.many ? 'are' : 'is'} in the HEIC format, which I can't read yet. Tell me in words what ${g.many ? 'they show' : 'it shows'}. To send ${g.many ? 'regular photos' : 'a regular photo'}, choose Most Compatible under Settings, Camera, Formats, or send a screenshot instead.`,
+    notPhoto: (g, S) =>
+      `${S} ${g.many ? "aren't photos" : "isn't a photo"} I can read (a PDF, a text file or a video, for example), so I left ${g.many ? 'them' : 'it'} out. Send a photo, or tell me in words.`,
+    failed: (g, S) => `${S} didn't reach me, so I left ${g.many ? 'them' : 'it'} out. Please send ${g.many ? 'them' : 'it'} again.`,
+  },
+  ar: {
+    subject: (g, only) =>
+      g.file ? (g.many ? 'تلك الملفات' : 'ذلك الملف') : only ? 'تلك الصورة' : g.many ? `الصور ${g.nums.join('، ')}` : `الصورة ${g.nums[0]}`,
+    tooLarge: (g, S) => `${S} كبيرة جداً ولا أستطيع قبولها. أرسل ${g.many ? 'نسخاً أصغر' : 'نسخة أصغر'}.`,
+    damaged: (g, S) => `${S} تبدو تالفة أو ناقصة، لذلك لا أستطيع فتحها. أرسل ${g.many ? 'نسخاً جديدة' : 'نسخة جديدة'}.`,
+    heic: (g, S) =>
+      `${S} بصيغة HEIC التي لا أستطيع قراءتها بعد. أخبرني بالكلمات ماذا تُظهر. ولإرسال ${g.many ? 'صور عادية' : 'صورة عادية'}، اختر "الأكثر توافقاً" من الإعدادات ثم الكاميرا ثم التنسيقات، أو أرسل لقطة شاشة بدلاً من ذلك.`,
+    notPhoto: (g, S) =>
+      g.file && !g.many
+        ? `${S} ليس صورة أستطيع قراءتها (مثل ملف PDF أو ملف نصي أو فيديو)، لذلك تركته. أرسل صورة أو أخبرني بالكلمات.`
+        : `${S} ${g.many ? 'ليست صوراً' : 'ليست صورة'} أستطيع قراءتها (مثل ملف PDF أو ملف نصي أو فيديو)، لذلك تركتها. أرسل صورة أو أخبرني بالكلمات.`,
+    failed: (g, S) => `${S} لم تصلني، لذلك تركتها. أرسلها مرة أخرى.`,
+  },
+  de: {
+    subject: (g, only) =>
+      g.file ? (g.many ? 'Die Dateien' : 'Die Datei') : only ? 'Das Foto' : g.many ? `Fotos ${g.nums.join(', ')}` : `Foto ${g.nums[0]}`,
+    tooLarge: (g, S) =>
+      `${S} ${g.many ? 'sind' : 'ist'} zu groß, ich kann ${pronoun('de', g)} nicht annehmen. Bitte schick ${g.many ? 'kleinere Kopien' : 'eine kleinere Kopie'}.`,
+    damaged: (g, S) =>
+      `${S} ${g.many ? 'scheinen' : 'scheint'} beschädigt oder unvollständig zu sein, ich kann ${pronoun('de', g)} nicht öffnen. Bitte schick ${g.many ? 'neue Kopien' : 'eine neue Kopie'}.`,
+    heic: (g, S) =>
+      `${S} ${g.many ? 'sind' : 'ist'} im Format HEIC, das ich noch nicht lesen kann. Sag mir in Worten, was darauf zu sehen ist. Für ${g.many ? 'normale Fotos' : 'ein normales Foto'} stell am iPhone unter Einstellungen, Kamera, Formate "Maximale Kompatibilität" ein, oder schick stattdessen einen Screenshot.`,
+    notPhoto: (g, S) =>
+      `${S} ${g.many ? 'sind keine Fotos, die' : 'ist kein Foto, das'} ich lesen kann (zum Beispiel ein PDF, eine Textdatei oder ein Video), deshalb habe ich ${pronoun('de', g)} weggelassen. Schick ein Foto oder sag es mir in Worten.`,
+    failed: (g, S) =>
+      `${S} ${g.many ? 'sind' : 'ist'} nicht bei mir angekommen, deshalb habe ich ${pronoun('de', g)} weggelassen. Bitte schick ${pronoun('de', g)} noch einmal.`,
+  },
+  es: {
+    subject: (g, only) =>
+      g.file ? (g.many ? 'Esos archivos' : 'Ese archivo') : only ? 'Esa foto' : g.many ? `Las fotos ${g.nums.join(', ')}` : `La foto ${g.nums[0]}`,
+    tooLarge: (g, S) =>
+      `${S} ${g.many ? 'son demasiado grandes' : 'es demasiado grande'} para que ${pronoun('es', g)} acepte. Envía ${g.many ? 'copias más pequeñas' : 'una copia más pequeña'}.`,
+    damaged: (g, S) =>
+      `${S} ${g.many ? 'parecen dañadas o incompletas' : 'parece dañada o incompleta'}, así que no puedo abrir${pronoun('es', g)}. Envía ${g.many ? 'copias nuevas' : 'una copia nueva'}.`,
+    heic: (g, S) =>
+      `${S} ${g.many ? 'están' : 'está'} en formato HEIC, que todavía no puedo leer. Cuéntame con palabras qué ${g.many ? 'muestran' : 'muestra'}. Para enviar ${g.many ? 'fotos normales' : 'una foto normal'}, elige "Más compatible" en Ajustes, Cámara, Formatos, o envía una captura de pantalla.`,
+    notPhoto: (g, S) =>
+      `${S} ${g.many ? 'no son fotos que pueda leer' : 'no es una foto que pueda leer'} (por ejemplo un PDF, un archivo de texto o un vídeo), así que ${pronoun('es', g)} dejé fuera. Envía una foto o cuéntamelo con palabras.`,
+    failed: (g, S) => `${S} no ${g.many ? 'llegaron' : 'llegó'} hasta mí, así que ${pronoun('es', g)} dejé fuera. Envía${pronoun('es', g)} de nuevo.`,
+  },
+  fr: {
+    subject: (g, only) =>
+      g.file ? (g.many ? 'Ces fichiers' : 'Ce fichier') : only ? 'Cette photo' : g.many ? `Les photos ${g.nums.join(', ')}` : `La photo ${g.nums[0]}`,
+    tooLarge: (g, S) =>
+      `${S} ${g.many ? 'sont trop volumineuses' : 'est trop volumineuse'} pour que je ${g.many ? 'les ' : "l'"}accepte. Envoie ${g.many ? 'des copies plus petites' : 'une copie plus petite'}.`,
+    damaged: (g, S) =>
+      `${S} ${g.many ? 'semblent endommagées ou incomplètes' : 'semble endommagée ou incomplète'}, je ne peux donc pas ${g.many ? 'les ouvrir' : "l'ouvrir"}. Envoie ${g.many ? 'de nouvelles copies' : 'une nouvelle copie'}.`,
+    heic: (g, S) =>
+      `${S} ${g.many ? 'sont' : 'est'} au format HEIC, que je ne sais pas encore lire. Dis-moi avec des mots ce qu'${g.many ? 'elles montrent' : 'elle montre'}. Pour envoyer ${g.many ? 'des photos normales' : 'une photo normale'}, choisis "Le plus compatible" dans Réglages, Appareil photo, Formats, ou envoie une capture d'écran.`,
+    notPhoto: (g, S) =>
+      `${S} ${g.many ? 'ne sont pas des photos que je peux lire' : "n'est pas une photo que je peux lire"} (par exemple un PDF, un fichier texte ou une vidéo), je ${g.many ? 'les ai' : "l'ai"} donc laissé${g.file ? '' : 'e'}${g.many ? 's' : ''} de côté. Envoie une photo ou dis-le-moi avec des mots.`,
+    failed: (g, S) =>
+      `${S} ${g.many ? 'ne me sont pas parvenues' : "ne m'est pas parvenue"}, je ${g.many ? 'les ai' : "l'ai"} donc laissée${g.many ? 's' : ''} de côté. Renvoie-${g.many ? 'les' : 'la'}.`,
+  },
+};
+
+/** "it" or "them" in German and Spanish, where the word depends on the group: a photo, several, or a file. */
+function pronoun(lang, g) {
+  if (lang === 'de') return g.many || g.file ? 'sie' : 'es';
+  return g.file ? (g.many ? 'los' : 'lo') : g.many ? 'las' : 'la';
+}
+
+/** The sentences for the photos (and files) that were left out. `only`: it was the only thing attached, so no number. */
+const photoNotice = (lang) => (entries, only = false) =>
+  groupProblems(entries)
+    .map((group) => {
+      const words = PHOTO_NOTICE[lang];
+      // The only thing sent was no picture: "That file", never "That photo isn't a photo".
+      const g = group.reason === 'notPhoto' && only ? { ...group, file: true } : group;
+      return (words[g.reason] ?? words.failed)(g, words.subject(g, only));
+    })
+    .join(' ');
 
 // ---- fixed replies (English, Arabic, German, Spanish, French) ----
 // Every entry has all five languages, with the same meaning. The command word stays "JOIN" in all of them.
@@ -435,26 +545,29 @@ export const COPY = {
     fr: (code) =>
       `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Demande "la liste de tout" et je t'envoie un PDF de toute ta maison, par exemple pour l'assurance.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
   },
+  // The brain (or the actions) failed: nothing was saved, so the member knows to send it again.
   tryAgain: {
-    en: "Sorry, I couldn't process that just now. Please try again in a moment.",
-    ar: 'عذراً، لم أستطع معالجة ذلك الآن. حاول مرة أخرى بعد قليل.',
-    de: 'Entschuldige, das konnte ich gerade nicht verarbeiten. Bitte versuche es gleich noch einmal.',
-    es: 'Lo siento, no pude procesar eso ahora mismo. Inténtalo de nuevo en un momento.',
-    fr: "Désolé, je n'ai pas pu traiter ça pour le moment. Réessaie dans un instant.",
+    en: "Sorry, I couldn't process that just now, so nothing was saved. Please send it again in a moment.",
+    ar: 'عذراً، لم أستطع معالجة ذلك الآن، لذلك لم يُحفظ شيء. أرسله مرة أخرى بعد قليل.',
+    de: 'Entschuldige, das konnte ich gerade nicht verarbeiten, deshalb wurde nichts gespeichert. Bitte schick es gleich noch einmal.',
+    es: 'Lo siento, no pude procesar eso ahora mismo, así que no se guardó nada. Envíalo de nuevo en un momento.',
+    fr: "Désolé, je n'ai pas pu traiter ça pour le moment, donc rien n'a été enregistré. Renvoie-le dans un instant.",
   },
+  // Only photos in the HEIC format were sent and there are no words yet: they are kept, and the next words are saved with them.
   photoConvert: {
-    en: `I saved your photo but I can't read this photo format yet. Please tell me in words what it shows and where you put it, for example: "scissors, kitchen drawer".`,
-    ar: 'حفظت صورتك لكني لا أستطيع قراءة صيغتها بعد. أخبرني بالكلمات ماذا تُظهر وأين وضعته، مثلاً: "المقص، درج المطبخ".',
-    de: `Ich habe dein Foto gespeichert, kann dieses Fotoformat aber noch nicht lesen. Sag mir bitte in Worten, was darauf zu sehen ist und wo du es hingelegt hast, zum Beispiel: "Schere, Küchenschublade".`,
-    es: `Guardé tu foto, pero todavía no puedo leer este formato de foto. Cuéntame con palabras qué muestra y dónde lo pusiste, por ejemplo: "tijeras, cajón de la cocina".`,
-    fr: `J'ai enregistré ta photo, mais je ne sais pas encore lire ce format de photo. Dis-moi avec des mots ce qu'elle montre et où tu l'as rangé, par exemple : "ciseaux, tiroir de la cuisine".`,
+    en: `I saved your photo, but I can't read the HEIC format yet. Please tell me in words what it shows and where you put it, for example: "scissors, kitchen drawer". To send a regular photo, choose Most Compatible under Settings, Camera, Formats, or send a screenshot instead.`,
+    ar: 'حفظت صورتك، لكني لا أستطيع قراءة صيغة HEIC بعد. أخبرني بالكلمات ماذا تُظهر وأين وضعته، مثلاً: "المقص، درج المطبخ". ولإرسال صورة عادية، اختر "الأكثر توافقاً" من الإعدادات ثم الكاميرا ثم التنسيقات، أو أرسل لقطة شاشة بدلاً من ذلك.',
+    de: `Ich habe dein Foto gespeichert, kann das Format HEIC aber noch nicht lesen. Sag mir bitte in Worten, was darauf zu sehen ist und wo du es hingelegt hast, zum Beispiel: "Schere, Küchenschublade". Für ein normales Foto stell am iPhone unter Einstellungen, Kamera, Formate "Maximale Kompatibilität" ein, oder schick stattdessen einen Screenshot.`,
+    es: `Guardé tu foto, pero todavía no puedo leer el formato HEIC. Cuéntame con palabras qué muestra y dónde lo pusiste, por ejemplo: "tijeras, cajón de la cocina". Para enviar una foto normal, elige "Más compatible" en Ajustes, Cámara, Formatos, o envía una captura de pantalla.`,
+    fr: `J'ai enregistré ta photo, mais je ne sais pas encore lire le format HEIC. Dis-moi avec des mots ce qu'elle montre et où tu l'as rangé, par exemple : "ciseaux, tiroir de la cuisine". Pour envoyer une photo normale, choisis "Le plus compatible" dans Réglages, Appareil photo, Formats, ou envoie une capture d'écran.`,
   },
-  photoFailed: {
-    en: "Sorry, I couldn't get that photo. Please send it again.",
-    ar: 'عذراً، لم أستطع تحميل الصورة. أرسلها مرة أخرى.',
-    de: 'Entschuldige, ich konnte das Foto nicht abrufen. Bitte schick es noch einmal.',
-    es: 'Lo siento, no pude obtener esa foto. Envíala de nuevo, por favor.',
-    fr: "Désolé, je n'ai pas pu récupérer cette photo. Envoie-la encore une fois.",
+  // Every photo of a message was left out. When the message had words too, they were not saved either.
+  textNotSaved: {
+    en: "Your message wasn't saved either, so please send it all again.",
+    ar: 'ولم تُحفظ رسالتك أيضاً، لذلك أرسل كل شيء مرة أخرى.',
+    de: 'Deine Nachricht wurde auch nicht gespeichert, schick bitte alles noch einmal.',
+    es: 'Tu mensaje tampoco se guardó, así que envíalo todo de nuevo.',
+    fr: "Ton message n'a pas été enregistré non plus, renvoie donc le tout.",
   },
   // More photos than one message can use: the first `max` were used.
   extraPhotos: {
@@ -464,18 +577,15 @@ export const COPY = {
     es: (max) => `Usé las primeras ${max} fotos, envía el resto en un segundo mensaje.`,
     fr: (max) => `J'ai utilisé les ${max} premières photos, envoie le reste dans un deuxième message.`,
   },
-  // Some photos of a message could not be read while others were: say which numbers (1 = the first one sent).
+  // Photos (or files) of a message that were left out, each with its real reason: (entries, only). An entry is a photo
+  // number (1 = the first one sent, read as "did not arrive") or {n, reason}; n null is a file that was no picture.
+  // `only`: it was the only attachment, so the text says "That photo" and no number.
   photosUnreadable: {
-    en: (nums) =>
-      `I couldn't read ${nums.length === 1 ? 'photo' : 'photos'} ${nums.join(', ')}, so I left ${nums.length === 1 ? 'it' : 'them'} out. Send ${nums.length === 1 ? 'it' : 'them'} again, or tell me in words what ${nums.length === 1 ? 'it shows' : 'they show'}.`,
-    ar: (nums) =>
-      `لم أستطع قراءة ${nums.length === 1 ? 'الصورة' : 'الصور'} ${nums.join('، ')}، لذلك تركتها. أرسلها مرة أخرى أو أخبرني بالكلمات ماذا تُظهر.`,
-    de: (nums) =>
-      `Ich konnte ${nums.length === 1 ? 'Foto' : 'die Fotos'} ${nums.join(', ')} nicht lesen und habe ${nums.length === 1 ? 'es' : 'sie'} weggelassen. Schick ${nums.length === 1 ? 'es' : 'sie'} noch einmal oder sag mir in Worten, was darauf zu sehen ist.`,
-    es: (nums) =>
-      `No pude leer ${nums.length === 1 ? 'la foto' : 'las fotos'} ${nums.join(', ')}, así que ${nums.length === 1 ? 'la' : 'las'} dejé fuera. Envía${nums.length === 1 ? 'la' : 'las'} de nuevo o cuéntame con palabras qué muestra${nums.length === 1 ? '' : 'n'}.`,
-    fr: (nums) =>
-      `Je n'ai pas pu lire ${nums.length === 1 ? 'la photo' : 'les photos'} ${nums.join(', ')}, je ${nums.length === 1 ? "l'ai" : 'les ai'} donc laissée${nums.length === 1 ? '' : 's'} de côté. Renvoie-${nums.length === 1 ? 'la' : 'les'} ou dis-moi avec des mots ce qu'elle${nums.length === 1 ? ' montre' : 's montrent'}.`,
+    en: photoNotice('en'),
+    ar: photoNotice('ar'),
+    de: photoNotice('de'),
+    es: photoNotice('es'),
+    fr: photoNotice('fr'),
   },
   forgetAsk: {
     en: (n) =>
@@ -782,64 +892,107 @@ async function deletePhotoFiles(paths, dataDir) {
 // ---- the photos of one message ----
 
 const isImagePart = (m) => !m?.mime || /^image\//i.test(m.mime);
+// An attachment that is no picture and no voice message (a PDF, a text file, a video): named to the member, never stored.
+const isOtherFile = (m) => !isImagePart(m) && !/^audio\//i.test(m.mime);
 
-// Load errors that mean "the photo is stored, but the model cannot look at it": a format, a size.
-const UNREADABLE_CODES = new Set(['NEEDS_CONVERSION', 'TOO_LARGE_FOR_MODEL', 'UNSUPPORTED_TYPE']);
+// The whole reply has to reach the member in 15 s (docs/ARCHITECTURE.md). inbound.js says how much of it went on
+// waiting for the rest of the message and for the turn before it (msg.waitedMs); the photo step and the brain share the rest.
+const REPLY_BUDGET_MS = 15_000;
+const SEND_RESERVE_MS = 1500; // the send of the reply itself
+const BRAIN_WITH_PHOTOS_MS = 4500; // a model call with photos takes about 4 s: the photo step leaves it this much
+const PHOTO_STEP_MAX_MS = 6000;
+const PHOTO_STEP_MIN_MS = 2000;
+
+/** When the answer has to be ready, as a clock time, from the time already used. Durations, so a fake clock cannot upset it. */
+function replyDeadline(deps, msg) {
+  const total = Number.isFinite(deps.replyBudgetMs) ? deps.replyBudgetMs : REPLY_BUDGET_MS;
+  const waited = Number.isFinite(msg.waitedMs) ? Math.min(Math.max(msg.waitedMs, 0), total) : 0;
+  return Date.now() + Math.max(total - SEND_RESERVE_MS - waited, 0);
+}
+
+// Load and save errors (src/media.js) and what the member is told. Anything else is "did not arrive".
+const PHOTO_REASONS = {
+  TOO_LARGE: 'tooLarge',
+  TOO_LARGE_FOR_MODEL: 'tooLarge',
+  DAMAGED: 'damaged',
+  NEEDS_CONVERSION: 'heic',
+  UNSUPPORTED_TYPE: 'notPhoto',
+};
+const photoReason = (err) => PHOTO_REASONS[err?.code] ?? 'failed';
+// The photo is stored, the model cannot look at it: it is kept, so the member's next words can still be linked to it.
+const KEPT_UNREADABLE = new Set(['NEEDS_CONVERSION', 'TOO_LARGE_FOR_MODEL']);
 
 /**
  * Download (in parallel), store and read the photos of one message. One entry per photo, in the order they came;
  * `n` is the number of the photo in the message (1 = the first one sent), which is also what the brain calls it.
  * `status`:
  *   ok        stored and readable; `image` is what the brain gets
- *   convert   stored, but the model cannot look at it (HEIC, too big, over the request budget); it can still be linked
- *   failed    the download or the read failed; nothing is kept or linked
+ *   convert   stored, but the model cannot look at it (HEIC, over the request budget); it can still be linked
+ *   failed    the download or the read failed, or time ran out; nothing is linked to it
  *   notimage  the file was not a picture; it was discarded
- * One photo that fails never loses the others. Logs carry the photo number and an error code only.
+ * `reason` says why a photo is not `ok`: tooLarge, damaged, heic, notPhoto or failed (the member is told, see PHOTO_NOTICE).
+ * One photo that fails never loses the others. The whole step ends after `stepMs` whatever the downloads and the
+ * scaling are doing: what is not done by then counts as failed, and whatever it stores later is thrown away. The ids of
+ * every row written go into `taken`, so converse can remove the ones nothing points to. Logs carry the photo number
+ * and an error code only.
  */
-async function takePhotos(deps, { home, parts, now }) {
+async function takePhotos(deps, { home, parts, now, stepMs, taken }) {
   const { db } = deps;
-  const downloads = await Promise.allSettled(
-    parts.map(async (part) => deps.media.saveInbound(part, { db, homeId: home.id, dataDir: deps.dataDir })),
-  );
+  const photos = parts.map((_, i) => ({ n: i + 1, status: 'working', reason: 'failed', photoId: null, image: null }));
+  let over = false; // the step has ended: a photo that finishes now is thrown away
 
-  const photos = [];
-  for (const [i, result] of downloads.entries()) {
-    const photo = { n: i + 1, status: 'failed', photoId: null, image: null };
-    photos.push(photo);
-    if (result.status === 'rejected') {
-      console.error(`[agent] photo ${photo.n} failed:`, result.reason?.code || result.reason?.message);
-      continue;
+  const one = async (part, photo) => {
+    let saved;
+    try {
+      saved = await deps.media.saveInbound(part, { db, homeId: home.id, dataDir: deps.dataDir, timeoutMs: Math.max(stepMs - 300, 500) });
+    } catch (err) {
+      console.error(`[agent] photo ${photo.n} failed:`, err?.code || err?.message);
+      if (!over) Object.assign(photo, { status: 'failed', reason: photoReason(err) });
+      return;
     }
-    const saved = result.value;
-    if (saved && saved.isImage !== false && saved.photoId) {
-      try {
-        insertPhoto(db, { id: saved.photoId, homeId: home.id, path: saved.path, mime: saved.mime, size: saved.size, now });
-        photo.photoId = saved.photoId;
-        photo.status = 'stored';
-      } catch (err) {
-        console.error(`[agent] photo ${photo.n} failed:`, err.code || err.message);
-        await discardSaved(deps.media, saved);
-      }
-    } else {
+    if (over) return discardSaved(deps.media, saved); // too late: only the file exists, no row yet
+    if (!saved || saved.isImage === false || !saved.photoId) {
       photo.status = 'notimage'; // downloaded, but not a picture: do not keep the file on disk
+      photo.reason = 'notPhoto';
       if (saved) await discardSaved(deps.media, saved);
+      return;
     }
-  }
+    try {
+      insertPhoto(db, { id: saved.photoId, homeId: home.id, path: saved.path, mime: saved.mime, size: saved.size, now });
+    } catch (err) {
+      console.error(`[agent] photo ${photo.n} failed:`, err.code || err.message);
+      photo.status = 'failed';
+      await discardSaved(deps.media, saved);
+      return;
+    }
+    taken.push(saved.photoId);
+    photo.photoId = saved.photoId;
+    photo.status = 'stored';
+    try {
+      const image = await deps.media.loadForModel(saved.photoId, { db });
+      if (!over) Object.assign(photo, { image, status: 'ok' });
+    } catch (err) {
+      if (over) return;
+      photo.reason = photoReason(err);
+      photo.status = KEPT_UNREADABLE.has(err?.code) ? 'convert' : 'failed';
+      if (photo.status === 'failed') console.error(`[agent] photo ${photo.n} failed:`, err?.code || err?.message);
+    }
+  };
 
-  await Promise.all(
-    photos
-      .filter((p) => p.status === 'stored')
-      .map(async (photo) => {
-        try {
-          photo.image = await deps.media.loadForModel(photo.photoId, { db });
-          photo.status = 'ok';
-        } catch (err) {
-          photo.status = UNREADABLE_CODES.has(err?.code) ? 'convert' : 'failed';
-          if (photo.status === 'failed') console.error(`[agent] photo ${photo.n} failed:`, err?.code || err?.message);
-          if (photo.status === 'failed') photo.photoId = null; // its row stays, but nothing is ever linked to it
-        }
-      }),
-  );
+  let timer;
+  const ended = new Promise((resolve) => {
+    timer = setTimeout(resolve, stepMs);
+  });
+  await Promise.race([Promise.allSettled(parts.map((part, i) => one(part, photos[i]))), ended]);
+  clearTimeout(timer);
+  over = true;
+  for (const photo of photos) {
+    if (photo.status === 'working' || photo.status === 'stored') {
+      console.error(`[agent] photo ${photo.n} failed: TIMEOUT`);
+      Object.assign(photo, { status: 'failed', reason: 'failed', image: null });
+    }
+    if (photo.status === 'failed' || photo.status === 'notimage') photo.photoId = null; // its row, if any, is removed with the others nothing points to
+  }
 
   // The request budget: base64 size of each image and of all of them together (src/model-limits.js). The photos
   // that do not fit are kept like the unreadable ones and reported by number.
@@ -849,12 +1002,24 @@ async function takePhotos(deps, { home, parts, now }) {
     const size = b64Size(photo.image.data.length);
     if (size > MAX_IMAGE_B64 || total + size > MAX_IMAGES_B64_TOTAL) {
       photo.status = 'convert';
+      photo.reason = 'tooLarge';
       photo.image = null;
     } else {
       total += size;
     }
   }
   return photos;
+}
+
+/** Let go of the photos a message stored when nothing points to them any more (an item, an undo step, an open question). */
+async function releasePhotos(deps, ids, now) {
+  if (ids.length === 0) return;
+  try {
+    const out = await sweepPhotos(deps.db, { dataDir: deps.dataDir, ids, now });
+    if (out.photos > 0) console.warn(`[agent] ${out.photos} unused photo(s) removed`);
+  } catch (err) {
+    console.warn('[agent] could not remove unused photos:', err?.code || err?.message);
+  }
 }
 
 /** The stored photos an open question carries, by photo number. Rows written before several photos had a single `photoId`. */
@@ -906,7 +1071,8 @@ function photoFor(action, photos) {
  *   uploadsEnabled: photos stored on items are uploaded to Linq in the background (server.js sets it
  *   when LINQ_API_KEY is set).
  * @returns {Promise<{parts: object[], summary: string, notify?: {chatId: string, parts: object[], summary: string}[]} | null>}
- *   null for group chats. `notify` lists messages for other chats (for example the home owner's);
+ *   null for group chats, and for a message that is only an acknowledgement ("ok", "thanks", a thumbs up) when
+ *   nothing is waiting for an answer: no reply at all (src/core/ack.js). `notify` lists messages for other chats (for example the home owner's);
  *   the caller sends them after the reply. `summary` is the safe text for logs: it never holds a
  *   one-time code or a link token.
  */
@@ -947,7 +1113,7 @@ async function processMessage(msg, deps) {
   //    away). Anything else gets a new home and is then answered like a message from a known member.
   const started = onboard(db, { msg, senderHash, hint: contactHint(key), text, hasMedia: mediaParts.length > 0, now });
   if (started.reply) return started.reply;
-  const answer = await converse(msg, deps, { member: started.member, text, mediaParts, now });
+  const answer = await converse(msg, deps, { member: started.member, text, mediaParts, now, firstContact: true });
   return withNameAsk(deps, withWelcomeLine(answer, started.home.invite_code, resolveLang(text, started.member), COPY.welcomeLine), started.member, now);
 }
 
@@ -965,12 +1131,25 @@ async function onInvited(msg, deps, { home, member, text, mediaParts, now }) {
   const plain = ownCode || (mediaParts.length === 0 && (!text || HELP_RE.test(text) || isGreeting(text)));
   // An invited person with no name yet is asked for it in the welcome (an invite that carried a name needs no question).
   if (plain) return appendNameAsk(deps, reply(call(COPY.invitedWelcome, lang, home.invite_code)), member, lang, now);
-  const answer = await converse(msg, deps, { member, text, mediaParts, now });
+  const answer = await converse(msg, deps, { member, text, mediaParts, now, firstContact: true });
   return withNameAsk(deps, withWelcomeLine(answer, home.invite_code, lang, COPY.invitedWelcomeLine), member, now);
 }
 
-/** The normal path for a member (known, or just created by onboard): commands first, then one brain call. */
-async function converse(msg, deps, { member, text, mediaParts, now }) {
+/**
+ * The normal path for a member (known, or just created by onboard): commands first, then one brain call.
+ * Whatever happens, the photos this message stored are let go afterwards when nothing points to them (an item, an
+ * undo step, an open question): a reply that says sorry must not leave the pictures on the disk.
+ */
+async function converse(msg, deps, ctx) {
+  const taken = []; // the ids of the photo rows this message wrote
+  try {
+    return await converseWith(msg, deps, { ...ctx, taken });
+  } finally {
+    await releasePhotos(deps, taken, ctx.now);
+  }
+}
+
+async function converseWith(msg, deps, { member, text, mediaParts, now, firstContact = false, taken }) {
   const { db } = deps;
 
   if (msg.chatId && msg.chatId !== member.chat_id) {
@@ -992,6 +1171,7 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
 
   // 2. Commands that never reach the AI.
   let pending = getPending(db, member.id, now);
+  const questionOpen = pending !== null || hasOpenJoinRequest(db, member, now); // the app waits for this member's answer
 
   if (pending?.kind === 'confirm_forget') {
     if (isYes(text)) {
@@ -1042,8 +1222,14 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200)) : call(COPY.nothingToUndo, undoLang));
   }
 
+  // "ok", "thanks", a thumbs up: nothing to do and nothing to say, and no model call. Only when nothing is waiting
+  // for an answer (a place for a photo, a yes to "forget everything", the join code), and never for a first message,
+  // which gets its welcome. A question for the member's name is over by now, and "thanks" is no name: no reply either. The whole message must be the acknowledgement: "ok the keys are in the drawer" goes on.
+  if (!firstContact && !questionOpen && mediaParts.length === 0 && isAcknowledgement(text)) return null;
+
   const candidates = mediaParts.filter(isImagePart);
-  if (HELP_RE.test(text) || (!text && candidates.length === 0)) {
+  const files = mediaParts.filter(isOtherFile); // a PDF, a text file, a video: the member is told it was left out
+  if (HELP_RE.test(text) || (!text && candidates.length === 0 && files.length === 0)) {
     return reply(call(COPY.help, lang, home.invite_code));
   }
 
@@ -1051,15 +1237,31 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   // brain names a photo; a photo that fails keeps its number, so the numbers the reply mentions stay true.
   const used = candidates.slice(0, MAX_PHOTOS_PER_MESSAGE);
   const extraPhotos = candidates.length - used.length;
-  const intake = used.length > 0 ? await takePhotos(deps, { home, parts: used, now }) : [];
+  const deadline = replyDeadline(deps, msg); // the reply is due here; the photos and the brain share the time
+  // deps.photoStepMs: tests shorten the step instead of waiting seconds.
+  const stepMs = Number.isFinite(deps.photoStepMs)
+    ? deps.photoStepMs
+    : Math.min(PHOTO_STEP_MAX_MS, Math.max(deadline - Date.now() - BRAIN_WITH_PHOTOS_MS, PHOTO_STEP_MIN_MS));
+  const intake = used.length > 0 ? await takePhotos(deps, { home, parts: used, now, stepMs, taken }) : [];
   const readable = intake.filter((p) => p.status === 'ok');
   const kept = intake.filter((p) => p.status === 'ok' || p.status === 'convert'); // stored, so they can be linked
   const unreadable = readable.length > 0 ? intake.filter((p) => p.status !== 'ok').map((p) => p.n) : [];
 
-  // Nothing could be stored or read: today's answers. A photo that failed to download or to read gets the retry
-  // text; a format the model cannot read keeps the photo and waits for words (below).
-  if (kept.length === 0 && intake.some((p) => p.status === 'failed')) return reply(call(COPY.photoFailed, lang));
-  if (!text && kept.length === 0) return reply(call(COPY.help, lang, home.invite_code)); // an attachment we cannot use
+  // What was left out and why: the photos that are not ok, and the files that are no picture. `kept` ones are linked later
+  // by the member's words, so they are only named when other photos were read.
+  const problems = [
+    ...intake.filter((p) => p.status !== 'ok').map((p) => ({ n: p.n, reason: p.reason, kept: p.status === 'convert' })),
+    ...files.map(() => ({ n: null, reason: 'notPhoto', kept: false })),
+  ];
+  const sayProblems = (list) => call(COPY.photosUnreadable, lang, list.map(({ n, reason }) => ({ n, reason })), used.length + files.length === 1);
+
+  // Not one photo was kept: each is named with its reason. A photo that did not arrive means the words were not saved
+  // either (they were meant for that photo); a file that is no picture does not stop the words (below).
+  if (used.length > 0 && kept.length === 0 && (intake.some((p) => p.status === 'failed') || !text)) {
+    const why = sayProblems(problems);
+    return reply(text ? `${why} ${call(COPY.textNotSaved, lang)}` : why);
+  }
+  if (used.length === 0 && files.length > 0 && !text) return reply(sayProblems(problems));
 
   // photo number -> stored photo id: this message's photos, else the ones the open question carries
   const stored = new Map(kept.map((p) => [p.n, p.photoId]));
@@ -1068,7 +1270,7 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   if (kept.length > 0 && readable.length === 0 && !text) {
     // Keep the photos and wait for a description in words; the next text is saved together with them.
     setPending(db, member.id, 'need_place', pendingPayload(pending?.payload?.items ?? [], stored, { photo_unreadable: true }), now);
-    return reply(call(COPY.photoConvert, lang));
+    return reply(problems.every((p) => p.reason === 'heic') ? call(COPY.photoConvert, lang) : sayProblems(problems));
   }
 
   // 4. One brain call.
@@ -1094,6 +1296,8 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   if (nameOpen && !input.pending) input.pending = { kind: 'ask_name', payload: {} };
   const last = lastAction(db, member.id, home.id);
   if (last) input.lastAction = last;
+  // What is left of the 15 s once the waiting and the photos took theirs (the brain never takes more than its own 10 s).
+  if (Number.isFinite(msg.waitedMs) || used.length > 0) input.budgetMs = Math.max(deadline - Date.now(), 0);
 
   let decision;
   try {
@@ -1168,7 +1372,8 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
 
   let value = typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '';
   if (!value) value = call(COPY.done, lang);
-  if (unreadable.length > 0) value += `\n\n${call(COPY.photosUnreadable, lang, unreadable)}`;
+  const notices = readable.length > 0 || kept.length === 0 ? problems : problems.filter((p) => !p.kept);
+  if (notices.length > 0) value += `\n\n${sayProblems(notices)}`;
   if (extraPhotos > 0) value += `\n\n${call(COPY.extraPhotos, lang, MAX_PHOTOS_PER_MESSAGE)}`;
 
   const parts = [{ type: 'text', value }];

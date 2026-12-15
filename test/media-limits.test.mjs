@@ -1,4 +1,6 @@
-// What the model API accepts of one photo: the pixel size read from the header, and the checks in loadForModel.
+// What the model API accepts of one photo: the pixel size read from the header, and the checks in loadForModel when
+// sharp is not available (the photo then goes to the model as it came). With sharp, loadForModel scales every photo
+// down first, so these limits are never the reason a photo fails (test/photo-prep.test.mjs).
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -7,6 +9,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { saveInbound, loadForModel, imageDimensions } from '../src/media.js';
 import { MAX_IMAGE_B64, MAX_IMAGE_SIDE, b64Size } from '../src/model-limits.js';
+import { useSharpForTests } from '../src/photo-prep.js';
 
 const HOME = 'home-1';
 const CDN_URL = 'https://cdn.linqapp.com/attachments/partners/p1/a1/photo.jpg';
@@ -130,10 +133,20 @@ async function store(bytes) {
   return saved.photoId;
 }
 
+/** The old checks run when sharp cannot be loaded: make it so for the tests that are about them. */
+function withoutSharp(t) {
+  t.mock.method(console, 'warn', () => {});
+  useSharpForTests(async () => {
+    throw new Error('sharp is not available');
+  });
+  t.after(() => useSharpForTests(null));
+}
+
 /** A png header padded with zeros to this many bytes. */
 const pngOfSize = (bytes, width = 100, height = 100) => Buffer.concat([png(width, height), Buffer.alloc(bytes - 33, 0)]);
 
-test('a photo at the per-image limit (10 MB of base64) goes to the model, one byte over does not', async () => {
+test('without sharp: a photo at the per-image limit (10 MB of base64) goes to the model, one byte over does not', async (t) => {
+  withoutSharp(t);
   const atLimit = 7_500_000;
   assert.equal(b64Size(atLimit), MAX_IMAGE_B64);
   const ok = await loadForModel(await store(pngOfSize(atLimit)), { db });
@@ -144,7 +157,8 @@ test('a photo at the per-image limit (10 MB of base64) goes to the model, one by
   await assert.rejects(loadForModel(await store(pngOfSize(atLimit + 1)), { db }), { code: 'TOO_LARGE_FOR_MODEL' });
 });
 
-test('a photo with more than 8000 px on a side is refused, 8000 x 8000 is allowed', async () => {
+test('without sharp: a photo with more than 8000 px on a side is refused, 8000 x 8000 is allowed', async (t) => {
+  withoutSharp(t);
   const edge = await loadForModel(await store(png(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE)), { db });
   assert.equal(edge.mime, 'image/png');
   await assert.rejects(loadForModel(await store(png(9000, 100)), { db }), { code: 'TOO_LARGE_FOR_MODEL' });
@@ -153,7 +167,8 @@ test('a photo with more than 8000 px on a side is refused, 8000 x 8000 is allowe
   await assert.rejects(loadForModel(await store(webp('VP8X', 8001, 10)), { db }), { code: 'TOO_LARGE_FOR_MODEL' });
 });
 
-test('a photo whose size cannot be read is not refused for its size', async () => {
+test('without sharp: a photo whose size cannot be read is not refused for its size', async (t) => {
+  withoutSharp(t);
   const jpegNoFrame = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xda]), Buffer.alloc(60, 1)]);
   const loaded = await loadForModel(await store(jpegNoFrame), { db });
   assert.equal(loaded.mime, 'image/jpeg');

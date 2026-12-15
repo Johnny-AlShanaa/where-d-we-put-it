@@ -225,7 +225,7 @@ test('use_photo false wins over a photo number', async () => {
   w.brain.next = decision({ actions: [addAction('garage', ['drill'], { use_photo: false, photo: 1 })] });
   await w.send(A, 'garage', photos('u1', 'u2'));
   assert.equal(photoOfItem(w, 'drill'), null);
-  assert.equal(countRows(w.db, 'photos'), 2, 'the photos are still kept');
+  assert.equal(countRows(w.db, 'photos'), 0, 'nothing points to the photos, so they are not kept');
   await w.cleanup();
 });
 
@@ -428,7 +428,7 @@ test('one photo that cannot be downloaded: the others are saved and the reply sa
   assert.equal(photoOfItem(w, 'paint'), m.idOf('u3'));
   assert.equal(countRows(w.db, 'photos'), 2);
   assert.match(r.parts[0].value, /^Saved\./);
-  assert.match(r.parts[0].value, /I couldn't read photo 2, so I left it out\./);
+  assert.match(r.parts[0].value, /Photo 2 didn't reach me, so I left it out\. Please send it again\./);
   assert.ok(textThenMedia(r));
   await w.cleanup();
 });
@@ -440,9 +440,9 @@ test('a photo the model cannot read (HEIC) is stored, left out of the call and n
   const r = await w.send(A, 'garage', photos('u1', 'u2'));
   assert.deepEqual(w.brain.calls[0].images.map((i) => i.n), [1]);
   assert.deepEqual(w.brain.calls[0].unreadablePhotos, [2]);
-  assert.equal(countRows(w.db, 'photos'), 2, 'the HEIC photo is kept');
+  assert.equal(countRows(w.db, 'photos'), 1, 'the HEIC photo is stored while the message is handled, and removed again: nothing points to it');
   assert.ok(m.idOf('u2'));
-  assert.match(r.parts[0].value, /couldn't read photo 2/);
+  assert.match(r.parts[0].value, /Photo 2 is in the HEIC format, which I can't read yet\. Tell me in words what it shows\./);
   await w.cleanup();
 });
 
@@ -453,26 +453,27 @@ test('a photo too large for the model, and a file that is not a picture, are nam
   const r = await w.send(A, 'garage', photos('u1', 'u2', 'u3', 'u4'));
   assert.deepEqual(w.brain.calls[0].images.map((i) => i.n), [1, 3]);
   assert.deepEqual(w.brain.calls[0].unreadablePhotos, [2, 4]);
-  assert.equal(countRows(w.db, 'photos'), 3, 'the file that is not a picture is not kept, the large photo is');
-  assert.equal(w.media.discarded.length, 1);
-  assert.match(r.parts[0].value, /couldn't read photos 2, 4, so I left them out\./);
+  assert.equal(countRows(w.db, 'photos'), 1, 'only the photo an item points to is kept');
+  assert.equal(w.media.discarded.length, 1, 'the file that is not a picture is discarded at once');
+  assert.match(r.parts[0].value, /Photo 2 is too large for me to accept\. Please send a smaller copy\./);
+  assert.match(r.parts[0].value, /Photo 4 isn't a photo I can read/);
   await w.cleanup();
 });
 
-test('the "could not read" sentence follows the language of the message', async () => {
+test('the "did not arrive" sentence follows the language of the message', async () => {
   const w = await start();
   patchMedia(w, { fail: ['u2'] });
   w.brain.next = decision({ lang: 'de', reply: 'Gespeichert.', actions: [addAction('Garage', ['Bohrer'], { use_photo: true, photo: 1 })] });
   const r = await w.send(A, 'Alles ist in der Garage, das sind meine Sachen', photos('u1', 'u2'));
-  assert.match(r.parts[0].value, /Ich konnte Foto 2 nicht lesen/);
+  assert.match(r.parts[0].value, /Foto 2 ist nicht bei mir angekommen, deshalb habe ich es weggelassen\./);
   await w.cleanup();
 });
 
-test('every photo fails to download: today\'s retry answer, no brain call', async () => {
+test('every photo fails to download: each is named, the words were not saved either, no brain call', async () => {
   const w = await start();
   patchMedia(w, { fail: ['u1', 'u2', 'u3'] });
   const r = await w.send(A, 'garage', photos('u1', 'u2', 'u3'));
-  assert.match(r.parts[0].value, /send it again/);
+  assert.match(r.parts[0].value, /^Photos 1, 2, 3 didn't reach me, so I left them out\. Please send them again\. Your message wasn't saved either, so please send it all again\.$/);
   assert.equal(w.brain.calls.length, 0);
   assert.equal(countRows(w.db, 'photos'), 0);
   await w.cleanup();
@@ -506,14 +507,15 @@ test('every photo is HEIC and there are words: the brain is called without image
   await w.cleanup();
 });
 
-test('a file that is not a picture and no words: the help text; with words: the brain without photos', async () => {
+test('files that are not pictures and no words: they are named, no brain call; with words: the brain without photos', async () => {
   const w = await start();
   patchMedia(w, { notImage: ['u1', 'u2'] });
-  const help = await w.send(A, '', photos('u1', 'u2'));
-  assert.match(help.parts[0].value, /Here's how I work/);
+  const said = await w.send(A, '', photos('u1', 'u2'));
+  assert.match(said.parts[0].value, /^Photos 1, 2 aren't photos I can read \(a PDF, a text file or a video, for example\), so I left them out\./);
   assert.equal(w.brain.calls.length, 0);
   w.brain.next = decision({ reply: 'OK.' });
-  await w.send(A, 'what are these?', photos('u1', 'u2'));
+  const answered = await w.send(A, 'what are these?', photos('u1', 'u2'));
+  assert.match(answered.parts[0].value, /^OK\.\n\nPhotos 1, 2 aren't photos I can read/, 'the words are answered, and the reason is added');
   assert.equal('images' in w.brain.calls[0], false);
   assert.equal(countRows(w.db, 'photos'), 0);
   await w.cleanup();
@@ -570,8 +572,8 @@ test('photos that do not fit the request budget are kept out of the call and nam
   const r = await w.send(A, 'garage', photos(...six));
   assert.deepEqual(w.brain.calls[0].images.map((i) => i.n), [1, 2, 3, 4]);
   assert.deepEqual(w.brain.calls[0].unreadablePhotos, [5, 6]);
-  assert.match(r.parts[0].value, /couldn't read photos 5, 6/);
-  assert.equal(countRows(w.db, 'photos'), 6, 'all six are stored');
+  assert.match(r.parts[0].value, /Photos 5, 6 are too large for me to accept/);
+  assert.equal(countRows(w.db, 'photos'), 1, 'all six were stored while the message was handled, only the photo an item points to is kept');
   await w.cleanup();
 });
 
@@ -581,7 +583,7 @@ test('one photo over the per-image limit (10 MB of base64) is left out even when
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('garage', ['drill'], { use_photo: true, photo: 1 })] });
   const r = await w.send(A, 'garage', photos('u1', 'u2'));
   assert.deepEqual(w.brain.calls[0].images.map((i) => i.n), [1]);
-  assert.match(r.parts[0].value, /couldn't read photo 2/);
+  assert.match(r.parts[0].value, /Photo 2 is too large for me to accept/);
   await w.cleanup();
 });
 

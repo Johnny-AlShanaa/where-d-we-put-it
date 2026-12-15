@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createBrain } from '../src/brain.js';
+import { scaleForModel } from '../src/photo-prep.js';
 
 const { ANTHROPIC_API_KEY: apiKey, AI_MODEL: model } = process.env;
 
@@ -26,6 +27,7 @@ Optional:
   AI_EFFORT=low|medium|high|xhigh|max    how hard the model thinks (default low, the fastest)
   AI_THINKING=off|adaptive|default       default off
   AI_TIMEOUT_MS=10000
+  EVAL_NO_SCALE=1                        send photos as they are (by default they are scaled to 1600 px like in the app)
   --image <file> [--text "<caption>"]    add one photo case (jpg, png, webp or gif)
   --only <text>[|<text>...]              run only the cases whose label contains one of these texts
   --repeat <n>                           run every selected case n times and print "x of n ok" per case (the model is not deterministic)
@@ -718,6 +720,19 @@ if (imagePath) {
     image: { data: fs.readFileSync(imagePath), mime },
     expect: { types: arg('--text') ? ['add_items'] : ['need_place', 'add_items'] },
   });
+}
+
+// ---- scale the photos like the app does -----------------------------------------------------------
+// The model gets a JPEG of at most 1600 px (src/photo-prep.js), so the photo cases must be tested the same way.
+if (process.env.EVAL_NO_SCALE !== '1') {
+  const scale = async (img) => {
+    const out = await scaleForModel(img.data);
+    return out ? { data: out.data, mime: 'image/jpeg' } : img; // no sharp in this environment: the photo as it is
+  };
+  for (const c of CASES) {
+    if (c.image) c.image = await scale(c.image);
+    if (Array.isArray(c.images)) c.images = await Promise.all(c.images.map(scale));
+  }
 }
 
 // ---- run -----------------------------------------------------------------------------------------

@@ -82,7 +82,7 @@ test('invited, a photo the model cannot read yet: the photo is kept, the fixed n
   addInvite(w.db, { homeId: homeOf(w).id, contact: GUEST, lang: 'es', now: w.clock.t });
   const r = await w.send(GUEST, '', w.photo());
   assert.equal(w.brain.calls.length, 0);
-  assert.match(r.parts[0].value, /^Guardé tu foto, pero todavía no puedo leer este formato de foto/);
+  assert.match(r.parts[0].value, /^Guardé tu foto, pero todavía no puedo leer el formato HEIC/);
   assert.match(r.parts[0].value, /¡Listo! Te añadieron a la memoria compartida de tu hogar/);
   assert.equal(count(w.db, 'photos'), 1);
   await w.cleanup();

@@ -29,6 +29,8 @@ export const DEMO_NO_JOIN =
   "Joining a home needs the owner's approval: the owner gets a one-time code on their own phone and gives it to you. That works over iMessage, with a second phone. This web sandbox is a single home, so just ask me about it.";
 export const DEMO_DASHBOARD =
   'The owner dashboard opens from a one-time link that is texted to the home owner. For this sample home, open it without a phone at /home?demo=1';
+// "ok" or "thanks" gets no reply over iMessage. The web page needs something to show, so it gets a thumbs up.
+export const DEMO_ACK = '\u{1F44D}';
 export const DEMO_EXPORT =
   'Over iMessage I send the whole home list as a PDF, made in an isolated Luxor sandbox. For this sample home, open the sample dashboard at /home?demo=1 and press the Download button in the Things section.';
 
@@ -219,7 +221,7 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
           { eventId: undefined, chatId: undefined, isGroup: false, sender, service: 'web', text: clean, media: [] },
           deps,
         );
-        return { reply: result ? result.summary : '', photos: [] };
+        return { reply: result ? result.summary : DEMO_ACK, photos: [] };
       } finally {
         const left = busy.get(senderHashValue) - 1;
         if (left > 0) busy.set(senderHashValue, left);

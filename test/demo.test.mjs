@@ -153,7 +153,7 @@ test('a brain failure is a friendly reply with photos [], not an error', async (
   const w = sandboxWorld();
   w.brain.next = new Error('model is down');
   const out = await w.sandbox.reply({ text: 'where are the keys?', session: S1 });
-  assert.match(out.reply, /try again/i);
+  assert.match(out.reply, /send it again/i);
   assert.deepEqual(out.photos, []);
 });
 

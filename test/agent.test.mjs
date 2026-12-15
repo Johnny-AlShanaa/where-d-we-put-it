@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { catalog, getPending, getItem, places, countItems } from '../src/core/items.js';
-import { isGreeting, isNo, isYes } from '../src/agent.js';
+import { COPY, isGreeting, isNo, isYes } from '../src/agent.js';
 import { makeWorld, textThenMedia, decision, chatIdFor, joinWithApproval, memberRowByChat, itemRowsNamed } from './helpers.mjs';
 
 const A = '+10000000001';
@@ -300,10 +300,10 @@ test('first message and the brain fails: the home exists, the retry reply carrie
   await w.cleanup();
 });
 
-test('first message that is only a non-image attachment: the help text, which already shows the code once', async () => {
+test('first message that is only a non-image attachment: it is said why it was left out, and the welcome line shows the code once', async () => {
   const w = await makeWorld();
   const r = await w.send(A, '', w.photo({ mime: 'application/pdf' }));
-  assert.match(r.parts[0].value, /Here's how I work/);
+  assert.match(r.parts[0].value, /That file isn't a photo I can read/);
   assert.equal(r.parts[0].value.match(/JOIN [A-Z]+-\d\d/g).length, 1);
   assert.equal(w.brain.calls.length, 0);
   await w.cleanup();
@@ -462,12 +462,14 @@ test('photo save with use_photo: stored, read for the model, attached to every i
   await w.cleanup();
 });
 
-test('use_photo false: the photo is kept in the photos table but not attached', async () => {
+test('use_photo false: the photo is not attached to the item and, as nothing points to it, it is removed', async () => {
   const w = await makeWorld();
   await w.send(A, 'START');
   w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
   await w.send(A, 'spade in the shed', w.photo());
-  assert.equal(countRows(w.db, 'photos'), 1);
+  assert.equal(countRows(w.db, 'photos'), 0);
+  assert.equal(w.media.saved.length, 1, 'it was stored while the message was handled');
+  assert.equal(await exists(w.media.saved[0].file), false, 'and the file is gone with the row');
   assert.equal(w.db.prepare('SELECT photo_id FROM items').get().photo_id, null);
   await w.cleanup();
 });
@@ -847,9 +849,9 @@ test('brain error: a short try-again reply in English or Arabic, nothing saved',
   w.brain.next = new Error('timeout');
   const en = await w.send(A, 'the keys are on the hook');
   assert.equal(en.parts.length, 1);
-  assert.match(en.parts[0].value, /try again/i);
+  assert.match(en.parts[0].value, /nothing was saved\. Please send it again/);
   const ar = await w.send(A, 'المفاتيح على الخطاف');
-  assert.match(ar.parts[0].value, /حاول مرة أخرى/);
+  assert.equal(ar.parts[0].value, COPY.tryAgain.ar, 'the same words in the member\'s language');
   assert.equal(countRows(w.db, 'items'), 0);
   await w.cleanup();
 });
@@ -890,11 +892,11 @@ test('NEEDS_CONVERSION with a caption: the brain is called with the caption and 
   await w.cleanup();
 });
 
-test('an attachment that is not a photo, with no text, gets the help text and no brain call', async () => {
+test('an attachment that is not a photo, with no text, is named as such and no brain call is made', async () => {
   const w = await makeWorld();
   await w.send(A, 'START');
   const r = await w.send(A, '', { media: [{ mime: 'text/vcard', url: 'u' }] });
-  assert.match(r.parts[0].value, /Here's how I work/);
+  assert.match(r.parts[0].value, /That file isn't a photo I can read/);
   assert.equal(w.brain.calls.length, 0);
   assert.equal(w.media.saved.length, 0);
   await w.cleanup();
@@ -991,7 +993,7 @@ test('the brain language is remembered for fixed replies without letters', async
   await w.send(A, 'مرحبا كيف الحال');
   assert.equal(w.db.prepare('SELECT lang FROM members').get().lang, 'ar');
   const r = await w.send(A, '', w.photo({ mime: 'application/pdf' }));
-  assert.match(r.parts[0].value, /هكذا أعمل/);
+  assert.equal(r.parts[0].value, COPY.photosUnreadable.ar([{ n: null, reason: 'notPhoto' }], true), 'the fixed words, in the remembered language');
   await w.cleanup();
 });
 
@@ -1021,7 +1023,7 @@ test('a downloaded file that is not an image is discarded: no file on disk, no p
   await w.send(A, 'START');
   w.brain.next = decision({ reply: 'OK, noted.' });
   const r = await w.send(A, 'what is this?', w.photo({ mime: undefined }));
-  assert.equal(r.parts[0].value, 'OK, noted.');
+  assert.match(r.parts[0].value, /^OK, noted\.\n\nThat file isn't a photo I can read/, 'the words are answered, and the member is told why the file was left out');
   assert.equal(w.media.saved.length, 1, 'it was downloaded to look at its type');
   assert.equal(w.media.discarded.length, 1);
   assert.equal(await exists(w.media.saved[0].file), false, 'the file is removed again');
@@ -1030,11 +1032,11 @@ test('a downloaded file that is not an image is discarded: no file on disk, no p
   await w.cleanup();
 });
 
-test('a non-image attachment with no text is discarded and gets the help text', async () => {
+test('a non-image attachment with no text is discarded and the member is told it is no photo', async () => {
   const w = await makeWorld({ nonImage: true });
   await w.send(A, 'START');
   const r = await w.send(A, '', w.photo({ mime: undefined }));
-  assert.match(r.parts[0].value, /Here's how I work/);
+  assert.match(r.parts[0].value, /That file isn't a photo I can read/);
   assert.equal(w.brain.calls.length, 0);
   assert.equal(await exists(w.media.saved[0].file), false);
   assert.equal(w.media.discarded.length, 1);
@@ -1047,13 +1049,13 @@ test('a media module without discardSaved, or one whose discardSaved throws, doe
   delete w.media.discardSaved;
   w.brain.next = decision({ reply: 'Fine.' });
   const first = await w.send(A, 'a file', w.photo({ mime: undefined }));
-  assert.equal(first.parts[0].value, 'Fine.');
+  assert.match(first.parts[0].value, /^Fine\./);
 
   w.media.discardSaved = async () => {
     throw new Error('disk error');
   };
   const second = await w.send(A, 'another file', w.photo({ mime: undefined }));
-  assert.equal(second.parts[0].value, 'Fine.');
+  assert.match(second.parts[0].value, /^Fine\./);
   await w.cleanup();
 });
 

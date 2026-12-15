@@ -53,3 +53,13 @@ test('if the text-only fallback fails too, that error goes up and there is no th
   await assert.rejects(() => deliverReply('c1', withPhotos, { send, warn: () => {} }), /500/);
   assert.equal(sent.length, 2);
 });
+
+test('when the photo send got no answer at all (network), no second, different message follows: it might have arrived', async () => {
+  const sent = [];
+  const send = async (chatId, parts) => {
+    sent.push({ chatId, parts });
+    throw Object.assign(new TypeError('fetch failed'), { networkError: true });
+  };
+  await assert.rejects(() => deliverReply('c1', withPhotos, { send, warn: () => {} }), /fetch failed/);
+  assert.equal(sent.length, 1, 'no text-only fallback: the reply with photos may be on its way');
+});

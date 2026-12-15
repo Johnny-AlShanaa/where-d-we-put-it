@@ -1,7 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { verifyWebhook, parseInbound, sendToChat, isAttachmentNotReady } from '../src/linq.js';
+import {
+  verifyWebhook,
+  parseInbound,
+  sendToChat,
+  isAttachmentNotReady,
+  SEND_TRANSIENT_DELAYS_MS,
+  SEND_MAX_RETRY_AFTER_MS,
+  SEND_BUDGET_MS,
+} from '../src/linq.js';
 
 const rawKey = crypto.randomBytes(24);
 const secret = 'whsec_' + rawKey.toString('base64');
@@ -89,15 +97,20 @@ test('parses the older message.received shape', () => {
 const realFetch = globalThis.fetch;
 const realKey = process.env.LINQ_API_KEY;
 
-/** Replace fetch with a queue of responses ({status, body}); records the number of calls. */
+/**
+ * Replace fetch with a queue of responses ({status, body, headers}) or failures ({fail: Error}); records the number of
+ * calls and every request body (`state.bodies`, parsed).
+ */
 function mockLinq(t, responses) {
-  const state = { calls: 0 };
+  const state = { calls: 0, bodies: [] };
   process.env.LINQ_API_KEY = 'test-key';
   if (!console.warn.mock) t.mock.method(console, 'warn', () => {});
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (url, init) => {
     const next = responses[Math.min(state.calls, responses.length - 1)];
     state.calls++;
-    return new Response(typeof next.body === 'string' ? next.body : JSON.stringify(next.body), { status: next.status });
+    state.bodies.push(init?.body ? JSON.parse(init.body) : null);
+    if (next.fail) throw next.fail;
+    return new Response(typeof next.body === 'string' ? next.body : JSON.stringify(next.body), { status: next.status, headers: next.headers });
   };
   t.after(() => {
     globalThis.fetch = realFetch;
@@ -117,7 +130,7 @@ const ok = { status: 200, body: { chat_id: 'c1' } };
 test('a failed send throws an error with status and parsed body, message unchanged', async (t) => {
   mockLinq(t, [{ status: 400, body: { code: 1001, message: 'bad parts' } }]);
   await assert.rejects(
-    () => sendToChat('c1', [{ type: 'text', value: 'hi' }]),
+    () => sendToChat('c1', [{ type: 'text', value: 'hi' }], { sleep: async () => assert.fail('a 400 is not waited for') }),
     (err) => {
       assert.equal(err.status, 400);
       assert.deepEqual(err.body, { code: 1001, message: 'bad parts' });
@@ -130,7 +143,7 @@ test('a failed send throws an error with status and parsed body, message unchang
 test('a failed send with a body that is not JSON has body null', async (t) => {
   mockLinq(t, [{ status: 502, body: '<html>bad gateway</html>' }]);
   await assert.rejects(
-    () => sendToChat('c1', [{ type: 'text', value: 'hi' }]),
+    () => sendToChat('c1', [{ type: 'text', value: 'hi' }], { sleep: async () => {} }),
     (err) => err.status === 502 && err.body === null && /bad gateway/.test(err.message),
   );
 });
@@ -190,4 +203,115 @@ test('other errors, and text-only sends, are not retried', async (t) => {
   state = mockLinq(t, [notReady, ok]);
   await assert.rejects(() => sendToChat('c1', [{ type: 'text', value: 'hi' }], { sleep: async () => assert.fail('must not wait') }), /404/);
   assert.equal(state.calls, 1);
+});
+
+// ---- sending: the idempotency key, and trying again after a failure that can pass ----
+
+const TEXT = [{ type: 'text', value: 'hi' }];
+const keyOf = (body) => body?.message?.idempotency_key;
+const tooBusy = (headers) => ({ status: 429, body: { code: 1429, message: 'slow down' }, headers });
+const down = { status: 503, body: { message: 'unavailable' } };
+const connectionReset = () => ({ fail: Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }) });
+
+test('every send carries an idempotency key inside message, next to the parts, and a new send gets a new key', async (t) => {
+  const state = mockLinq(t, [ok]);
+  await sendToChat('c1', TEXT);
+  await sendToChat('c1', TEXT);
+  assert.deepEqual(state.bodies[0].message.parts, TEXT);
+  assert.match(keyOf(state.bodies[0]), /^[0-9a-f-]{36}$/);
+  assert.notEqual(keyOf(state.bodies[0]), keyOf(state.bodies[1]));
+  assert.equal(state.bodies[0].idempotency_key, undefined, 'the key is part of message, not of the top level');
+});
+
+test('a 5xx is sent again with the SAME key (the first one may have gone through), then succeeds', async (t) => {
+  const state = mockLinq(t, [down, down, ok]);
+  const waits = [];
+  const result = await sendToChat('c1', TEXT, { sleep: async (ms) => waits.push(ms) });
+  assert.deepEqual(result, { chat_id: 'c1' });
+  assert.equal(state.calls, 3);
+  assert.equal(new Set(state.bodies.map(keyOf)).size, 1, 'one message, one key');
+  assert.deepEqual(waits, SEND_TRANSIENT_DELAYS_MS);
+});
+
+test('a network error is sent again with the same key, at most twice', async (t) => {
+  let state = mockLinq(t, [connectionReset(), ok]);
+  await sendToChat('c1', TEXT, { sleep: async () => {} });
+  assert.equal(state.calls, 2);
+  assert.equal(keyOf(state.bodies[0]), keyOf(state.bodies[1]));
+
+  state = mockLinq(t, [connectionReset()]);
+  await assert.rejects(
+    () => sendToChat('c1', TEXT, { sleep: async () => {} }),
+    (err) => err.networkError === true && /fetch failed/.test(err.message),
+  );
+  assert.equal(state.calls, 3, 'the first send and two more, no more');
+});
+
+test('a 429 is sent again with a NEW key (it was refused for sure) and waits for the Retry-After it was given', async (t) => {
+  const state = mockLinq(t, [tooBusy({ 'Retry-After': '2' }), ok]);
+  const waits = [];
+  await sendToChat('c1', TEXT, { sleep: async (ms) => waits.push(ms) });
+  assert.equal(state.calls, 2);
+  assert.notEqual(keyOf(state.bodies[0]), keyOf(state.bodies[1]));
+  assert.deepEqual(waits, [2000]);
+});
+
+test('a retry_after in the body counts too, and a Retry-After longer than the cap is not waited for', async (t) => {
+  let state = mockLinq(t, [{ status: 429, body: { retry_after: 1 } }, ok]);
+  const waits = [];
+  await sendToChat('c1', TEXT, { sleep: async (ms) => waits.push(ms) });
+  assert.deepEqual(waits, [1000]);
+
+  const tooLong = String(SEND_MAX_RETRY_AFTER_MS / 1000 + 1);
+  state = mockLinq(t, [tooBusy({ 'Retry-After': tooLong }), ok]);
+  await assert.rejects(() => sendToChat('c1', TEXT, { sleep: async () => assert.fail('must not wait') }), /429/);
+  assert.equal(state.calls, 1, 'the reply would be too late anyway');
+});
+
+test('a 4xx other than 408 and 429 is never sent again, and without a key nothing is sent', async (t) => {
+  for (const status of [400, 401, 403, 404, 422]) {
+    const state = mockLinq(t, [{ status, body: { message: 'no' } }, ok]);
+    await assert.rejects(() => sendToChat('c1', TEXT, { sleep: async () => assert.fail('must not wait') }), new RegExp(String(status)));
+    assert.equal(state.calls, 1, String(status));
+  }
+  delete process.env.LINQ_API_KEY;
+  globalThis.fetch = async () => assert.fail('no request without a key');
+  await assert.rejects(() => sendToChat('c1', TEXT), /LINQ_API_KEY/);
+});
+
+test('the whole send stays inside its budget: no new try starts when the waiting would reach it', async (t) => {
+  const state = mockLinq(t, [down]);
+  let clock = 0;
+  const waits = [];
+  await assert.rejects(
+    () =>
+      sendToChat('c1', TEXT, {
+        budgetMs: 1000,
+        now: () => clock,
+        sleep: async (ms) => {
+          waits.push(ms);
+          clock += ms;
+        },
+      }),
+    /503/,
+  );
+  assert.deepEqual(waits, [500], 'the second wait (1500 ms) would pass the budget');
+  assert.equal(state.calls, 2);
+  assert.ok(SEND_BUDGET_MS <= 20_000);
+});
+
+test('error 2007 and a 5xx in the same send: the key changes after 2007 and stays after the 5xx', async (t) => {
+  const state = mockLinq(t, [notReady, down, ok]);
+  await sendToChat('c1', MEDIA_PARTS, { sleep: async () => {} });
+  const [first, second, third] = state.bodies.map(keyOf);
+  assert.notEqual(first, second, 'after 2007 the message was not delivered: new key');
+  assert.equal(second, third, 'after the 5xx the same key goes again');
+});
+
+test('the log line of a retry has the status and the count, never the message', async (t) => {
+  mockLinq(t, [down, ok]);
+  await sendToChat('c1', [{ type: 'text', value: 'my passport is in the safe' }], { sleep: async () => {} });
+  const lines = console.warn.mock.calls.map((c) => c.arguments.join(' '));
+  assert.ok(lines.some((l) => /send failed \(503\)/.test(l)));
+  assert.ok(!lines.some((l) => l.includes('passport')));
 });

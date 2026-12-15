@@ -373,3 +373,49 @@ test('the defaults are 2000 and 5000 ms, and the env values are used when no opt
     }
   }
 });
+
+test('the agent is told how long the message already waited: the quiet time for more parts counts', async () => {
+  const s = setup();
+  const first = s.processInbound(event([text("it's on the shelf")]), 0);
+  s.timers.advance(1000);
+  const second = s.processInbound(event([photo('m1')]), 1000);
+  s.timers.advance(2000);
+  await Promise.all([first, second]);
+  assert.equal(s.handled[0].waitedMs, 3000, '1 s until the photo, then 2 s quiet');
+});
+
+test('the agent is told how long the message already waited: the turn before it counts too', async () => {
+  const turnGate = gate();
+  const waits = [];
+  const s = setup({
+    coalesceMs: 0,
+    handle: async (msg) => {
+      waits.push(msg.waitedMs);
+      if (msg.text === 'one') await turnGate.wait();
+      return { parts: [{ type: 'text', value: msg.text }], summary: msg.text };
+    },
+  });
+  const p1 = s.processInbound(event([text('one')]), 0);
+  const p2 = s.processInbound(event([text('two')]), 500);
+  await tick();
+  s.timers.advance(4000);
+  turnGate.open();
+  await Promise.all([p1, p2]);
+  assert.deepEqual(waits, [0, 3500], 'the second message was received at 500 ms and was handled at 4000 ms');
+});
+
+test('nothing to say (an acknowledgement): no send, no out line, and the next message is still handled', async () => {
+  let n = 0;
+  const s = setup({
+    coalesceMs: 0,
+    handle: async (msg) => {
+      n++;
+      return n === 1 ? null : { parts: [{ type: 'text', value: msg.text }], summary: msg.text };
+    },
+  });
+  await s.processInbound(event([text('ok')]), 0);
+  assert.equal(s.delivered.length, 0);
+  assert.ok(!s.logs.some((line) => /dir=out/.test(line)), 'no out line for a reply that was not sent');
+  await s.processInbound(event([text('where is the tape?')]), 1);
+  assert.equal(s.delivered.length, 1);
+});

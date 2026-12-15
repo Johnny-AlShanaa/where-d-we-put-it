@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { saveInbound, loadForModel, toOutboundPart, documentToOutboundPart, detectType, discardSaved, UPLOAD_TTL_MS } from '../src/media.js';
+import { saveInbound, loadForModel, toOutboundPart, documentToOutboundPart, detectType, discardSaved, MAX_PHOTO_DOWNLOAD_BYTES, UPLOAD_TTL_MS } from '../src/media.js';
+import { inspect, makeJpeg } from './image-fixtures.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CDN_URL = 'https://cdn.linqapp.com/attachments/partners/p1/a1/photo.jpg';
@@ -136,13 +137,16 @@ test('heic is detected and loadForModel throws NEEDS_CONVERSION', async () => {
   await assert.rejects(loadForModel(saved.photoId, { db }), { code: 'NEEDS_CONVERSION' });
 });
 
-test('loadForModel returns the bytes and mime of a jpeg', async () => {
-  const bytes = jpegBytes(200);
-  const saved = await saveBytes(bytes);
+test('loadForModel returns a JPEG made for the model (a real picture is scaled, a broken one is DAMAGED)', async () => {
+  const saved = await saveBytes(await makeJpeg({ width: 300, height: 200 }));
   insertPhoto(saved);
   const loaded = await loadForModel(saved.photoId, { db });
   assert.equal(loaded.mime, 'image/jpeg');
-  assert.deepEqual(loaded.data, bytes);
+  assert.deepEqual(await inspect(loaded.data), { width: 300, height: 200, format: 'jpeg', orientation: undefined, hasExif: false, hasIcc: false });
+
+  const broken = await saveBytes(jpegBytes(200)); // the signature of a jpeg and nothing behind it
+  insertPhoto(broken);
+  await assert.rejects(loadForModel(broken.photoId, { db }), { code: 'DAMAGED' });
 });
 
 test('loadForModel and toOutboundPart report NOT_FOUND for a missing row or file', async () => {
@@ -157,17 +161,18 @@ test('loadForModel and toOutboundPart report NOT_FOUND for a missing row or file
   assert.equal(calls.length, 0);
 });
 
-test('a download over 10 MB is rejected, by content-length and by streamed size, and nothing is stored', async () => {
+test('a download over the 30 MB photo cap is rejected, by content-length and by streamed size, and nothing is stored', async () => {
   const dest = { db, homeId: HOME, dataDir: tmp };
-  const big = Buffer.alloc(10 * 1024 * 1024 + 1, 9);
+  const big = Buffer.alloc(MAX_PHOTO_DOWNLOAD_BYTES + 1, 9);
+  const half = Math.floor(big.length / 2);
 
   mockFetch(() => new Response(big, { status: 200 })); // content-length is set by Response
   await assert.rejects(saveInbound({ url: CDN_URL }, dest), { code: 'TOO_LARGE' });
 
   mockFetch(() => new Response(new ReadableStream({
     start(controller) {
-      controller.enqueue(big.subarray(0, 6 * 1024 * 1024));
-      controller.enqueue(big.subarray(6 * 1024 * 1024));
+      controller.enqueue(big.subarray(0, half));
+      controller.enqueue(big.subarray(half));
       controller.close();
     },
   }), { status: 200 })); // no content-length: the cap is enforced while reading
@@ -194,6 +199,52 @@ test('a download that never finishes times out', async () => {
     clearTimeout(keepAlive);
   }
   assert.ok(Date.now() - started < 2000);
+});
+
+/** A response whose body keeps trickling one byte every few ms, whatever anybody aborts. `state.pulled` counts the pieces read. */
+function trickle(state, { everyMs = 5, declared = null } = {}) {
+  const body = new ReadableStream({
+    async pull(controller) {
+      await new Promise((r) => setTimeout(r, everyMs));
+      state.pulled++;
+      controller.enqueue(new Uint8Array([7]));
+    },
+    cancel() {
+      state.cancelled = true;
+    },
+  });
+  return new Response(body, { status: 200, headers: declared ? { 'content-length': String(declared) } : {} });
+}
+
+test('a server that trickles bytes and ignores the abort still ends at the deadline, and reading stops', async () => {
+  const state = { pulled: 0, cancelled: false };
+  mockFetch(() => trickle(state));
+  const keepAlive = setTimeout(() => {}, 5000);
+  const started = Date.now();
+  try {
+    await assert.rejects(saveInbound({ url: CDN_URL }, { db, homeId: HOME, dataDir: tmp, timeoutMs: 150 }), { code: 'TIMEOUT' });
+  } finally {
+    clearTimeout(keepAlive);
+  }
+  assert.ok(Date.now() - started < 1500, 'the wait ends at the deadline, not when the server is done');
+  await new Promise((r) => setTimeout(r, 120));
+  const afterwards = state.pulled;
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(state.pulled, afterwards, 'nobody keeps reading a body nobody waits for');
+  assert.equal(state.cancelled, true, 'the stream was told to stop');
+  assert.deepEqual(await fs.readdir(path.join(tmp, 'photos', HOME)).catch(() => []), []);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM photos').get().n, 0);
+});
+
+test('headers arrive in time but the body never does: timeout, no file', async () => {
+  mockFetch(() => new Response(new ReadableStream({ pull: () => new Promise(() => {}) }), { status: 200 }));
+  const keepAlive = setTimeout(() => {}, 5000);
+  try {
+    await assert.rejects(saveInbound({ url: CDN_URL }, { db, homeId: HOME, dataDir: tmp, timeoutMs: 60 }), { code: 'TIMEOUT' });
+  } finally {
+    clearTimeout(keepAlive);
+  }
+  assert.deepEqual(await fs.readdir(path.join(tmp, 'photos', HOME)).catch(() => []), []);
 });
 
 test('download errors: http status, empty body, bad url, bad home id', async () => {

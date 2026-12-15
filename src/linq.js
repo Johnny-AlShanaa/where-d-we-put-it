@@ -47,25 +47,46 @@ function headerValue(v) {
 async function linqFetch(method, pathname, body) {
   const key = process.env.LINQ_API_KEY;
   if (!key) throw new Error('LINQ_API_KEY is not set');
-  const res = await fetch(`${API}${pathname}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${key}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(10_000),
-  });
-  const text = await res.text();
+  let res;
+  let text;
+  try {
+    res = await fetch(`${API}${pathname}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(10_000),
+    });
+    text = await res.text();
+  } catch (err) {
+    // No answer (the connection broke, a timeout, a failed lookup): Linq may or may not have got the request.
+    // sendToChat reads this flag to decide whether sending again is safe. The message is the platform's own.
+    err.networkError = true;
+    throw err;
+  }
   if (!res.ok) {
     // The message stays as before; status and the parsed JSON body (null if it was not JSON) ride along.
     const err = new Error(`Linq ${method} ${pathname} -> ${res.status}: ${text.slice(0, 300)}`);
     err.status = res.status;
     err.body = parseJson(text);
+    err.retryAfterMs = retryAfterOf(res.headers, err.body);
     throw err;
   }
   return text ? JSON.parse(text) : null;
+}
+
+/** How long Linq asked us to wait (header Retry-After in seconds or as a date, else retry_after in the body), in ms, or null. */
+function retryAfterOf(headers, body) {
+  const fromBody = body?.retry_after ?? body?.error?.retry_after;
+  const raw = headers?.get?.('retry-after') ?? fromBody;
+  if (raw == null || raw === '') return null;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds)) return seconds >= 0 ? Math.round(seconds * 1000) : null;
+  const date = Date.parse(String(raw));
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
 }
 
 function parseJson(text) {
@@ -79,6 +100,10 @@ function parseJson(text) {
 export const ATTACHMENT_NOT_READY = 2007;
 export const SEND_RETRY_DELAY_MS = 2500;
 export const SEND_MAX_RETRIES = 2;
+// A send that failed in a way that can pass (the network, a 5xx, a rate limit) is made again, twice at most.
+export const SEND_TRANSIENT_DELAYS_MS = [500, 1500];
+export const SEND_MAX_RETRY_AFTER_MS = 5000; // a longer Retry-After is not waited for: the reply would be too late anyway
+export const SEND_BUDGET_MS = 20_000; // no new try is started when the waiting so far plus the next wait reaches this
 
 /** Error codes found in a Linq error body, whatever shape it has (flat, nested or a list). */
 function errorCodes(body) {
@@ -103,25 +128,79 @@ export function isAttachmentNotReady(err) {
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * Whether sending again could pass, and with which key. A send that was refused for sure (2007 attachment not ready,
+ * 429 rate limit) was not delivered, so the next one is a new message. A send we do not know the fate of (no answer,
+ * HTTP 408 or 5xx) may have been delivered: it is sent again only with the same idempotency key, which makes Linq
+ * answer with the first message instead of delivering a second one.
+ * @returns {{sameKey: boolean, waitMs: number} | null} null: do not send again
+ */
+function resend(err) {
+  if (err?.networkError) return { sameKey: true, waitMs: null };
+  const status = err?.status;
+  if (status === 429) {
+    const asked = err.retryAfterMs;
+    if (Number.isFinite(asked) && asked > SEND_MAX_RETRY_AFTER_MS) return null;
+    return { sameKey: false, waitMs: Number.isFinite(asked) ? asked : null };
+  }
+  if (status === 408 || status >= 500) {
+    const asked = err.retryAfterMs;
+    if (Number.isFinite(asked) && asked > SEND_MAX_RETRY_AFTER_MS) return null;
+    return { sameKey: true, waitMs: Number.isFinite(asked) ? asked : null };
+  }
+  return null;
+}
+
+/**
  * Send a message into an existing chat.
  * Parts: {type:'text', value} and/or {type:'media', url | attachment_id}.
  * Two text parts in a row are not allowed by Linq.
- * A send right after an attachment upload can fail with error 2007 (attachment not ready): when the
- * parts carry media, wait and retry, at most `maxRetries` times.
+ * Every send carries an idempotency key (inside `message`, as the Linq docs say), so the same reply cannot be
+ * delivered twice. A send right after an attachment upload can fail with error 2007 (attachment not ready): when the
+ * parts carry media, wait and retry, at most `maxRetries` times. A network error, a 429 or a 5xx is sent again
+ * once or twice after a short wait (see resend), as long as the whole send stays under `budgetMs`.
  * @param {string} chatId
  * @param {object[]} parts
- * @param {{retryDelayMs?: number, maxRetries?: number, sleep?: (ms: number) => Promise<void>}} [opts]
- *   sleep and the delay are injectable so tests do not wait.
+ * @param {{retryDelayMs?: number, maxRetries?: number, sleep?: (ms: number) => Promise<void>,
+ *          transientDelaysMs?: number[], budgetMs?: number, now?: () => number}} [opts]
+ *   sleep, the delays and the clock are injectable so tests do not wait.
  */
-export async function sendToChat(chatId, parts, { retryDelayMs = SEND_RETRY_DELAY_MS, maxRetries = SEND_MAX_RETRIES, sleep = sleepMs } = {}) {
+export async function sendToChat(
+  chatId,
+  parts,
+  {
+    retryDelayMs = SEND_RETRY_DELAY_MS,
+    maxRetries = SEND_MAX_RETRIES,
+    sleep = sleepMs,
+    transientDelaysMs = SEND_TRANSIENT_DELAYS_MS,
+    budgetMs = SEND_BUDGET_MS,
+    now = Date.now,
+  } = {},
+) {
   const hasMedia = Array.isArray(parts) && parts.some((p) => p?.type === 'media');
-  for (let attempt = 0; ; attempt++) {
+  const started = now();
+  let key = crypto.randomUUID();
+  let notReady = 0;
+  let transient = 0;
+  for (;;) {
     try {
-      return await linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/messages`, { message: { parts } });
+      return await linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/messages`, { message: { parts, idempotency_key: key } });
     } catch (err) {
-      if (!hasMedia || attempt >= maxRetries || !isAttachmentNotReady(err)) throw err;
-      console.warn(`[linq] attachment not ready (2007), retry ${attempt + 1} of ${maxRetries} in ${retryDelayMs} ms`);
-      await sleep(retryDelayMs);
+      if (hasMedia && notReady < maxRetries && isAttachmentNotReady(err)) {
+        notReady++;
+        console.warn(`[linq] attachment not ready (2007), retry ${notReady} of ${maxRetries} in ${retryDelayMs} ms`);
+        key = crypto.randomUUID(); // refused for sure: the next send is a new message
+        await sleep(retryDelayMs);
+        continue;
+      }
+      const again = transient < transientDelaysMs.length ? resend(err) : null;
+      if (!again) throw err;
+      const waitMs = again.waitMs ?? transientDelaysMs[transient];
+      if (now() - started + waitMs >= budgetMs) throw err;
+      transient++;
+      // Status or kind only: never the text of the message.
+      console.warn(`[linq] send failed (${err.networkError ? 'network' : err.status}), sending again in ${waitMs} ms, try ${transient} of ${transientDelaysMs.length}`);
+      if (!again.sameKey) key = crypto.randomUUID();
+      await sleep(waitMs);
     }
   }
 }

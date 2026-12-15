@@ -232,7 +232,7 @@ test('20 actions in one decision all run, 21 are refused whole: nothing moves an
   w.brain.next = decision({ reply: 'Moved all 21 things.', actions: moveAll(ids) });
   const refused = await w.send(A, 'The Christmas box is in the attic now');
   assert.doesNotMatch(refused.parts[0].value, /Moved all 21/, 'the reply must not claim what was not done');
-  assert.match(refused.parts[0].value, /try again/i);
+  assert.match(refused.parts[0].value, /nothing was saved/i);
   for (const n of names) assert.equal(placeOf(w, n), 'garage, Christmas box', `${n} did not move`);
 
   w.brain.next = decision({ reply: 'Moved 20 things, 1 is left. Say it again to move the rest.', actions: moveAll(ids.slice(0, 20)) });
@@ -326,7 +326,7 @@ test('a new photo of a box that already has things: the brain sees what is in it
   for (const n of ['lights', 'tree stand', 'star']) {
     assert.ok(!historyFor(w.db, idOf(w, n)).some((h) => h.action === 'delete' || h.action === 'move'), `${n} is untouched`);
   }
-  assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM photos').get().n, photoRows + 1, 'the photo is kept, attached to nothing');
+  assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM photos').get().n, photoRows, 'a photo that shows nothing new is attached to nothing, so it is not kept');
   await w.cleanup();
 });
 

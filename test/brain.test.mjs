@@ -45,7 +45,7 @@ function fakeClient(responder) {
 }
 
 function brainWith(client, extra = {}) {
-  return createBrain({ apiKey: 'test-key', model: MODEL, client, log: silent, ...extra });
+  return createBrain({ apiKey: 'test-key', model: MODEL, client, log: silent, sleep: async () => {}, ...extra });
 }
 
 const INPUT = { text: 'hello', catalog: CATALOG, places: ['garage, top shelf'], memberName: 'Sara' };
@@ -688,10 +688,10 @@ test('a refusal throws REFUSAL and is not retried', async () => {
   assert.equal(client.calls.length, 1);
 });
 
-test('an SDK timeout error throws TIMEOUT', async () => {
+test('an SDK timeout error throws TIMEOUT, after one more try while time is left (test/model-retry.test.mjs)', async () => {
   const client = fakeClient(() => { throw new Anthropic.APIConnectionTimeoutError(); });
   await assert.rejects(brainWith(client).think(INPUT), { code: 'TIMEOUT' });
-  assert.equal(client.calls.length, 1);
+  assert.equal(client.calls.length, 2);
 });
 
 test('a client that never answers is cut off at timeoutMs', async () => {

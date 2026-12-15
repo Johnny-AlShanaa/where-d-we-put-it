@@ -199,8 +199,14 @@ export function createInboundProcessor({
   /** Handle one merged batch: the agent, then the send, then the outbound log lines. Returns the notifications started. */
   async function runBatch(msg, firstReceivedAt) {
     const who = pseudonym(msg.sender);
-    const reply = voice ? await voice.handle(msg, (m) => handle(m, agentDeps)) : await handle(msg, agentDeps);
-    if (!reply) return [];
+    // How long this message has already waited (for more parts of it, for the turn before it, for the voice step): the
+    // agent keeps the whole reply inside 15 s, so it needs to know how much of that is gone.
+    const waited = (m) => {
+      const waitedMs = now() - firstReceivedAt;
+      return Number.isFinite(waitedMs) ? { ...m, waitedMs: Math.max(waitedMs, 0) } : m;
+    };
+    const reply = voice ? await voice.handle(waited(msg), (m) => handle(waited(m), agentDeps)) : await handle(waited(msg), agentDeps);
+    if (!reply) return []; // nothing to say: an acknowledgement that needs no answer (src/core/ack.js)
     const notes = (Array.isArray(reply.notify) ? reply.notify : []).filter((n) => n?.chatId && Array.isArray(n.parts) && n.parts.length > 0);
     const notifications = [];
     let followUpStarted = false;
