@@ -25,6 +25,8 @@ import {
   parseDailyCap,
 } from './home-export.js';
 import { luxorConfigured } from './luxor.js';
+import { sharedTranscriber, voiceSnapshotId } from './luxor-voice.js';
+import { createVoice } from './voice.js';
 import { publicBaseUrl, safeBaseUrl, serveBrand } from './brand.js';
 import * as media from './media.js';
 
@@ -91,11 +93,16 @@ const demoExporter = createHomeExporter({
   limits: { session: { limit: DEMO_LISTS_PER_SESSION_HOUR, windowMs: HOUR_MS }, ip: { limit: DEMO_LISTS_PER_IP_HOUR, windowMs: HOUR_MS } },
 });
 if (process.env.LUXOR_API_KEY && !luxorConfigured()) console.warn('[config] LUXOR_API_KEY does not look like a Luxor key (it must start with lx_ or tk_), the home list is switched off');
+if (process.env.LUXOR_VOICE_SNAPSHOT_ID && !voiceSnapshotId()) console.warn('[config] LUXOR_VOICE_SNAPSHOT_ID does not look like a snapshot id, voice messages are switched off');
+else if (voiceSnapshotId() && !luxorConfigured()) console.warn('[config] LUXOR_VOICE_SNAPSHOT_ID is set but LUXOR_API_KEY is not usable, voice messages are switched off');
 
 // uploadsEnabled: photos may be uploaded to Linq ahead of time (needs the Linq key).
 const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter };
 const demoGuard = createDemoGuard();
-const processInbound = createInboundProcessor({ agentDeps });
+// Voice messages: speech to text in a Luxor sandbox (needs LUXOR_API_KEY and LUXOR_VOICE_SNAPSHOT_ID, docs/LUXOR.md).
+// Without them the feature is off and a voice message gets one short line that says to type it.
+const voice = createVoice({ db, transcriber: sharedTranscriber() });
+const processInbound = createInboundProcessor({ agentDeps, voice });
 // The web sandbox: its own in-memory homes, never mixed with real ones (see src/demo.js).
 const demoSandbox = createDemoSandbox({ brain });
 // The owner's dashboard API. Messages to members (approve, deny) go out through the same sender as replies.

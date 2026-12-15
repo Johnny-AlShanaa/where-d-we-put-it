@@ -7,9 +7,10 @@ This page is for people who use the bot, and for anyone judging it. It says what
 - Your phone number and e-mail address are never stored. The bot keeps only a keyed hash of them (a one-way fingerprint that cannot be turned back into the number).
 - With a data key set on the server (`DATA_KEY`), everything you typed or sent is encrypted in the database and on disk: item names, places, descriptions, tags, member names, chat ids, the text of the message mirror, and your photos.
 - Server logs hold no message text and no phone numbers, only a pseudonym, a length and a timing.
+- Voice messages are turned into text in an isolated sandbox that has no network access and is closed right after. The audio is never saved: not in the database, not on disk, not in a log. Only the words are used, like typed text.
 - The public live feed on the website shows only the demo phone's own messages. Messages from real users are never shown there.
 - Message turns are deleted after 7 days. "Forget everything" wipes a home on the spot.
-- Your message text and photos do go to an AI model provider so the bot can understand them, and to an isolated sandbox when you ask for a PDF. That happens in transit only and is described below. Nothing is sent to anyone else.
+- Your message text and photos do go to an AI model provider so the bot can understand them, and to an isolated sandbox when you ask for a PDF. A voice message goes to an isolated sandbox too, to be turned into text. That happens in transit only and is described below. Nothing is sent to anyone else.
 
 ## What is stored, and how it is protected
 
@@ -51,13 +52,14 @@ It protects the data at rest: a copy of the database file, a backup, a disk imag
 
 ## Never stored
 
+- Voice messages (the audio). It is downloaded into the server's memory, sent to a sandbox for one run and then dropped. No file of it is written on our side, and the sandbox that held it is closed and deleted. The words that were understood are not stored either, apart from what a typed message with the same words would also store (for example the item and its place, after you asked to save it).
 - Phone numbers and e-mail addresses of senders. A sender is `HMAC-SHA256(secret, normalized number or e-mail)`, where the secret is `TURNS_SALT` when set, else a random one the server makes once (kept encrypted when `DATA_KEY` is set). Setting `TURNS_SALT` in the environment is recommended: then the hashing secret is not in the database at all.
 - The numbers of `MIRROR_NUMBERS` (below): they are hashed in memory the same way and compared as hashes.
 - Join codes, dashboard links and sessions: only their keyed hashes.
 
 ## Logs
 
-The console shows, for each message: a pseudonym (a short hash, not reversible to the number), the direction, the length of the text, the number of photos and the time it took. It never shows message text, a phone number, an e-mail, a photo, a key or a decrypted value. Errors from other services are logged by HTTP status only. Startup messages about configuration say what is wrong, never the value (for example "2 entries ignored", not which ones).
+The console shows, for each message: a pseudonym (a short hash, not reversible to the number), the direction, the length of the text, the number of photos and the time it took. It never shows message text, a phone number, an e-mail, a photo, a key or a decrypted value. For a voice message there is one more line with the pseudonym, the time in milliseconds, the length of the audio in seconds and the length of the words in characters, or the reason it was not understood. Never the words, never the audio. A voice message counts as one attachment in the message line and in the message mirror, and the mirror holds no transcript of it. Errors from other services are logged by HTTP status only. Startup messages about configuration say what is wrong, never the value (for example "2 entries ignored", not which ones).
 
 ## The public live feed
 
@@ -73,7 +75,7 @@ The companion web page has a live feed backed by `GET /api/turns`. It shows only
 | Web tester sample homes | 24 hours, in memory only |
 | Items, places, history, photos | Until you delete them, or say "forget everything" |
 
-"Forget everything" (the bot asks yes or no first) deletes the home's items, their history, their photos (the files too), open questions and undo steps. Deleted values are overwritten in the database file (`secure_delete`), and a photo file is removed from disk.
+"Forget everything" (the bot asks yes or no first, and for a voice message it asks you to type the YES, so a mishearing cannot delete a home) deletes the home's items, their history, their photos (the files too), open questions and undo steps. Deleted values are overwritten in the database file (`secure_delete`), and a photo file is removed from disk.
 
 ## Who else sees your data
 
@@ -81,6 +83,7 @@ These services handle your data for a moment, to do what you asked. None of them
 
 - The messaging service (Linq) carries your iMessages to the bot and back. It sees them as the messaging service. Photos the bot sends back are uploaded there so they can be attached to a reply.
 - The AI model provider reads your message text, and the photo if you sent one, together with the item names, places and descriptions of your home that are needed to answer, so the bot can understand what you wrote and find your things. This is in transit, per message. The data is decrypted in memory just for that call. What the provider does with API traffic is governed by its own terms, which this project does not control.
+- An isolated Luxor sandbox turns a voice message into text. A new sandbox is made from a prepared image that holds an open speech model (the speech is understood there, not by an outside speech service), it has no outbound network at all, it receives the audio and nothing else (no number, no hash, no home data), and it is closed right after, also when something goes wrong. The audio is deleted with it. The limits (60 seconds of speech, a number of voice messages per person and per day) keep it from being abused. When it is switched off or fails, you are asked to type the message, or to use the microphone key on the iPhone keyboard.
 - An isolated Luxor sandbox makes the PDF when you ask for the home list. It receives the list's text and photos only (never phone numbers, hashes or the invite code), has no network access for the page, and is closed after every list. The photos are decrypted in the server's memory and sent to it for that one run.
 - The hackathon platform gets a count of users: one hashed id per sender (a keyed hash, different from the one stored in the database), nothing else.
 - Your hosting provider runs the server and holds the storage volume. With `DATA_KEY` set, what is on that volume is encrypted.

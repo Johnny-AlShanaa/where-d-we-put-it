@@ -26,6 +26,7 @@ Built for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 | `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code, gives it to you, and you text it back. Then the whole family shares one memory |
 | `dashboard` (the owner only) | Sends a one-time link to the owner's dashboard (members, invites, join requests, items) |
 | "send me the list of everything", "PDF of our stuff", "inventory for the insurance", "schick mir die Liste" (any member, any language) | Answers with a short note at once, then sends a PDF of everything saved: grouped by place, each thing with its photo, who saved it and when. The PDF is made by headless Chrome inside an isolated Luxor sandbox (see `docs/LUXOR.md`) |
+| A voice message (an iPhone voice memo, up to 60 seconds) | Understood like typed text: it saves, answers, undoes. The speech becomes words in an open speech model inside an isolated Luxor sandbox that is closed right after, and the audio is never stored. If it cannot (off, too long, nothing heard), it says so in one line and asks you to type it. Only the final "yes" of "forget everything" must be typed (see `docs/LUXOR.md`) |
 | "forget everything" | Asks yes or no first, then wipes the home |
 
 The first message can be anything: a greeting, a photo or a question. The bot creates the home, answers, and tells you the code to share with the rest of the family.
@@ -108,6 +109,14 @@ node --env-file=.env scripts/luxor-setup.mjs
 ```
 
 Without a key the list is switched off and says so. Details, limits and how to check a run: `docs/LUXOR.md`.
+
+Voice messages need the same key and their own snapshot (the speech model, a few minutes to build). Run it once and put the id it prints into `LUXOR_VOICE_SNAPSHOT_ID`:
+
+```
+node --env-file=.env scripts/luxor-voice-setup.mjs
+```
+
+Without the id voice messages are switched off and the bot asks the person to type. `LUXOR_VOICE_DAILY_CAP` limits them per day (default 200).
 
 ## Layout
 

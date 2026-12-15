@@ -6,6 +6,7 @@ This file is the contract the modules are built against. Change it first, then t
 
 ```
 Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
+             -> src/inbound.js coalesce (2 s) -> src/voice.js (audio parts become text; no audio: straight through)
              -> src/agent.js handleInbound(msg, deps)    (async, after the 200)
              -> returns { parts, summary, notify?, followUp? }
              -> src/linq.js sendToChat(chatId, parts)           (the reply)
@@ -18,6 +19,7 @@ Operator stats (ADMIN_NUMBERS): text "admin" -> agent.js (before the brain) -> o
 ```
 
 - A photo with a caption arrives as two `message.received` events about a second apart, in either order. `inbound.js` buffers the parts per chat and sender and merges them into one message (text joined with a line break, photos concatenated, ids from the first part) once no part has come for `COALESCE_MS` (default 2000), or `COALESCE_MAX_MS` (default 5000) after the first part at the latest; 0 turns the waiting off. One chat is handled one turn at a time (the next batch waits until the previous reply is sent, so replies keep their order); chats do not wait for each other. A group chat is never buffered.
+- A voice message (an iPhone voice memo, an audio attachment) is turned into text before the agent sees it. `inbound.js` calls `voice.prefetch(msg)` when the part arrives, so the download and the transcription run during the coalesce wait, and `voice.handle(msg, next)` when the batch is handled: it joins the typed text and the transcript (typed first, photos kept, audio parts removed) and calls the agent with that, so voice does everything text does. When it cannot (voice off, a limit, too long, a failure, nothing heard) the person gets one fixed line in the five languages and the agent is not called for it. A spoken yes never confirms "forget everything" (the person is asked to type it). The transcript is never logged and never written to the turns mirror. Details: the "Voice messages" section below and `docs/LUXOR.md`.
 - `reply.notify` is a list of `{chatId, parts, summary}`: messages for other chats, sent after the main reply by `inbound.js`. Each one waits behind whatever its own chat is still sending (replies keep their order) but is never part of the sender's queue, so two chats can notify each other without waiting in a circle. A notification that fails is logged by status only (`[notify] who=<pseudonym> failed: HTTP <status>`) and never loses the main reply; if the main reply fails, the notifications are still sent. Notifications are not written to the public turns mirror (they can hold a one-time code), and their `summary` hides the code. A normal one logs the same line as a reply: `[turn] who=<pseudonym of the chat> dir=out len=<n> media=0 ms=<n>`.
 - `reply.followUp` is `{chatId, job, cancel}` for work that takes too long for the 15 second rule (only the home list PDF, about 30 s). `inbound.js` sends the main reply (a short note) first, then starts `job()` outside the chat's queue, so the chat keeps answering other messages. `job` resolves to `{parts, summary, ifSendFails?}`: the message to send when it is done (the PDF as one media part, or one honest text when it could not be made). That message waits its turn behind whatever the chat is still sending, so replies keep their order. If sending it fails, `ifSendFails` (a short text) is sent instead. If the main reply could not be sent, the job is not started and `cancel()` gives back what it reserved (a list slot). Log lines: `[turn] ... dir=out ... media=1` for the PDF, `[followup] who=<pseudonym> job failed|send failed: <reason>`, never a file name, an id or a document. The follow-up message is not written to the public turns mirror.
 - Linq waits 10 s for the 200 and delivers at least once: server.js already dedupes by event id.
@@ -52,18 +54,22 @@ Operator stats (ADMIN_NUMBERS): text "admin" -> agent.js (before the brain) -> o
 | `src/agent.js` | core | orchestrator: commands, calls brain, runs actions, builds reply parts |
 | `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` and `/api/demo/home/*` only when `DEMO_API=1`, `/api/home/*`, `GET /home` (serves `public/home.html` when the dashboard page exists), `/api/admin/*` and `GET /admin` (serves `public/admin.html`, only while `ADMIN_NUMBERS` has a valid contact), `GET /brand/*` from `public/brand` only, the base URL for the page's share tags and the dashboard link (`PUBLIC_URL`) |
 | `src/brand.js` | core | the `/brand/` file rules (`brandFilePath`, `serveBrand`) and the sanitized base URL (`safeBaseUrl`, `publicBaseUrl`) |
-| `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log), the per chat buffer that merges parts, the one turn at a time queue per chat, the delivery of `reply.notify` messages, and the safe log lines |
+| `src/inbound.js` | core | one inbound Linq message start to finish (log, voice step, agent, send, log), the per chat buffer that merges parts, the one turn at a time queue per chat, the delivery of `reply.notify` messages, and the safe log lines |
 | `src/demo.js` | core | the web sandbox behind `POST /api/brain`: its own in-memory homes, sample items, cleanup |
 | `src/deliver.js` | core | sends a reply; if it fails with photos, sends the text part alone once |
 | `src/demo-guard.js` | core | `DEMO_API` switch and in-memory rate limits (20 per IP per 10 min, 30 per web session per UTC day, 300 per UTC day); `createWindowLimiter` (n per key per window) for the dashboard token exchange (10 per IP per 10 min) |
 | `src/brain.js` | brain | AI model calls (Anthropic SDK), prompt, structured output |
-| `src/media.js` | media | photos in (download, store) and out (Linq attachment upload), and `documentToOutboundPart` for the home list PDF |
+| `src/media.js` | media | photos in (download, store) and out (Linq attachment upload), and `documentToOutboundPart` for the home list PDF. `download` (https only, size cap, the Linq key only for its own CDN) is exported and also fetches voice audio |
 | `src/model-limits.js` | media | the limits of one model request with photos (6 photos, 10 MB of base64 each, 8000 px, 40 MB in total) with their sources, and `b64Size` |
 | `src/linq.js` | media | may add `uploadAttachment`; keep existing exports unchanged |
 | `src/luxor.js` | luxor | the Luxor Sandbox client (`@luxorai/sandbox`): `renderPdfInSandbox`, one fresh VM per list, headless Chrome to PDF, the session always closed, 2 VMs at a time, typed errors. Injectable client for tests. Contract and setup: `docs/LUXOR.md` |
 | `src/home-list.js` | luxor | `collectHomeList` (a home's things and photos, from this home's folder only) and `buildListHtml` (the A4 document, every text escaped, five languages) |
 | `src/home-export.js` | luxor | the exporter shared by iMessage and the two web buttons: key, empty home, per home / per session / per address limits, the daily cap (`LUXOR_DAILY_CAP`), refunds |
 | `scripts/luxor-setup.mjs` | luxor | one-time: install Chrome in a sandbox, snapshot it, print the snapshot id for `LUXOR_SNAPSHOT_ID` |
+| `src/voice.js` | voice | the voice step in front of the agent: `createVoice` gives `prefetch(msg)` and `handle(msg, next)`; the download (same rules as photos), the limits (per sender and per app per day, audio parts per message), the fixed lines in five languages, the "type YES" rule for "forget everything", the `[voice]` log lines. Injectable transcriber, download and clock for tests |
+| `src/luxor-voice.js` | voice | the speech to text call in a fresh Luxor sandbox: `createVoiceTranscriber` (one VM per voice message from `LUXOR_VOICE_SNAPSHOT_ID`, no outbound network, always closed, 3 VMs at a time, typed errors) and the judgement of the model's numbers (`isDoubtful`, `judgeFile`) that turns silence and noise into "nothing heard" |
+| `src/voice-transcribe.py` | voice | runs inside the VM only: faster-whisper with the voice activity filter, prints one json line with the sentences and their confidence numbers |
+| `scripts/luxor-voice-setup.mjs` | voice | one-time: build the voice snapshot (pinned packages in `scripts/voice-requirements.txt`, the model), prove it by transcribing `scripts/voice-check.m4a` in a new sandbox, print only the snapshot id for `LUXOR_VOICE_SNAPSHOT_ID` |
 
 Each module is tested with `node:test` and no network: fake brain, mocked `fetch`, in-memory SQLite.
 
@@ -183,7 +189,7 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 
 ## Logging
 
-- The console shows per Linq message only: `[turn] who=<pseudonym> dir=in|out len=<n> media=<n>` and, for the answer, `ms=<total from webhook receipt to send finished>`. Web sandbox: `[demo] who=<pseudonym> len=<n> ms=<n>`. Never message text, never phone numbers. Errors from other services are logged by status only.
+- The console shows per Linq message only: `[turn] who=<pseudonym> dir=in|out len=<n> media=<n>` and, for the answer, `ms=<total from webhook receipt to send finished>`. A voice message adds `[voice] who=<pseudonym> ok|nothing|skipped reason=<r> ms=<n> audio=<s>s len=<n> ...` and `[luxor] voice ok|failed ...` (milliseconds, seconds of audio and characters only; never the words). Web sandbox: `[demo] who=<pseudonym> len=<n> ms=<n>`. Never message text, never phone numbers. Errors from other services are logged by status only.
 - The redacted mirror (`logTurn`, `GET /api/turns`) is separate: it holds redacted text of real turns only (a message that is only a 4-digit join code shows as `[code]`). Notifications and the dashboard link text are never written to it.
 - The admin API logs nothing per request except one line when the token exchange is over its limit. Admin contacts are never printed, a typo in `ADMIN_NUMBERS` is a count in one boot warning.
 - The dashboard API logs nothing per request. Messages it sends to members log the same `[turn] ... len=<n>` line, a failed one `[home] message to a member failed: HTTP <status>`. Tokens, sessions, codes, contacts and message text are never logged.
@@ -267,6 +273,10 @@ Action =
 
 The one feature that runs a real workload outside this server: the PDF of everything a home saved is made by headless Chrome inside a fresh, isolated Luxor sandbox. Three ways in, one path: the `export_list` action over iMessage, `POST /api/home/export` (owner dashboard) and `POST /api/demo/home/export` (sample home). All call the exporter in `src/home-export.js`, which checks the Luxor key, an empty home and the limits (3 lists an hour per home; 2 an hour per sample session and 6 per address; `LUXOR_DAILY_CAP` per UTC day for everything), then collects the data (`src/home-list.js`) and calls `renderPdfInSandbox`. No key, a failing sandbox or a used up limit is an honest error, never a made-up file. The key is read from the environment in `src/luxor.js` only and is never logged. What runs in the VM, setup, limits and how to verify a run: `docs/LUXOR.md`.
 
+## Voice messages (src/voice.js, src/luxor-voice.js)
+
+An audio part is downloaded with `media.download` (https only, 10 MB cap, 8 s own limit; the audio is held in memory only, never written to disk or the database), checked by its first bytes, and sent to a fresh Luxor sandbox made from the voice snapshot (`LUXOR_VOICE_SNAPSHOT_ID`; without it the feature is off and answers honestly). The sandbox has no outbound network. A Python script runs faster-whisper ("small", int8, voice activity filter, one pass) and prints the sentences with Whisper's confidence numbers; the server drops doubtful sentences (`isDoubtful`) so silence and noise give "nothing heard", not an invented sentence. The VM is closed in a `finally` after every outcome. 60 seconds of speech at most; `LUXOR_VOICE_DAILY_CAP` per UTC day for the app (default 200, 0 is off), 30 per sender per day, 3 VMs at once, a 15 s budget for the whole job. The job is started on arrival (`prefetch`), so it overlaps the 2 s coalesce wait, and it runs outside every chat's queue, so other chats are never held up. A message that is only a spoken yes while "forget everything" waits is answered with "please type YES" and the question stays open. `voice.handle` is a middleware: it calls the agent with the transcript, or answers by itself. `agent.js` and `brain.js` are not touched: the brain sees the words like typed text. The fixed lines (`VOICE_COPY`) are en, ar, de, es and fr and always say to type the message or to use the iPhone keyboard microphone key. Setup, limits, timings and how to verify: `docs/LUXOR.md`.
+
 ## Media contract (src/media.js)
 
 ```js
@@ -292,7 +302,7 @@ export async function documentToOutboundPart({ filename, contentType, data })
 
 ## Rules for every change
 
-- Node 22, ESM, no TypeScript, no build step. Only extra dependencies allowed: `@anthropic-ai/sdk` and `@luxorai/sandbox` (the Luxor SDK, imported only in `src/luxor.js`, and only when `LUXOR_API_KEY` is set).
+- Node 22, ESM, no TypeScript, no build step. Only extra dependencies allowed: `@anthropic-ai/sdk` and `@luxorai/sandbox` (the Luxor SDK, imported only in `src/luxor.js`, and only when `LUXOR_API_KEY` is set; the voice step reaches it through `luxor.js` too).
 - No em or en dash characters in any file.
 - No secrets, phone numbers or real personal data in code, tests or logs.
 - `npm test` passes before a change is handed over.

@@ -110,7 +110,7 @@ export function chromeVersionFrom(output) {
   return /(\d+\.\d+\.\d+\.\d+)/.exec(line)?.[1] ?? (line.slice(0, 60) || 'unknown');
 }
 
-function withTimeout(promise, ms, onTimeout) {
+export function withTimeout(promise, ms, onTimeout) {
   let timer;
   const stop = new Promise((_, reject) => {
     timer = setTimeout(() => reject(onTimeout()), ms);
@@ -119,7 +119,7 @@ function withTimeout(promise, ms, onTimeout) {
 }
 
 /** At most `max` jobs run at once; a few more may wait a short time, the rest are refused (BUSY). */
-function createGate(max, queueWaitMs) {
+export function createGate(max, queueWaitMs) {
   let active = 0;
   const waiting = [];
   return {

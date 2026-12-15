@@ -18,6 +18,10 @@
 // circle. A notification that fails is logged (status only) and never touches the main reply. They are
 // not written to the public turns mirror: they can hold a one-time code.
 //
+// A voice message (an audio attachment) is turned into text before the agent sees it (src/voice.js, option `voice`).
+// The work starts when the part arrives, in the quiet time above, and the batch is handled with the transcript as its
+// text. If that cannot work, the person gets one short honest line instead of the agent's answer.
+//
 // A reply may also carry `followUp`: {chatId, job, cancel?}, a slow job (the home list PDF, made in a Luxor sandbox)
 // whose result is sent to the same chat later. The job starts once the reply is delivered and is not part
 // of the chat's queue while it runs (the chat keeps answering other messages). When it ends, its result
@@ -86,12 +90,15 @@ export function mergeParts(parts) {
 }
 
 /**
- * @param {{agentDeps: object, handle?: Function, deliver?: Function, record?: Function,
+ * @param {{agentDeps: object, handle?: Function, voice?: {prefetch: Function, handle: Function}, deliver?: Function, record?: Function,
  *          mirrorNumbers?: string, isMirrorSender?: (sender: string) => boolean,
  *          ping?: Function, log?: (line: string) => void, now?: () => number,
  *          coalesceMs?: number, coalesceMaxMs?: number,
  *          setTimer?: (fn: () => void, ms: number) => unknown, clearTimer?: (timer: unknown) => void}} opts
- *   Everything but agentDeps is injectable for tests. `coalesceMs` and `coalesceMaxMs` default to the
+ *   Everything but agentDeps is injectable for tests. `voice` (src/voice.js, wired by server.js) turns audio parts into
+ *   text in front of the agent: `prefetch(msg)` starts it when a message arrives, `handle(msg, next)` runs when the batch
+ *   is handled and calls `next` (the agent) with the transcript as the text. Without it audio parts reach the agent as
+ *   they are (and are ignored there). `coalesceMs` and `coalesceMaxMs` default to the
  *   env values COALESCE_MS (2000) and COALESCE_MAX_MS (5000); an invalid or negative value falls back
  *   to the default, 0 means no waiting. `setTimer` and `clearTimer` default to setTimeout and clearTimeout.
  *   A turn is written as public (the only kind GET /api/turns serves) only when its sender is listed in
@@ -105,6 +112,7 @@ export function mergeParts(parts) {
 export function createInboundProcessor({
   agentDeps,
   handle = handleInbound,
+  voice = null,
   deliver = deliverReply,
   record = logTurn,
   mirrorNumbers = process.env.MIRROR_NUMBERS,
@@ -191,7 +199,7 @@ export function createInboundProcessor({
   /** Handle one merged batch: the agent, then the send, then the outbound log lines. Returns the notifications started. */
   async function runBatch(msg, firstReceivedAt) {
     const who = pseudonym(msg.sender);
-    const reply = await handle(msg, agentDeps);
+    const reply = voice ? await voice.handle(msg, (m) => handle(m, agentDeps)) : await handle(msg, agentDeps);
     if (!reply) return [];
     const notes = (Array.isArray(reply.notify) ? reply.notify : []).filter((n) => n?.chatId && Array.isArray(n.parts) && n.parts.length > 0);
     const notifications = [];
@@ -247,6 +255,9 @@ export function createInboundProcessor({
     ping(msg.sender);
 
     if (msg.isGroup) return; // group chats come later
+
+    // A voice message starts turning into text now, during the quiet time below (src/voice.js).
+    voice?.prefetch(msg);
 
     // No waiting: handle it now (still one turn at a time per chat).
     if (quietMs === 0 || maxMs === 0) return enqueue(msg.chatId, msg, receivedAt);

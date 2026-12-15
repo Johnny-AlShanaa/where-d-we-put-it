@@ -140,7 +140,7 @@ async function readCapped(res, maxBytes) {
   return Buffer.concat(chunks);
 }
 
-async function download(rawUrl, { timeoutMs, maxBytes }) {
+export async function download(rawUrl, { timeoutMs, maxBytes }) {
   let url;
   try {
     url = new URL(rawUrl);
