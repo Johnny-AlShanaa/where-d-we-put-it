@@ -7,6 +7,7 @@
 import { rm, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { transaction } from './store.js';
+import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 import {
   createHomeFor,
   getHome,
@@ -361,12 +362,26 @@ export const COPY = {
     es: 'Lo siento, no pude obtener esa foto. Envíala de nuevo, por favor.',
     fr: "Désolé, je n'ai pas pu récupérer cette photo. Envoie-la encore une fois.",
   },
+  // More photos than one message can use: the first `max` were used.
   extraPhotos: {
-    en: 'I can only look at one photo per message, so please send the others one at a time.',
-    ar: 'أستطيع النظر إلى صورة واحدة فقط في كل رسالة، لذا أرسل الباقي واحدة تلو الأخرى.',
-    de: 'Ich kann pro Nachricht nur ein Foto ansehen, schick die anderen bitte einzeln.',
-    es: 'Solo puedo mirar una foto por mensaje, así que envía las demás de una en una.',
-    fr: "Je ne peux regarder qu'une photo par message, envoie donc les autres une par une.",
+    en: (max) => `I used the first ${max} photos, please send the rest in a second message.`,
+    ar: (max) => `استخدمت أول ${max} صور، أرسل الباقي في رسالة ثانية.`,
+    de: (max) => `Ich habe die ersten ${max} Fotos verwendet, schick den Rest bitte in einer zweiten Nachricht.`,
+    es: (max) => `Usé las primeras ${max} fotos, envía el resto en un segundo mensaje.`,
+    fr: (max) => `J'ai utilisé les ${max} premières photos, envoie le reste dans un deuxième message.`,
+  },
+  // Some photos of a message could not be read while others were: say which numbers (1 = the first one sent).
+  photosUnreadable: {
+    en: (nums) =>
+      `I couldn't read ${nums.length === 1 ? 'photo' : 'photos'} ${nums.join(', ')}, so I left ${nums.length === 1 ? 'it' : 'them'} out. Send ${nums.length === 1 ? 'it' : 'them'} again, or tell me in words what ${nums.length === 1 ? 'it shows' : 'they show'}.`,
+    ar: (nums) =>
+      `لم أستطع قراءة ${nums.length === 1 ? 'الصورة' : 'الصور'} ${nums.join('، ')}، لذلك تركتها. أرسلها مرة أخرى أو أخبرني بالكلمات ماذا تُظهر.`,
+    de: (nums) =>
+      `Ich konnte ${nums.length === 1 ? 'Foto' : 'die Fotos'} ${nums.join(', ')} nicht lesen und habe ${nums.length === 1 ? 'es' : 'sie'} weggelassen. Schick ${nums.length === 1 ? 'es' : 'sie'} noch einmal oder sag mir in Worten, was darauf zu sehen ist.`,
+    es: (nums) =>
+      `No pude leer ${nums.length === 1 ? 'la foto' : 'las fotos'} ${nums.join(', ')}, así que ${nums.length === 1 ? 'la' : 'las'} dejé fuera. Envía${nums.length === 1 ? 'la' : 'las'} de nuevo o cuéntame con palabras qué muestra${nums.length === 1 ? '' : 'n'}.`,
+    fr: (nums) =>
+      `Je n'ai pas pu lire ${nums.length === 1 ? 'la photo' : 'les photos'} ${nums.join(', ')}, je ${nums.length === 1 ? "l'ai" : 'les ai'} donc laissée${nums.length === 1 ? '' : 's'} de côté. Renvoie-${nums.length === 1 ? 'la' : 'les'} ou dis-moi avec des mots ce qu'elle${nums.length === 1 ? ' montre' : 's montrent'}.`,
   },
   forgetAsk: {
     en: (n) =>
@@ -590,6 +605,121 @@ async function deletePhotoFiles(paths, dataDir) {
   }
 }
 
+// ---- the photos of one message ----
+
+const isImagePart = (m) => !m?.mime || /^image\//i.test(m.mime);
+
+// Load errors that mean "the photo is stored, but the model cannot look at it": a format, a size.
+const UNREADABLE_CODES = new Set(['NEEDS_CONVERSION', 'TOO_LARGE_FOR_MODEL', 'UNSUPPORTED_TYPE']);
+
+/**
+ * Download (in parallel), store and read the photos of one message. One entry per photo, in the order they came;
+ * `n` is the number of the photo in the message (1 = the first one sent), which is also what the brain calls it.
+ * `status`:
+ *   ok        stored and readable; `image` is what the brain gets
+ *   convert   stored, but the model cannot look at it (HEIC, too big, over the request budget); it can still be linked
+ *   failed    the download or the read failed; nothing is kept or linked
+ *   notimage  the file was not a picture; it was discarded
+ * One photo that fails never loses the others. Logs carry the photo number and an error code only.
+ */
+async function takePhotos(deps, { home, parts, now }) {
+  const { db } = deps;
+  const downloads = await Promise.allSettled(
+    parts.map(async (part) => deps.media.saveInbound(part, { db, homeId: home.id, dataDir: deps.dataDir })),
+  );
+
+  const photos = [];
+  for (const [i, result] of downloads.entries()) {
+    const photo = { n: i + 1, status: 'failed', photoId: null, image: null };
+    photos.push(photo);
+    if (result.status === 'rejected') {
+      console.error(`[agent] photo ${photo.n} failed:`, result.reason?.code || result.reason?.message);
+      continue;
+    }
+    const saved = result.value;
+    if (saved && saved.isImage !== false && saved.photoId) {
+      try {
+        insertPhoto(db, { id: saved.photoId, homeId: home.id, path: saved.path, mime: saved.mime, size: saved.size, now });
+        photo.photoId = saved.photoId;
+        photo.status = 'stored';
+      } catch (err) {
+        console.error(`[agent] photo ${photo.n} failed:`, err.code || err.message);
+        await discardSaved(deps.media, saved);
+      }
+    } else {
+      photo.status = 'notimage'; // downloaded, but not a picture: do not keep the file on disk
+      if (saved) await discardSaved(deps.media, saved);
+    }
+  }
+
+  await Promise.all(
+    photos
+      .filter((p) => p.status === 'stored')
+      .map(async (photo) => {
+        try {
+          photo.image = await deps.media.loadForModel(photo.photoId, { db });
+          photo.status = 'ok';
+        } catch (err) {
+          photo.status = UNREADABLE_CODES.has(err?.code) ? 'convert' : 'failed';
+          if (photo.status === 'failed') console.error(`[agent] photo ${photo.n} failed:`, err?.code || err?.message);
+          if (photo.status === 'failed') photo.photoId = null; // its row stays, but nothing is ever linked to it
+        }
+      }),
+  );
+
+  // The request budget: base64 size of each image and of all of them together (src/model-limits.js). The photos
+  // that do not fit are kept like the unreadable ones and reported by number.
+  let total = 0;
+  for (const photo of photos) {
+    if (photo.status !== 'ok') continue;
+    const size = b64Size(photo.image.data.length);
+    if (size > MAX_IMAGE_B64 || total + size > MAX_IMAGES_B64_TOTAL) {
+      photo.status = 'convert';
+      photo.image = null;
+    } else {
+      total += size;
+    }
+  }
+  return photos;
+}
+
+/** The stored photos an open question carries, by photo number. Rows written before several photos had a single `photoId`. */
+function carriedPhotos(pending) {
+  const payload = pending?.payload;
+  const map = new Map();
+  for (const p of Array.isArray(payload?.photos) ? payload.photos : []) {
+    if (Number.isInteger(p?.n) && p.n >= 1 && typeof p.photoId === 'string' && p.photoId) map.set(p.n, p.photoId);
+  }
+  if (map.size === 0 && typeof payload?.photoId === 'string' && payload.photoId) map.set(1, payload.photoId);
+  return map;
+}
+
+/** The payload of a need_place question: the items, and the photos they were seen in (`photoId` stays for a single photo). */
+function pendingPayload(items, photos, extra = {}) {
+  const list = [...photos].map(([n, photoId]) => ({ n, photoId }));
+  return { items, photoId: list.length === 1 ? list[0].photoId : null, ...(list.length > 0 ? { photos: list } : {}), ...extra };
+}
+
+/** The open question as the brain sees it: file ids stay out of the list of photos, only their numbers go in. */
+function pendingView(kind, payload, photos) {
+  const view = { ...payload };
+  if (photos.size > 0) view.photos = [...photos.keys()];
+  else delete view.photos;
+  return { kind, payload: view };
+}
+
+/**
+ * The stored photo an add_items action points at, or null. `photos` maps a photo number to its stored id: the
+ * photos of this message, or, when the message has none, the ones the open question carries. A number that is not
+ * in it (or not a whole number) never falls back to another photo. With no number the photo is the only one there is.
+ */
+function photoFor(action, photos) {
+  if (!action.use_photo) return null;
+  const n = action.photo;
+  if (n !== undefined && n !== null) return Number.isInteger(n) ? (photos.get(n) ?? null) : null;
+  return photos.size === 1 ? [...photos.values()][0] : null;
+}
+
 // ---- the entry point ----
 
 /**
@@ -711,54 +841,43 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     return joinReply(requestJoin(db, { member, code: joinCode, hint, chatId: msg.chatId, now }), lang);
   }
 
-  const candidates = mediaParts.filter((m) => !m?.mime || /^image\//i.test(m.mime));
+  const candidates = mediaParts.filter(isImagePart);
   if (HELP_RE.test(text) || (!text && candidates.length === 0)) {
     return reply(call(COPY.help, lang, home.invite_code));
   }
 
-  // 3. A photo: store it, then make it readable for the model.
-  let photoId = null;
-  let image;
-  let unreadable = false;
-  let extraPhotos = 0;
-  if (candidates.length > 0) {
-    extraPhotos = candidates.length - 1;
-    try {
-      const saved = await deps.media.saveInbound(candidates[0], { db, homeId: home.id, dataDir: deps.dataDir });
-      if (saved && saved.isImage !== false && saved.photoId) {
-        insertPhoto(db, { id: saved.photoId, homeId: home.id, path: saved.path, mime: saved.mime, size: saved.size, now });
-        photoId = saved.photoId;
-        try {
-          image = await deps.media.loadForModel(photoId, { db });
-        } catch (err) {
-          if (err?.code !== 'NEEDS_CONVERSION') throw err;
-          unreadable = true;
-        }
-      } else if (saved) {
-        // Downloaded, but not a picture: do not keep the file on disk.
-        await discardSaved(deps.media, saved);
-      }
-    } catch (err) {
-      console.error('[agent] photo failed:', err.code || err.message);
-      return reply(call(COPY.photoFailed, lang));
-    }
-  }
+  // 3. Photos: up to 6 are stored together and read for the model. Photo numbers (1 = the first sent) are how the
+  // brain names a photo; a photo that fails keeps its number, so the numbers the reply mentions stay true.
+  const used = candidates.slice(0, MAX_PHOTOS_PER_MESSAGE);
+  const extraPhotos = candidates.length - used.length;
+  const intake = used.length > 0 ? await takePhotos(deps, { home, parts: used, now }) : [];
+  const readable = intake.filter((p) => p.status === 'ok');
+  const kept = intake.filter((p) => p.status === 'ok' || p.status === 'convert'); // stored, so they can be linked
+  const unreadable = readable.length > 0 ? intake.filter((p) => p.status !== 'ok').map((p) => p.n) : [];
 
-  if (!text && !photoId) return reply(call(COPY.help, lang, home.invite_code)); // an attachment we cannot use
+  // Nothing could be stored or read: today's answers. A photo that failed to download or to read gets the retry
+  // text; a format the model cannot read keeps the photo and waits for words (below).
+  if (kept.length === 0 && intake.some((p) => p.status === 'failed')) return reply(call(COPY.photoFailed, lang));
+  if (!text && kept.length === 0) return reply(call(COPY.help, lang, home.invite_code)); // an attachment we cannot use
 
-  if (unreadable && !text) {
-    // Keep the photo and wait for a description in words; the next text is saved together with it.
-    setPending(db, member.id, 'need_place', { items: pending?.payload?.items ?? [], photoId, photo_unreadable: true }, now);
+  // photo number -> stored photo id: this message's photos, else the ones the open question carries
+  const stored = new Map(kept.map((p) => [p.n, p.photoId]));
+  const active = stored.size > 0 ? stored : carriedPhotos(pending);
+
+  if (kept.length > 0 && readable.length === 0 && !text) {
+    // Keep the photos and wait for a description in words; the next text is saved together with them.
+    setPending(db, member.id, 'need_place', pendingPayload(pending?.payload?.items ?? [], stored, { photo_unreadable: true }), now);
     return reply(call(COPY.photoConvert, lang));
   }
 
   // 4. One brain call.
   const input = { text, catalog: catalog(db, home.id), places: places(db, home.id), defaultLang: resolveLang('', member) };
-  if (image) input.image = image;
-  if (unreadable) {
-    input.pending = { kind: 'need_place', payload: { items: pending?.payload?.items ?? [], photoId, photo_unreadable: true } };
+  if (readable.length > 0) input.images = readable.map((p) => ({ n: p.n, data: p.image.data, mime: p.image.mime }));
+  if (unreadable.length > 0) input.unreadablePhotos = unreadable;
+  if (kept.length > 0 && readable.length === 0) {
+    input.pending = pendingView('need_place', pendingPayload(pending?.payload?.items ?? [], stored, { photo_unreadable: true }), stored);
   } else if (pending) {
-    input.pending = { kind: pending.kind, payload: pending.payload };
+    input.pending = pendingView(pending.kind, pending.payload, carriedPhotos(pending));
   }
   const last = lastAction(db, member.id, home.id);
   if (last) input.lastAction = last;
@@ -790,10 +909,9 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   }
 
   // 5. Run the actions in order, all or nothing.
-  const carriedPhotoId = photoId ?? (typeof pending?.payload?.photoId === 'string' ? pending.payload.photoId : null);
   let outcome;
   try {
-    outcome = transaction(db, () => runActions(db, { decision, home, member, photoId: carriedPhotoId, now }));
+    outcome = transaction(db, () => runActions(db, { decision, home, member, photos: active, now }));
   } catch (err) {
     console.error('[agent] actions failed:', err.message);
     return reply(call(COPY.tryAgain, lang));
@@ -814,7 +932,8 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
 
   let value = typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '';
   if (!value) value = call(COPY.done, lang);
-  if (extraPhotos > 0) value += `\n\n${call(COPY.extraPhotos, lang)}`;
+  if (unreadable.length > 0) value += `\n\n${call(COPY.photosUnreadable, lang, unreadable)}`;
+  if (extraPhotos > 0) value += `\n\n${call(COPY.extraPhotos, lang, MAX_PHOTOS_PER_MESSAGE)}`;
 
   const parts = [{ type: 'text', value }];
   for (const photo of photosForItems(db, home.id, decision?.show_photos, MAX_PHOTOS_BACK)) {
@@ -994,13 +1113,14 @@ function withWelcomeLine(answer, code, lang, line) {
  * Execute Decision.actions in order. Only items of this home are ever touched; unknown ids are ignored.
  * @returns {{applied: number, failure: string | null, askForget: boolean, storedPhotos: Set<string>}}
  */
-function runActions(db, { decision, home, member, photoId, now }) {
+function runActions(db, { decision, home, member, photos, now }) {
   const actions = Array.isArray(decision?.actions) ? decision.actions.slice(0, MAX_ACTIONS) : [];
   const undo = undoGroup();
   const ctx = { db, home: home.id, member: member.id, undo, now };
   const out = { applied: 0, failure: null, askForget: false, storedPhotos: new Set() };
   let added = false;
   let askedPlace = false;
+  const waiting = []; // the items of every need_place action: one question, one pending row
 
   for (const action of actions) {
     switch (action?.type) {
@@ -1009,7 +1129,7 @@ function runActions(db, { decision, home, member, photoId, now }) {
           ...ctx,
           place: action.place,
           items: action.items,
-          photoId: action.use_photo ? photoId : null,
+          photoId: photoFor(action, photos),
         });
         if (result.items.length > 0) {
           out.applied++;
@@ -1020,11 +1140,15 @@ function runActions(db, { decision, home, member, photoId, now }) {
         }
         break;
       }
-      case 'need_place':
-        setPending(db, member.id, 'need_place', { items: Array.isArray(action.items) ? action.items : [], photoId }, now);
+      case 'need_place': {
+        // Items seen in a named photo carry its number, so the answer can link each one to its own photo.
+        const items = Array.isArray(action.items) ? action.items : [];
+        const n = Number.isInteger(action.photo) && photos.has(action.photo) ? action.photo : null;
+        waiting.push(...(n ? items.map((item) => ({ ...item, photo: n })) : items));
         askedPlace = true;
         out.applied++;
         break;
+      }
       case 'move_item':
         step(out, moveItem(db, { ...ctx, itemId: action.item_id, newPlace: action.new_place }));
         break;
@@ -1050,6 +1174,7 @@ function runActions(db, { decision, home, member, photoId, now }) {
     }
   }
 
+  if (askedPlace) setPending(db, member.id, 'need_place', pendingPayload(waiting, photos), now);
   if (added && !askedPlace) {
     const pending = getPending(db, member.id, now);
     if (pending?.kind === 'need_place') clearPending(db, member.id);

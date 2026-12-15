@@ -25,6 +25,8 @@ Operator stats (ADMIN_NUMBERS): text "admin" -> agent.js (before the brain) -> o
 - Linq rule: no two text parts in a row. Agent replies are one text part, then 0 to 3 media parts.
 - A send with media right after an upload can fail with Linq error 2007 (attachment not ready): `sendToChat` waits 2.5 s and retries, at most 2 times. Errors carry `status` and the parsed `body`.
 - `deps.uploadsEnabled` (server.js sets it when `LINQ_API_KEY` is set): photos saved on items are uploaded in the background so the later reply with the photo is fast.
+- **Several photos in one message** (agent.js `takePhotos`): the image parts of the message are numbered 1, 2, 3 ... in arrival order, and only the first 6 (`MAX_PHOTOS_PER_MESSAGE`) are used; the reply then adds one short sentence asking for the rest in a second message. The 6 are downloaded and stored in parallel (`saveInbound` each, the `photos` rows written one after the other), read for the model in parallel (`loadForModel`), and all sent to the brain in the same single call, each after a `Photo N:` label. A photo that fails (download, HEIC, too large for the model, not an image) is left out and keeps its number, so the numbers have gaps; the others are still saved, and the reply names the numbers that could not be read (`COPY.photosUnreadable`). Only when no photo can be read are the old answers used (retry text, HEIC text, help text). A photo that was stored but not readable for the model can still be linked to items by its number. The log says `[agent] photo <n> failed: <code>`, never a text, a number or a picture.
+- Size guard for the model request (`src/model-limits.js`, sources written there): the API refuses an image over 10 MB of base64 (`MAX_IMAGE_B64`, first party API; 5 MB on Bedrock) or over 8000 px on a side (`MAX_IMAGE_SIDE`) and a whole request over 128 MB (413). Our own caps are stricter: 6 photos and 40 MB of base64 for all images of one request (`MAX_IMAGES_B64_TOTAL`, to keep the upload inside the 10 s brain budget). A photo over the per-image limit is `TOO_LARGE_FOR_MODEL` in `loadForModel`; photos are added in order, and one that would push the request past the total is left out of the call (it stays stored and linkable) and named as not read. `brain.think` checks the same limits again and throws `INVALID_INPUT` before any network call.
 
 ## Modules and owners
 
@@ -56,6 +58,7 @@ Operator stats (ADMIN_NUMBERS): text "admin" -> agent.js (before the brain) -> o
 | `src/demo-guard.js` | core | `DEMO_API` switch and in-memory rate limits (20 per IP per 10 min, 30 per web session per UTC day, 300 per UTC day); `createWindowLimiter` (n per key per window) for the dashboard token exchange (10 per IP per 10 min) |
 | `src/brain.js` | brain | AI model calls (Anthropic SDK), prompt, structured output |
 | `src/media.js` | media | photos in (download, store) and out (Linq attachment upload), and `documentToOutboundPart` for the home list PDF |
+| `src/model-limits.js` | media | the limits of one model request with photos (6 photos, 10 MB of base64 each, 8000 px, 40 MB in total) with their sources, and `b64Size` |
 | `src/linq.js` | media | may add `uploadAttachment`; keep existing exports unchanged |
 | `src/luxor.js` | luxor | the Luxor Sandbox client (`@luxorai/sandbox`): `renderPdfInSandbox`, one fresh VM per list, headless Chrome to PDF, the session always closed, 2 VMs at a time, typed errors. Injectable client for tests. Contract and setup: `docs/LUXOR.md` |
 | `src/home-list.js` | luxor | `collectHomeList` (a home's things and photos, from this home's folder only) and `buildListHtml` (the A4 document, every text escaped, five languages) |
@@ -102,6 +105,10 @@ item_history(id INTEGER PK, item_id TEXT, action TEXT /* add|move|rename|delete|
 photos(id TEXT PK, home_id TEXT, path TEXT, mime TEXT, size INTEGER, created_at INTEGER)
 pending(member_id TEXT PK, kind TEXT /* need_place|confirm_forget */, payload TEXT /* JSON */,
         created_at INTEGER)            -- ignored after 30 minutes
+        -- need_place payload: { items: [item, ... each with `photo: n` when it was seen in photo n],
+        --   photoId: <id of the only photo, else null>, photos?: [{ n, photoId }, ...], photo_unreadable?: true }
+        -- Rows written before several photos hold { items, photoId } (photoId = photo 1); they still work.
+        -- No schema change: it is the same JSON column.
 undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
          summary TEXT, at INTEGER)     -- last action per member can be undone
 ```
@@ -194,10 +201,15 @@ think(input) -> Promise<Decision>
 
 input = {
   text: string,                              // may be ''
-  image?: { data: Buffer, mime: 'image/jpeg'|'image/png'|'image/webp'|'image/gif' },
+  images?: [{ n: number, data: Buffer, mime: 'image/jpeg'|'image/png'|'image/webp'|'image/gif' }],
+                                             // up to 6, in arrival order; n = number of the photo in the member's message
+                                             // (1..6, unique), so a photo that could not be read leaves a gap.
+                                             // The old single `image: { data, mime }` is still accepted and means n = 1.
+  unreadablePhotos?: number[],               // numbers of photos that were sent but could not be read (the model is told)
   catalog: [{ id, name, description, place, tags, seasonal, added_by_name, updated_at }],
   places: string[],                          // distinct places already used in this home
-  pending?: { kind, payload },               // e.g. need_place with the items waiting for a place
+  pending?: { kind, payload },               // e.g. need_place with the items waiting for a place; the stored photo ids
+                                             // are replaced by photo numbers (payload.photos = [1, 2, ...]), the model never sees an id
   lastAction?: { summary: string },          // what undo would revert
   memberName?: string,
   defaultLang?: string,                      // member's default reply language (preferred, else last detected, else 'en')
@@ -211,9 +223,9 @@ Decision = {
 }
 
 Action =
-  | { type: 'add_items', place: string, use_photo: boolean,
+  | { type: 'add_items', place: string, use_photo: boolean, photo?: number,
       items: [{ name: string, description?: string, tags?: string[], seasonal?: string|null }] }
-  | { type: 'need_place', items: [...same item shape] }   // place missing: agent stores pending, reply asks where
+  | { type: 'need_place', photo?: number, items: [...same item shape] }   // place missing: agent stores pending, reply asks where
   | { type: 'move_item', item_id: string, new_place: string }
   | { type: 'rename_item', item_id: string, new_name: string }
   | { type: 'delete_item', item_id: string }
@@ -226,6 +238,9 @@ Action =
 
 - One model call per message. A photo is sent once, at save time; later searches use the saved text only.
 - A photo of an open box: one `add_items` with every visible item, same place.
+- **Several photos** (one model call for all of them): each image comes after a text block `Photo N:` and the user text has a `PHOTOS:` line (which are attached, which could not be read). One photo with number 1 and none missing is sent exactly as before (no label, `PHOTO: attached above`). The model writes one `add_items` (or `need_place`) per photo of a different thing, with `photo: N` when that photo is the source; the same box or pile seen from several angles is ONE action (photo = the clearest one, each item once, no action for the other photos); "all in the garage" gives one `add_items` per photo with the same place; "drawer, shelf, box 7" gives the places in the order of the photos; no place at all gives one `need_place` per photo (or per group of photos of the same thing) and one short question. This is prompt guidance, not enforced in code: in a live check the model sometimes still added one near duplicate item for a second angle.
+- **The `photo` field** is an integer or null in the output schema (all properties stay required). Meaning: `add_items` is linked to photo N only when `use_photo` is true and `photo` names a photo of this message. With `use_photo` true and no number the link is made only when the message has exactly one photo (the old behaviour); with several photos nothing is linked (never a guess). `use_photo` false wins over any number. Validation is in two places: `validateDecision` rejects (INVALID_OUTPUT, so `think` asks once more with the reason) a number that is not a whole number from 1 to 6, or that is not one of the photos it sent (or, when the message has no photos, one of the photos of the open question); agent.js `photoFor` is defensive on top of that and links nothing for a number it does not know, never another photo.
+- **Photo numbers of an open question**: when the message has photos, a number means a photo of this message; when it has none, it means a photo carried by `pending` (`payload.photos`). So a text answer to a need_place question ("drawer, shelf, box 7") gets one `add_items` per photo number, each with the items of that photo, and every item is linked to its own photo. Several `need_place` actions in one decision are merged into one pending row.
 - Questions ("where is ...", "what's in the garage", "all the Christmas stuff") are answered from `catalog` inside `reply`, with matching ids in `show_photos`.
 - `seasonal`: e.g. `christmas`, `summer`, or null.
 - The brain must never invent items or places that are not in the catalog or the message.
@@ -251,6 +266,8 @@ export async function saveInbound(part, { db, homeId, dataDir })
 export async function loadForModel(photoId, { db })
   // -> { data: Buffer, mime } in a format the model accepts (jpeg, png, webp, gif)
   // HEIC: decided after the first live test; until then throw an Error with code 'NEEDS_CONVERSION'
+  // over 10 MB of base64 or over 8000 px on a side (read from the file header, `imageDimensions`): 'TOO_LARGE_FOR_MODEL'
+  // (limits and their sources: src/model-limits.js)
 export async function toOutboundPart(photoId, { db })
   // uploads the file to Linq once (POST /v3/attachments, see Linq docs), caches the attachment id
   // until it expires -> { type: 'media', attachment_id }

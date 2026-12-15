@@ -152,7 +152,7 @@ test('a new sender with only a photo is answered through the brain with the welc
   w.brain.next = decision({ reply: 'I can see a box. Where is it?', actions: [{ type: 'need_place', items: [{ name: 'box' }] }] });
   const r = await w.send(A, '', w.photo());
   assert.equal(w.brain.calls.length, 1);
-  assert.ok(w.brain.calls[0].image);
+  assert.ok(w.brain.calls[0].images);
   assert.equal(w.media.saved.length, 1);
   assert.match(r.parts[0].value, /^I can see a box\. Where is it\?\n\nWelcome! I've started your home's shared memory\..*JOIN [A-Z]+-\d\d$/s);
   assert.equal(countRows(w.db, 'homes'), 1);
@@ -263,7 +263,7 @@ test('first message with a photo and a place: saved with the photo, then the wel
   w.brain.next = decision({ reply: 'Saved in the shed.', actions: [addAction('shed', ['spade'], { use_photo: true })] });
   const r = await w.send(A, 'spade in the shed', w.photo());
   assert.equal(w.media.saved.length, 1, 'the photo is stored');
-  assert.ok(w.brain.calls[0].image, 'and read for the model');
+  assert.ok(w.brain.calls[0].images, 'and read for the model');
   const home = memberByChat(w, A).home_id;
   assert.equal(countItems(w.db, home), 1);
   assert.equal(w.db.prepare('SELECT photo_id FROM items').get().photo_id, w.media.saved[0].file.split(/[\\/]/).pop().replace('.jpg', ''));
@@ -421,7 +421,7 @@ test('save by text: add_items is stored and the next brain call sees it in the e
   assert.equal(first.text, 'the scissors are in the kitchen drawer');
   assert.deepEqual(first.catalog, []);
   assert.deepEqual(first.places, []);
-  assert.equal('image' in first, false);
+  assert.equal('images' in first, false);
   assert.equal('pending' in first, false);
 
   w.brain.next = decision({ reply: 'In the kitchen drawer.' });
@@ -451,8 +451,8 @@ test('photo save with use_photo: stored, read for the model, attached to every i
   assert.equal(w.media.saved[0].hasDb, true);
 
   const call = w.brain.calls[0];
-  assert.equal(call.image.mime, 'image/jpeg');
-  assert.ok(Buffer.isBuffer(call.image.data));
+  assert.equal(call.images[0].mime, 'image/jpeg');
+  assert.ok(Buffer.isBuffer(call.images[0].data));
 
   const photoRow = w.db.prepare('SELECT * FROM photos').get();
   assert.equal(photoRow.home_id, homeId);
@@ -498,7 +498,7 @@ test('need_place then follow-up: the photo waits with the pending items and is a
   assert.equal(second.parts[0].value, 'Saved the passport in the bedroom safe.');
   assert.equal(w.brain.calls[1].pending.kind, 'need_place');
   assert.deepEqual(w.brain.calls[1].pending.payload.items, [{ name: 'passport' }]);
-  assert.equal('image' in w.brain.calls[1], false, 'the photo is sent to the model only once');
+  assert.equal('images' in w.brain.calls[1], false, 'the photo is sent to the model only once');
   assert.equal(getPending(w.db, member.id, w.clock.t), null, 'pending cleared after the add');
   assert.equal(w.db.prepare('SELECT photo_id FROM items').get().photo_id, photoId);
   await w.cleanup();
@@ -873,7 +873,7 @@ test('a photo the model cannot read yet (NEEDS_CONVERSION): photo kept, asks for
   const second = await w.send(A, 'scissors, kitchen drawer');
   assert.equal(second.parts[0].value, 'Saved the scissors.');
   assert.equal(w.brain.calls[0].pending.kind, 'need_place');
-  assert.equal('image' in w.brain.calls[0], false);
+  assert.equal('images' in w.brain.calls[0], false);
   assert.equal(w.db.prepare('SELECT photo_id FROM items').get().photo_id, photoId);
   assert.equal(getPending(w.db, member.id, w.clock.t), null);
   await w.cleanup();
@@ -884,7 +884,7 @@ test('NEEDS_CONVERSION with a caption: the brain is called with the caption and 
   await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('hall', ['umbrella'], { use_photo: true })] });
   await w.send(A, 'umbrella in the hall', w.photo({ mime: 'image/heic' }));
-  assert.equal('image' in w.brain.calls[0], false);
+  assert.equal('images' in w.brain.calls[0], false);
   assert.equal(w.brain.calls[0].pending.payload.photo_unreadable, true);
   assert.ok(w.db.prepare('SELECT photo_id FROM items').get().photo_id);
   await w.cleanup();
@@ -909,14 +909,16 @@ test('a photo that cannot be downloaded gets a short retry reply', async () => {
   await w.cleanup();
 });
 
-test('only the first photo is read; the reply says so', async () => {
+test('two photos in one message are both stored and both sent to the brain, in one call', async () => {
   const w = await makeWorld();
   await w.send(A, 'START');
-  w.brain.next = decision({ reply: 'Saved.', actions: [addAction('shed', ['spade'], { use_photo: true })] });
+  w.brain.next = decision({ reply: 'Saved.', actions: [addAction('shed', ['spade'], { use_photo: true, photo: 2 })] });
   const two = { media: [{ mime: 'image/jpeg', url: 'u1' }, { mime: 'image/jpeg', url: 'u2' }] };
   const r = await w.send(A, 'spade', two);
-  assert.equal(w.media.saved.length, 1);
-  assert.match(r.parts[0].value, /one photo per message/);
+  assert.equal(w.media.saved.length, 2);
+  assert.equal(w.brain.calls.length, 1, 'one brain call for the whole message');
+  assert.deepEqual(w.brain.calls[0].images.map((i) => i.n), [1, 2]);
+  assert.equal(r.parts[0].value, 'Saved.', 'two photos need no extra sentence');
   await w.cleanup();
 });
 
@@ -1024,7 +1026,7 @@ test('a downloaded file that is not an image is discarded: no file on disk, no p
   assert.equal(w.media.discarded.length, 1);
   assert.equal(await exists(w.media.saved[0].file), false, 'the file is removed again');
   assert.equal(countRows(w.db, 'photos'), 0);
-  assert.equal('image' in w.brain.calls[0], false);
+  assert.equal('images' in w.brain.calls[0], false);
   await w.cleanup();
 });
 

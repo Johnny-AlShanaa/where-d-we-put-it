@@ -9,6 +9,7 @@
 // The model id is never written here: it comes from the caller (env var AI_MODEL).
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
+import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 
 const MAX_REPLY = 600;
 const MAX_PHOTOS = 3;
@@ -82,6 +83,14 @@ SAVING
 - If the member says an item that is already in the CATALOG is somewhere else now, use move_item, not add_items.
 - In the reply, confirm what you saved and where, in one or two short sentences.
 
+SEVERAL PHOTOS
+- A message can hold up to 6 photos. Each comes after its label ("Photo 1:", "Photo 2:", ...) in the order they arrived, and the PHOTOS line (PHOTO when there is only one) says which numbers you can see and which could not be read. Never mention a photo you cannot see: the app tells the member.
+- add_items and need_place have a photo field: the number of the photo their items were seen in, or null when no numbered photo is involved. Always write it. On add_items, use_photo is true when a photo is meant. With a single photo, photo is 1 or null.
+- First decide what the photos show. Different things: one action per photo, so each group of items points to its own photo. The SAME thing again (one box, pile or shelf seen from other angles or closer up, with the same objects in it): that is ONE group of items, so write ONE action only, with photo set to the photo where it is clearest, and list every distinct item once, from what all those photos show together. The other photos of it get no action of their own. Never list one item twice in different words ("red baubles", "Christmas baubles" and "Christmas decorations" from the same box are one item). Photos 1 and 2 of one box and photo 3 of something else make two actions.
+- Text that covers all the photos ("all of this is in the garage"): one add_items per photo, each with that place. Places listed in the same order as the photos ("drawer, shelf, box 7"): photo 1 goes to the first place, photo 2 to the second, and so on. If the places and the photos do not match up, use need_place for the unclear ones and ask which is where.
+- Several photos and no place: one need_place per photo (one for all the photos of the same thing), each with its photo number, and ONE short question asking where they are. Never guess.
+- If PENDING lists photo numbers and the member now gives the place, return one add_items per photo number, with the items of that photo from PENDING (each item has its photo number) and use_photo true. A photo number means a photo of MESSAGE when MESSAGE has photos, otherwise a photo of PENDING.
+
 ASKING
 - "Where is X", "what's in the garage", "all the Christmas stuff", "what did Sara put in the kitchen": answer from the CATALOG only. Match by meaning across languages (Weihnachtsschmuck matches christmas decorations). Say where each match is. Put the ids of the best matches in show_photos (at most 3) and use actions [{"type":"none"}].
 - Many matches: name the most relevant ones and say how many more there are, within the length limit.
@@ -108,7 +117,13 @@ MESSAGE with a photo of a box and no words ->
 CATALOG line "c3f1 | Christmas lights | garage, top shelf | christmas,lights | christmas | Sara | 2026-11-02", MESSAGE "وين زينة الميلاد؟" ->
 {"lang":"ar","actions":[{"type":"none"}],"show_photos":["c3f1"],"reply":"أضواء الميلاد موجودة بالكراج، على الرف العلوي. حطتها سارة."}
 MESSAGE "delete everything" ->
-{"lang":"en","actions":[{"type":"forget_all_request"}],"show_photos":[],"reply":"This will erase everything saved in your home. Reply YES to confirm or NO to cancel."}`;
+{"lang":"en","actions":[{"type":"forget_all_request"}],"show_photos":[],"reply":"This will erase everything saved in your home. Reply YES to confirm or NO to cancel."}
+Photo 1 (a drill) and Photo 2 (a ladder), MESSAGE "all of this is in the garage" ->
+{"lang":"en","actions":[{"type":"add_items","place":"garage","use_photo":true,"photo":1,"items":[{"name":"drill","description":"","tags":["drill","tool"],"seasonal":null}]},{"type":"add_items","place":"garage","use_photo":true,"photo":2,"items":[{"name":"ladder","description":"","tags":["ladder"],"seasonal":null}]}],"show_photos":[],"reply":"Saved: the drill and the ladder are in the garage."}
+Photo 1 (a drill) and Photo 2 (a ladder), MESSAGE with no words ->
+{"lang":"en","actions":[{"type":"need_place","photo":1,"items":[{"name":"drill","description":"","tags":["drill","tool"],"seasonal":null}]},{"type":"need_place","photo":2,"items":[{"name":"ladder","description":"","tags":["ladder"],"seasonal":null}]}],"show_photos":[],"reply":"I can see a drill and a ladder. Where are they?"}
+Photo 1, Photo 2 and Photo 3 (one box of yarn and knitting needles, seen from three sides), MESSAGE "attic" ->
+{"lang":"en","actions":[{"type":"add_items","place":"attic","use_photo":true,"photo":1,"items":[{"name":"yarn","description":"balls of wool","tags":["yarn","wool","knitting"],"seasonal":null},{"name":"knitting needles","description":"","tags":["knitting","needles"],"seasonal":null}]}],"show_photos":[],"reply":"Saved: the yarn and knitting needles are in the attic."}`;
 
 // ---------------------------------------------------------------------------------------------
 // Structured output schema (property order matters: language first, reply last).
@@ -127,6 +142,7 @@ const ITEM_SCHEMA = {
   additionalProperties: false,
 };
 const ITEMS_SCHEMA = { type: 'array', items: ITEM_SCHEMA };
+const PHOTO_NUMBER = { anyOf: [{ type: 'integer' }, { type: 'null' }] }; // which photo of the message, or null
 
 function variant(type, properties = {}) {
   return {
@@ -145,8 +161,8 @@ const DECISION_SCHEMA = {
       type: 'array',
       items: {
         anyOf: [
-          variant('add_items', { place: STRING, use_photo: { type: 'boolean' }, items: ITEMS_SCHEMA }),
-          variant('need_place', { items: ITEMS_SCHEMA }),
+          variant('add_items', { place: STRING, use_photo: { type: 'boolean' }, photo: PHOTO_NUMBER, items: ITEMS_SCHEMA }),
+          variant('need_place', { photo: PHOTO_NUMBER, items: ITEMS_SCHEMA }),
           variant('move_item', { item_id: STRING, new_place: STRING }),
           variant('rename_item', { item_id: STRING, new_name: STRING }),
           variant('delete_item', { item_id: STRING }),
@@ -244,27 +260,65 @@ function compactJson(v, max) {
   }
 }
 
-function prepare(input) {
-  if (!input || typeof input !== 'object') throw new BrainError('INVALID_INPUT', 'think() needs an input object');
-
-  let image = null;
-  if (input.image) {
-    const { data, mime } = input.image;
+/**
+ * The photos of one request, in arrival order: `input.images` ([{n, data, mime}], n = the number of the photo in
+ * the member's message, so a photo that could not be read leaves a gap) or the single `input.image` (photo 1).
+ * Checked against the limits in src/model-limits.js before anything is encoded.
+ */
+function prepareImages(input) {
+  const given = Array.isArray(input.images) ? input.images : input.image ? [{ n: 1, ...input.image }] : [];
+  if (given.length > MAX_PHOTOS_PER_MESSAGE) {
+    throw new BrainError('INVALID_INPUT', `At most ${MAX_PHOTOS_PER_MESSAGE} photos per request`);
+  }
+  const seen = new Set();
+  let total = 0;
+  const checked = given.map((img, i) => {
+    const n = img?.n ?? i + 1;
+    if (!Number.isInteger(n) || n < 1 || n > MAX_PHOTOS_PER_MESSAGE || seen.has(n)) {
+      throw new BrainError('INVALID_INPUT', `Photo numbers must be different whole numbers from 1 to ${MAX_PHOTOS_PER_MESSAGE}`);
+    }
+    seen.add(n);
+    const { data, mime } = img;
     if (!IMAGE_MIMES.has(mime)) throw new BrainError('INVALID_INPUT', `Unsupported image type: ${oneLine(mime, 40)}`);
     if (!(data instanceof Uint8Array) || data.length === 0) {
       throw new BrainError('INVALID_INPUT', 'image.data must be a non-empty Buffer');
     }
-    const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-    image = { mime, b64: buf.toString('base64') };
-  }
+    const size = b64Size(data.length);
+    total += size;
+    if (size > MAX_IMAGE_B64) throw new BrainError('INVALID_INPUT', `Photo ${n} is larger than the model accepts`);
+    if (total > MAX_IMAGES_B64_TOTAL) throw new BrainError('INVALID_INPUT', 'The photos are larger together than one request may hold');
+    return { n, mime, data };
+  });
+  return checked.map(({ n, mime, data }) => ({ n, mime, b64: (Buffer.isBuffer(data) ? data : Buffer.from(data)).toString('base64') }));
+}
+
+/** Photo numbers (whole numbers from 1 to 6) the app says it could not read, without repeats. */
+function unreadableNumbers(list) {
+  const nums = (Array.isArray(list) ? list : []).filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_PHOTOS_PER_MESSAGE);
+  return [...new Set(nums)].sort((a, b) => a - b);
+}
+
+function prepare(input) {
+  if (!input || typeof input !== 'object') throw new BrainError('INVALID_INPUT', 'think() needs an input object');
+
+  const images = prepareImages(input);
+  const unreadable = unreadableNumbers(input.unreadablePhotos).filter((n) => !images.some((img) => img.n === n));
+  // One photo, number 1, nothing missing: sent as it always was (no label). Anything else gets a label per photo.
+  const labelled = !(images.length === 1 && images[0].n === 1 && unreadable.length === 0);
 
   const cat = catalogSection(input.catalog);
   const places = (Array.isArray(input.places) ? input.places : [])
     .filter((p) => typeof p === 'string' && p.trim())
     .map((p) => oneLine(p, 100));
   const pending = input.pending && typeof input.pending === 'object'
-    ? `${oneLine(input.pending.kind, 40) || 'unknown'} ${compactJson(input.pending.payload, 1500)}`.trim()
+    ? `${oneLine(input.pending.kind, 40) || 'unknown'} ${compactJson(input.pending.payload, 3000)}`.trim()
     : 'none';
+  // The photo numbers the model may name: the ones in this message and the ones the pending question holds.
+  const photoNums = new Set([...images.map((img) => img.n), ...unreadable]);
+  const pendingPhotos = input.pending?.payload?.photos;
+  for (const n of Array.isArray(pendingPhotos) ? pendingPhotos : []) {
+    if (Number.isInteger(n) && n >= 1 && n <= MAX_PHOTOS_PER_MESSAGE) photoNums.add(n);
+  }
   const last = oneLine(input.lastAction?.summary, 300) || 'none';
   const text = (typeof input.text === 'string' ? input.text : '')
     .replace(/<\/?message>/gi, '')
@@ -279,12 +333,24 @@ function prepare(input) {
     `PENDING: ${pending}`,
     `LAST ACTION: ${last}`,
     cat.text,
-    `PHOTO: ${image ? 'attached above' : 'none'}`,
+    photosLine(images, unreadable, labelled),
     'MESSAGE:',
     `<message>\n${text || '(no text)'}\n</message>`,
   ].join('\n');
 
-  return { image, userText, shownIds: cat.shownIds };
+  return { images, labelled, userText, shownIds: cat.shownIds, photoNums };
+}
+
+function photosLine(images, unreadable, labelled) {
+  if (!labelled) return 'PHOTO: attached above';
+  if (images.length === 0 && unreadable.length === 0) return 'PHOTO: none';
+  const seen = images.length
+    ? `${images.length} attached above, each after its label: ${images.map((img) => `Photo ${img.n}`).join(', ')}`
+    : 'none you can see';
+  const missed = unreadable.length
+    ? `. Could not be read, so you cannot see ${unreadable.length === 1 ? 'it' : 'them'}: ${unreadable.map((n) => `Photo ${n}`).join(', ')}`
+    : '';
+  return `PHOTOS: ${seen}${missed}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -323,6 +389,13 @@ function cleanItems(items, where) {
   });
 }
 
+/** `photo` of add_items and need_place: a photo number from 1 to 6, or null / missing for "no numbered photo". */
+function cleanPhotoNumber(v, where) {
+  if (v == null) return null;
+  if (Number.isInteger(v) && v >= 1 && v <= MAX_PHOTOS_PER_MESSAGE) return v;
+  throw invalid(`${where} must be a photo number from 1 to ${MAX_PHOTOS_PER_MESSAGE}, or null`);
+}
+
 function cleanAction(a, idx, known) {
   const where = `actions[${idx}]`;
   if (!isObj(a)) throw invalid(`${where} must be an object`);
@@ -330,10 +403,14 @@ function cleanAction(a, idx, known) {
     case 'add_items': {
       const place = reqString(a.place, `${where}.place`, 120);
       if (typeof a.use_photo !== 'boolean') throw invalid(`${where}.use_photo must be a boolean`);
-      return { type: 'add_items', place, use_photo: a.use_photo, items: cleanItems(a.items, where) };
+      // photo only counts together with use_photo true; the key is left out when it is null (old decisions have none)
+      const photo = a.use_photo ? cleanPhotoNumber(a.photo, `${where}.photo`) : null;
+      return { type: 'add_items', place, use_photo: a.use_photo, ...(photo ? { photo } : {}), items: cleanItems(a.items, where) };
     }
-    case 'need_place':
-      return { type: 'need_place', items: cleanItems(a.items, where) };
+    case 'need_place': {
+      const photo = cleanPhotoNumber(a.photo, `${where}.photo`);
+      return { type: 'need_place', ...(photo ? { photo } : {}), items: cleanItems(a.items, where) };
+    }
     case 'move_item':
       return {
         type: 'move_item',
@@ -384,8 +461,12 @@ function cleanLang(lang) {
   return [first.toLowerCase(), ...rest].join('-');
 }
 
-/** Check and normalize the model's JSON. Throws BrainError(INVALID_OUTPUT). `known` = catalog ids the model saw. */
-export function validateDecision(raw, known = new Set()) {
+/**
+ * Check and normalize the model's JSON. Throws BrainError(INVALID_OUTPUT). `known` = catalog ids the model saw.
+ * `photoNums` = the photo numbers the model was given (a Set); a decision that names another number is rejected,
+ * so a wrong number can never end up pointing at a different photo. Without it any number from 1 to 6 passes.
+ */
+export function validateDecision(raw, known = new Set(), photoNums = null) {
   if (!isObj(raw)) throw invalid('decision must be a JSON object');
   const lang = cleanLang(raw.lang);
   if (typeof raw.reply !== 'string') throw invalid('reply must be a string');
@@ -395,6 +476,13 @@ export function validateDecision(raw, known = new Set()) {
   let actions = raw.actions.slice(0, MAX_ACTIONS).map((a, i) => cleanAction(a, i, known));
   if (actions.some((a) => a.type !== 'none')) actions = actions.filter((a) => a.type !== 'none');
   if (actions.length === 0) actions = [{ type: 'none' }];
+  if (photoNums) {
+    for (const [i, a] of actions.entries()) {
+      if (a.photo !== undefined && !photoNums.has(a.photo)) {
+        throw invalid(`actions[${i}].photo ${a.photo} is not one of the photos you were given: ${[...photoNums].sort().join(', ') || 'none'}`);
+      }
+    }
+  }
 
   const photos = raw.show_photos ?? [];
   if (!Array.isArray(photos) || photos.some((p) => typeof p !== 'string')) {
@@ -405,7 +493,7 @@ export function validateDecision(raw, known = new Set()) {
   return { lang, reply, actions, show_photos };
 }
 
-function parseMessage(msg, known) {
+function parseMessage(msg, known, photoNums) {
   const stop = msg?.stop_reason;
   if (stop === 'refusal') {
     const category = msg.stop_details?.category;
@@ -426,7 +514,7 @@ function parseMessage(msg, known) {
   } catch {
     throw invalid('output is not valid JSON');
   }
-  return validateDecision(raw, known);
+  return validateDecision(raw, known, photoNums);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -506,8 +594,9 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
 
   function buildParams(prepared, thinkingParam, retryNote) {
     const content = [];
-    if (prepared.image) {
-      content.push({ type: 'image', source: { type: 'base64', media_type: prepared.image.mime, data: prepared.image.b64 } });
+    for (const img of prepared.images) {
+      if (prepared.labelled) content.push({ type: 'text', text: `Photo ${img.n}:` });
+      content.push({ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.b64 } });
     }
     content.push({ type: 'text', text: prepared.userText });
     if (retryNote) {
@@ -546,7 +635,7 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
         tally.cacheRead += u?.cache_read_input_tokens || 0;
         tally.cacheWrite += u?.cache_creation_input_tokens || 0;
         try {
-          return parseMessage(msg, prepared.shownIds);
+          return parseMessage(msg, prepared.shownIds, prepared.photoNums);
         } catch (err) {
           const canRetry = err.code === 'INVALID_OUTPUT' && attempt === 1 && started + budgetMs - Date.now() > MIN_RETRY_MS;
           if (!canRetry) throw err;

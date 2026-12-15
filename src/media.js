@@ -48,6 +48,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { uploadAttachment } from './linq.js';
 import { readPhotoBytes, writePhotoFile } from './core/photo-files.js';
+import { b64Size, MAX_IMAGE_B64, MAX_IMAGE_SIDE } from './model-limits.js';
 
 export const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024;
 export const DOWNLOAD_TIMEOUT_MS = 15_000;
@@ -225,8 +226,57 @@ async function readPhotoFile(db, row) {
 }
 
 /**
+ * The pixel size written in the header of a jpeg, png, gif or webp file, or null when it cannot be read
+ * (any other format, or a damaged header). Nothing is decoded.
+ * @param {Buffer} buf
+ * @returns {{width: number, height: number} | null}
+ */
+export function imageDimensions(buf) {
+  try {
+    const type = detectType(buf);
+    if (type === TYPES.png && buf.length >= 24) return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    if (type === TYPES.gif && buf.length >= 10) return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+    if (type === TYPES.jpeg) {
+      // Walk the marker segments up to the start-of-frame one, which holds the size.
+      let i = 2;
+      while (i + 9 < buf.length) {
+        if (buf[i] !== 0xff || buf[i + 1] === 0xff) {
+          i++;
+          continue;
+        }
+        const marker = buf[i + 1];
+        if (marker === 0xda || marker === 0xd9) return null; // picture data or the end, and no frame header before it
+        if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) {
+          i += 2; // markers with no length
+          continue;
+        }
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { width: buf.readUInt16BE(i + 7), height: buf.readUInt16BE(i + 5) };
+        }
+        i += 2 + buf.readUInt16BE(i + 2);
+      }
+      return null;
+    }
+    if (type === TYPES.webp && buf.length >= 30) {
+      const kind = buf.toString('latin1', 12, 16);
+      if (kind === 'VP8X') return { width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
+      if (kind === 'VP8L') {
+        const bits = buf.readUInt32LE(21);
+        return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) };
+      }
+      if (kind === 'VP8 ') return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    }
+  } catch {
+    /* a short or damaged file: no size */
+  }
+  return null;
+}
+
+/**
  * Read a stored photo in a format the model accepts (jpeg, png, webp, gif).
- * HEIC and HEIF throw an Error with code 'NEEDS_CONVERSION'; a missing row or file throws 'NOT_FOUND'.
+ * HEIC and HEIF throw an Error with code 'NEEDS_CONVERSION'; a missing row or file throws 'NOT_FOUND'; a photo
+ * the API would refuse for its size (more than 10 MB of base64, or more than 8000 px on a side, see
+ * src/model-limits.js) throws 'TOO_LARGE_FOR_MODEL'.
  * @returns {Promise<{data: Buffer, mime: string}>}
  */
 export async function loadForModel(photoId, { db }) {
@@ -236,10 +286,15 @@ export async function loadForModel(photoId, { db }) {
   if (sniffed === TYPES.heic || sniffed === TYPES.heif) {
     throw fail('NEEDS_CONVERSION', `photo ${photoId} is ${sniffed.mime}, conversion not implemented`);
   }
-  if (MODEL_MIMES.has(sniffed.mime)) return { data, mime: sniffed.mime };
-  // Bytes with no known signature: fall back to the type recorded at save time.
-  if (MODEL_MIMES.has(row.mime)) return { data, mime: row.mime };
-  throw fail('UNSUPPORTED_TYPE', `photo ${photoId} is not an image the model accepts`);
+  // Bytes with no known signature fall back to the type recorded at save time.
+  const mime = MODEL_MIMES.has(sniffed.mime) ? sniffed.mime : MODEL_MIMES.has(row.mime) ? row.mime : null;
+  if (!mime) throw fail('UNSUPPORTED_TYPE', `photo ${photoId} is not an image the model accepts`);
+  if (b64Size(data.length) > MAX_IMAGE_B64) throw fail('TOO_LARGE_FOR_MODEL', `photo ${photoId} is too large for the model`);
+  const size = imageDimensions(data);
+  if (size && (size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE)) {
+    throw fail('TOO_LARGE_FOR_MODEL', `photo ${photoId} has more than ${MAX_IMAGE_SIDE} px on a side`);
+  }
+  return { data, mime };
 }
 
 const cacheReady = new WeakSet();

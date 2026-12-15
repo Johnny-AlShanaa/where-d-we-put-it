@@ -37,7 +37,7 @@ test('invited, photo only: the photo is saved, the brain answers in the invite l
   const r = await w.send(GUEST, '', w.photo());
   assert.equal(w.brain.calls.length, 1, 'the brain is used');
   assert.equal(w.brain.calls[0].text, '');
-  assert.ok(w.brain.calls[0].image, 'the photo is sent to the brain');
+  assert.ok(w.brain.calls[0].images, 'the photo is sent to the brain');
   assert.equal(w.brain.calls[0].defaultLang, 'de', 'no text, so the invite language is the default language');
   assert.equal(w.media.saved.length, 1, 'the photo is saved');
   assert.equal(w.media.saved[0].homeId, home.id, 'in the invite home');
@@ -195,7 +195,7 @@ test('invited, text with a photo: saved through the brain and the one-line welco
   const r = await w.send(GUEST, 'caja de Navidad', w.photo());
   assert.equal(w.media.saved.length, 1);
   assert.equal(w.media.saved[0].homeId, home.id, 'the photo is stored in the invite home');
-  assert.ok(w.brain.calls[0].image);
+  assert.ok(w.brain.calls[0].images);
   assert.match(r.parts[0].value, /^Guardado\.\n\n¡Listo! Te añadieron a la memoria compartida de tu hogar/);
   await w.cleanup();
 });

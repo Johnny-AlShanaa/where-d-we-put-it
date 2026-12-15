@@ -793,7 +793,7 @@ test('privacy: seeded with distinctive private strings, none of them is anywhere
   w.brain.next = (input) =>
     decision({
       reply: 'Saved.',
-      actions: [{ type: 'add_items', place: 'Zephyr Cellar Shelf 9', use_photo: Boolean(input.image), items: [{ name: 'Quokka Lantern 7Q', description: 'Wobbly Vermilion Description', tags: ['tag-pelican-77'] }] }],
+      actions: [{ type: 'add_items', place: 'Zephyr Cellar Shelf 9', use_photo: Boolean(input.images?.length), items: [{ name: 'Quokka Lantern 7Q', description: 'Wobbly Vermilion Description', tags: ['tag-pelican-77'] }] }],
     });
   await w.send(people[0], 'the quokka lantern is in the zephyr cellar', w.photo());
   await w.send(people[1], 'secret message text about the pelican');
