@@ -2,10 +2,10 @@
 // The route is off unless DEMO_API=1, and even then it has in-memory rate limits: per address,
 // per web session and per day for the whole server.
 
-export const DEMO_PER_IP_LIMIT = 20;
+export const DEMO_PER_IP_LIMIT = 60; // several people behind one address can try it at the same time
 export const DEMO_WINDOW_MS = 10 * 60 * 1000;
-export const DEMO_DAILY_LIMIT = 300;
-export const DEMO_PER_SESSION_LIMIT = 30; // messages per session per UTC day
+export const DEMO_DAILY_LIMIT = 3000;
+export const DEMO_PER_SESSION_LIMIT = 100; // messages per session per UTC day
 
 /** True only when the env var DEMO_API is exactly "1". Read on every request. */
 export function demoApiEnabled(env = process.env) {

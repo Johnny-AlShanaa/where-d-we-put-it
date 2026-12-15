@@ -531,7 +531,7 @@ test('"the drill is not there": nothing is changed, the answer names the place, 
   const text = replyText(r);
   assert.ok(!text.includes('deleted'), 'the brain\'s own words are not used');
   assert.ok(text.startsWith(COPY.trailNothing.en));
-  assert.ok(text.includes('Cordless drill belongs in garage.'));
+  assert.ok(text.includes('Cordless drill should be in garage.'));
   assert.ok(text.includes(`Omar moved it there on ${shortDate(T1, 'en', T2)}, from basement shelf.`), text);
 });
 
@@ -549,7 +549,7 @@ test('a thing someone has: the answer says who has it since when, besides where 
   await act([{ type: 'set_holder', item_id: idOf('Cordless drill'), holder: 'Maria', by_me: false }], 'Maria has the drill');
   const r = await act([{ type: 'trace_item', item_id: idOf('Cordless drill') }], 'I cannot find the drill');
   assert.ok(replyText(r).includes(`Maria has had it since ${shortDate(T2, 'en', T2)}.`), replyText(r));
-  assert.ok(replyText(r).includes('belongs in garage'));
+  assert.ok(replyText(r).includes('should be in garage'));
   assert.ok(w.brain.calls.length > 0);
 });
 
@@ -565,7 +565,7 @@ test('the answer is written in the language of the decision (German, Arabic), fr
   const ar = await act([{ type: 'trace_item', item_id: id }], 'the drill is not there (asked in Arabic)', A, { lang: 'ar', reply: 'x' });
   assert.ok(replyText(ar).startsWith(COPY.trailNothing.ar), replyText(ar));
   assert.ok(replyText(ar).includes(COPY.trailPlace.ar('Cordless drill', 'garage')));
-  assert.ok(!replyText(ar).includes('belongs in'), 'not the English line');
+  assert.ok(!replyText(ar).includes('should be in'), 'not the English line');
 });
 
 test('"not there" with other actions in the same decision: only the answer is given, nothing else runs', async (t) => {
@@ -575,7 +575,7 @@ test('"not there" with other actions in the same decision: only the answer is gi
   const r = await act([{ type: 'delete_item', item_id: id }, { type: 'trace_item', item_id: id }, { type: 'move_item', item_id: id, new_place: 'trash' }], 'it is not there');
   assert.equal(snapshot(w), before);
   assert.equal(countItems(w.db, home()), 2);
-  assert.ok(replyText(r).includes('belongs in garage'));
+  assert.ok(replyText(r).includes('should be in garage'));
 });
 
 test('a trace for an id that is not an item of this home gets the usual "not found", and nothing of another home is said', async (t) => {
@@ -589,7 +589,7 @@ test('a trace for an id that is not an item of this home gets the usual "not fou
   assert.equal(replyText(r), COPY.notFound.en);
   assert.ok(!replyText(r).includes('Secret cellar'));
   const r2 = await act([{ type: 'trace_item', item_id: 'invented' }, { type: 'trace_item', item_id: idOf('Spirit level') }], 'both are missing');
-  assert.ok(replyText(r2).includes('Spirit level belongs in basement shelf.'), 'the real one is answered, the invented one is left out');
+  assert.ok(replyText(r2).includes('Spirit level should be in basement shelf.'), 'the real one is answered, the invented one is left out');
   assert.ok(!replyText(r2).includes('invented'));
 });
 
@@ -600,7 +600,7 @@ test('at most three things are answered, each once', async (t) => {
   const ids = ['One', 'Two', 'Three', 'Four'].map((n) => idOf(n));
   const r = await act([...ids, ids[0]].map((item_id) => ({ type: 'trace_item', item_id })), 'none of them is there');
   const text = replyText(r);
-  assert.equal(text.match(/belongs in shed\./g).length, 3);
+  assert.equal(text.match(/should be in shed\./g).length, 3);
   assert.ok(!text.includes('Four belongs'));
 });
 
@@ -609,7 +609,7 @@ test('an old thing without any history rows: the answer gives its place and noth
   const id = idOf('Spirit level');
   w.db.prepare('DELETE FROM item_history WHERE item_id = ?').run(id);
   const r = await act([{ type: 'trace_item', item_id: id }], 'it is not there');
-  assert.equal(replyText(r), `${COPY.trailNothing.en}\n\nSpirit level belongs in basement shelf.`);
+  assert.equal(replyText(r), `${COPY.trailNothing.en}\n\nSpirit level should be in basement shelf.`);
 });
 
 test('after a trace, "undo" still undoes the change made before it', async (t) => {

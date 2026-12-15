@@ -7,10 +7,10 @@ const clockAt = (iso) => {
   return { clock, now: () => clock.t };
 };
 
-test('the limits are 20 per address per 10 minutes and 300 per UTC day', () => {
-  assert.equal(DEMO_PER_IP_LIMIT, 20);
+test('the limits are 60 per address per 10 minutes and 3000 per UTC day', () => {
+  assert.equal(DEMO_PER_IP_LIMIT, 60);
   assert.equal(DEMO_WINDOW_MS, 10 * 60 * 1000);
-  assert.equal(DEMO_DAILY_LIMIT, 300);
+  assert.equal(DEMO_DAILY_LIMIT, 3000);
 });
 
 test('demoApiEnabled is true only for DEMO_API=1', () => {
@@ -31,10 +31,10 @@ test('clientIp: first x-forwarded-for entry, else the socket address', () => {
   assert.equal(clientIp({ headers: {}, socket: {} }), 'unknown');
 });
 
-test('one address gets 20 requests per 10 minutes, then a per-address refusal with a wait time', () => {
+test('one address gets 60 requests per 10 minutes, then a per-address refusal with a wait time', () => {
   const { clock, now } = clockAt('2026-12-14T10:00:00Z');
   const guard = createDemoGuard({ now });
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 60; i++) {
     assert.equal(guard.check('1.1.1.1').ok, true, `request ${i + 1}`);
     clock.t += 1000;
   }
@@ -48,7 +48,7 @@ test('one address gets 20 requests per 10 minutes, then a per-address refusal wi
 test('the window slides: after 10 minutes the first requests no longer count', () => {
   const { clock, now } = clockAt('2026-12-14T10:00:00Z');
   const guard = createDemoGuard({ now });
-  for (let i = 0; i < 20; i++) guard.check('1.1.1.1');
+  for (let i = 0; i < 60; i++) guard.check('1.1.1.1');
   assert.equal(guard.check('1.1.1.1').ok, false);
   clock.t += 10 * 60 * 1000 - 1;
   assert.equal(guard.check('1.1.1.1').ok, false, 'still inside the window');
@@ -56,11 +56,11 @@ test('the window slides: after 10 minutes the first requests no longer count', (
   assert.equal(guard.check('1.1.1.1').ok, true);
 });
 
-test('the global cap is 300 per UTC day and resets at midnight UTC', () => {
+test('the global cap is 3000 per UTC day and resets at midnight UTC', () => {
   const { clock, now } = clockAt('2026-12-14T23:00:00Z');
   const guard = createDemoGuard({ now });
-  for (let ip = 0; ip < 15; ip++) {
-    for (let i = 0; i < 20; i++) assert.equal(guard.check(`10.0.0.${ip}`).ok, true);
+  for (let ip = 0; ip < 50; ip++) {
+    for (let i = 0; i < 60; i++) assert.equal(guard.check(`10.0.0.${ip}`).ok, true);
   }
   const refused = guard.check('10.0.1.1');
   assert.equal(refused.ok, false);
@@ -83,15 +83,15 @@ test('refused requests do not use up the shared daily budget', () => {
 
 // ---- per session ----
 
-test('the session limit is 30 messages per session per day', () => {
-  assert.equal(DEMO_PER_SESSION_LIMIT, 30);
+test('the session limit is 100 messages per session per day', () => {
+  assert.equal(DEMO_PER_SESSION_LIMIT, 100);
 });
 
-test('one session gets 30 messages a day, even from many addresses, then a session refusal until midnight UTC', () => {
+test('one session gets 100 messages a day, even from many addresses, then a session refusal until midnight UTC', () => {
   const { clock, now } = clockAt('2026-12-14T22:00:00Z');
   const guard = createDemoGuard({ now });
-  for (let i = 0; i < 30; i++) assert.equal(guard.check(`10.0.0.${i}`, 'sess-aaaa1111').ok, true, `message ${i + 1}`);
-  const refused = guard.check('10.0.0.99', 'sess-aaaa1111');
+  for (let i = 0; i < 100; i++) assert.equal(guard.check(`10.0.0.${i}`, 'sess-aaaa1111').ok, true, `message ${i + 1}`);
+  const refused = guard.check('10.0.0.200', 'sess-aaaa1111');
   assert.equal(refused.ok, false);
   assert.equal(refused.scope, 'session');
   assert.ok(refused.retryAfterSec > 0 && refused.retryAfterSec <= 2 * 3600 + 1, 'about two hours to midnight UTC');
@@ -103,10 +103,10 @@ test('one session gets 30 messages a day, even from many addresses, then a sessi
   assert.equal(guard.check('10.0.0.99', 'sess-aaaa1111').ok, true, 'a new day, a new allowance');
 });
 
-test('session messages are also limited per address: 20 in 10 minutes is checked first', () => {
+test('session messages are also limited per address: 60 in 10 minutes is checked first', () => {
   const { now } = clockAt('2026-12-14T10:00:00Z');
   const guard = createDemoGuard({ now });
-  for (let i = 0; i < 20; i++) assert.equal(guard.check('1.1.1.1', 'sess-cccc3333').ok, true);
+  for (let i = 0; i < 60; i++) assert.equal(guard.check('1.1.1.1', 'sess-cccc3333').ok, true);
   assert.equal(guard.check('1.1.1.1', 'sess-cccc3333').scope, 'ip');
 });
 

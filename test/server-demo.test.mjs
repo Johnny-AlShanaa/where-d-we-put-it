@@ -159,9 +159,9 @@ test('POST /api/brain is a 404 unless DEMO_API=1 (unset, 0 and other values)', a
   }
 });
 
-test('with DEMO_API=1 the route answers, and the 21st request from one address in 10 minutes gets 429', async (t) => {
+test('with DEMO_API=1 the route answers, and the 61st request from one address in 10 minutes gets 429', async (t) => {
   const server = await startServer(t, '1');
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 60; i++) {
     const res = await server.brain();
     assert.equal(res.status, 200, `request ${i + 1}`);
     assert.equal(typeof (await res.json()).reply, 'string');
@@ -281,23 +281,23 @@ test('web sandbox turns never reach the public mirror or the user counter, and t
   assert.ok(!/\[(in|out)\]/.test(out), 'the old line format is gone');
 });
 
-test('a web session may send 30 messages a day, then gets a 429; other sessions are not affected', async (t) => {
+test('a web session may send 100 messages a day, then gets a 429; other sessions are not affected', async (t) => {
   const server = await startServer(t, '1');
   const from = (i) => ({ 'x-forwarded-for': `198.51.100.${i}` }); // spread over addresses, so only the session limit applies
-  for (let i = 1; i <= 30; i++) {
+  for (let i = 1; i <= 100; i++) {
     const r = await server.ask('', SESSION_A, from(i));
     assert.equal(r.status, 200, `message ${i}`);
   }
-  const limited = await server.ask('', SESSION_A, from(31));
+  const limited = await server.ask('', SESSION_A, from(101));
   assert.equal(limited.status, 429);
   assert.match(limited.json.error, /too many requests/);
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
-  assert.equal((await server.ask('', SESSION_B, from(32))).status, 200);
+  assert.equal((await server.ask('', SESSION_B, from(102))).status, 200);
 });
 
 test('without a session the limit is per address, not shared by everybody', async (t) => {
   const server = await startServer(t, '1');
-  for (let i = 0; i < 20; i++) assert.equal((await server.ask('', undefined, { 'x-forwarded-for': '203.0.113.1' })).status, 200);
+  for (let i = 0; i < 60; i++) assert.equal((await server.ask('', undefined, { 'x-forwarded-for': '203.0.113.1' })).status, 200);
   assert.equal((await server.ask('', undefined, { 'x-forwarded-for': '203.0.113.1' })).status, 429);
   assert.equal((await server.ask('', undefined, { 'x-forwarded-for': '203.0.113.2' })).status, 200);
 });

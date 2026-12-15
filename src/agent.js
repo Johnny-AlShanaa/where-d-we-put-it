@@ -654,11 +654,12 @@ export const COPY = {
     fr: "Je n'ai rien changé.",
   },
   trailPlace: {
-    en: (name, place) => `${name} belongs in ${place}.`,
+    // worded so that it fits one thing and several ("Spare keys")
+    en: (name, place) => `${name} should be in ${place}.`,
     ar: (name, place) => `مكان ${name} هو ${place}.`,
-    de: (name, place) => `${name} gehört in ${place}.`,
-    es: (name, place) => `${name} va en ${place}.`,
-    fr: (name, place) => `${name} va dans ${place}.`,
+    de: (name, place) => `Platz für ${name}: ${place}.`,
+    es: (name, place) => `Lugar de ${name}: ${place}.`,
+    fr: (name, place) => `Place de ${name} : ${place}.`,
   },
   trailHeld: {
     en: (who, date) => `${who} has had it since ${date}.`,
