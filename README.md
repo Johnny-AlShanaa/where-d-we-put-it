@@ -22,6 +22,8 @@ Built for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 | "where is the drill?" or "wo ist die Bohrmaschine?" | Answers with the place and the photo |
 | "what's in the garage?" | Lists what is stored there |
 | "I moved the drill to the shed" | Updates the place and keeps the history |
+| "box 7 is in the garage, it has the Christmas lights" | Saves the box with its number. Ask "what's in box 7?" later. Numbered labels to print are at `/labels` |
+| "I lent the drill to Sam" | Remembers who has it. Whoever asks for the drill hears that Sam has it, and "Sam gave it back" returns it to its place |
 | "oops, undo that" (any wording, any language) | Undoes your last change |
 | `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code, gives it to you, and you text it back. Then the whole family shares one memory |
 | `dashboard` (the owner only) | Sends a one-time link to the owner's dashboard (members, invites, join requests, items) |
