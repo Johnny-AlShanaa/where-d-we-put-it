@@ -11,6 +11,8 @@ import { createInboundProcessor, safeError } from './inbound.js';
 import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
 import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
 import { createDemoHomeApi, createHomeApi } from './home-api.js';
+import { createAdminApi } from './admin-api.js';
+import { parseAdminNumbers } from './core/admin.js';
 import { deliverReply } from './deliver.js';
 import { parseHiddenLangs } from './lang.js';
 import {
@@ -36,6 +38,13 @@ if (process.env.PUBLIC_URL && !safeBaseUrl(process.env.PUBLIC_URL)) {
 }
 
 parseHiddenLangs(process.env.HIDDEN_LANGS); // one boot warning for an unsupported code (never the value)
+
+// The operator's stats page needs ADMIN_NUMBERS (phone numbers or e-mails, comma separated). A bad entry is
+// counted in one boot warning, never printed.
+{
+  const { ignored } = parseAdminNumbers(process.env.ADMIN_NUMBERS);
+  if (ignored > 0) console.warn(`[config] ADMIN_NUMBERS: ${ignored} entr${ignored === 1 ? 'y is' : 'ies are'} not a phone number or e-mail and ${ignored === 1 ? 'was' : 'were'} ignored`);
+}
 
 if (IS_PROD && !process.env.LINQ_WEBHOOK_SECRET) {
   console.error('LINQ_WEBHOOK_SECRET is required in production. Refusing to start.');
@@ -75,6 +84,8 @@ const processInbound = createInboundProcessor({ agentDeps });
 const demoSandbox = createDemoSandbox({ brain });
 // The owner's dashboard API. Messages to members (approve, deny) go out through the same sender as replies.
 const homeApi = createHomeApi({ db, send: (chatId, parts) => deliverReply(chatId, parts), dataDir: DATA_DIR, exporter: homeExporter });
+// The operator's stats page API (only answers while ADMIN_NUMBERS names someone; counts only, never data).
+const adminApi = createAdminApi({ db });
 // Its demo twin for the web sandbox: no login, no messages. Own budget (the dashboard calls no model).
 const demoHomeApi = createDemoHomeApi({
   sandbox: demoSandbox,
@@ -136,6 +147,24 @@ async function homePage(res) {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(html);
+}
+
+/** public/admin.html, only while the admin feature is on. Never cached, never referred, never indexed. */
+async function adminPage(res) {
+  let html;
+  try {
+    html = await readFile(path.join(PUBLIC_DIR, 'admin.html'), 'utf8');
+  } catch {
+    return json(res, 404, { error: 'not found' });
+  }
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Robots-Tag': 'noindex, nofollow',
     'X-Content-Type-Options': 'nosniff',
   });
   res.end(html);
@@ -222,8 +251,11 @@ const server = http.createServer(async (req, res) => {
     if (route === 'POST /webhook' || route === 'POST /api/linq/webhook') return await handleWebhook(req, res);
     if (await homeApi.handle(req, res, url)) return;
     if (await demoHomeApi.handle(req, res, url)) return;
+    if (await adminApi.handle(req, res, url)) return;
     // The dashboard page the magic link opens (the token is in the # part and never reaches this server).
     if (route === 'GET /home') return await homePage(res);
+    // The operator's page (the token is in the # part too). With the feature off it is a plain 404 like any other path.
+    if (route === 'GET /admin' && adminApi.enabled()) return await adminPage(res);
 
     json(res, 404, { error: 'not found' });
   } catch (err) {

@@ -19,6 +19,7 @@ import {
 import { claimInvite, contactHint, senderHasher, senderKey } from './core/invites.js';
 import { requestJoin, verifyJoinPin } from './core/joins.js';
 import { createDashboardToken } from './core/dashboard.js';
+import { adminHashes, createAdminToken, isAdminCommand } from './core/admin.js';
 import { safeBaseUrl } from './brand.js';
 import { baseLang, detectLang, resolveLang, SUPPORTED_LANGS } from './lang.js';
 import {
@@ -623,6 +624,15 @@ async function processMessage(msg, deps) {
   // 1. A known member. Members stored before contacts were normalized (an e-mail with capital letters)
   //    were hashed from the raw handle, so that hash is tried too.
   const known = getMemberBySender(db, senderHash) ?? (key !== sender ? getMemberBySender(db, hash(sender)) : null);
+
+  // 0. The operator asks for the stats link ("admin" or "stats" from a contact in ADMIN_NUMBERS). It never
+  //    reaches the brain and works without a home too (nothing is created). From anyone else these words are
+  //    ordinary messages, handled below like any other.
+  if (mediaParts.length === 0 && isAdminCommand(text) && adminHashes(db, { numbers: adminNumbersOf(deps), hash }).has(senderHash)) {
+    if (known && getPending(db, known.id, now)?.kind === 'confirm_forget') clearPending(db, known.id); // like any other message, it cancels the question
+    return adminReply(deps, { now });
+  }
+
   if (known) return converse(msg, deps, { member: known, text, mediaParts, now });
 
   // 2. A contact the owner added in advance: they join that home, no new home and no JOIN code.
@@ -913,6 +923,24 @@ function dashboardReply(deps, { member, text, lang, now, brainLang }) {
   const copy = base ? COPY.dashboardLink : COPY.dashboardLinkRelative;
   const link = `${base}/home#t=${made.token}`;
   return { parts: [{ type: 'text', value: call(copy, useLang, link) }], summary: call(copy, useLang, '[link]') };
+}
+
+/** The ADMIN_NUMBERS value to use: `deps.adminNumbers` when a caller sets it (tests), else the environment. */
+const adminNumbersOf = (deps) => (deps.adminNumbers !== undefined ? deps.adminNumbers : process.env.ADMIN_NUMBERS);
+
+/**
+ * The magic link for the operator's stats page: `<PUBLIC_URL>/admin#t=<token>`, English only. The token is
+ * after the #, so it never reaches a server log or a referrer. The `summary` (logs, public mirror) is just
+ * `[link]`: no token, and nothing that says what the link is for.
+ */
+function adminReply(deps, { now }) {
+  const made = createAdminToken(deps.db, { now });
+  const base = safeBaseUrl(deps.publicUrl ?? process.env.PUBLIC_URL);
+  const link = `${base}/admin#t=${made.token}`;
+  const value = base
+    ? `Here is your admin link. It works once, for 15 minutes:\n${link}`
+    : `Your admin link is ready, but I don't know this app's web address. Open the app's website followed by this part (it works once, for 15 minutes):\n${link}`;
+  return { parts: [{ type: 'text', value }], summary: '[link]' };
 }
 
 /**

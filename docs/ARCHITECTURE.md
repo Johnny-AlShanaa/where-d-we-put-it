@@ -13,6 +13,7 @@ Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
              -> then the followUp job, when there is one         (the home list PDF, made in a Luxor sandbox, sent when it is ready)
 
 Owner dashboard (no webhook): browser -> src/server.js -> src/home-api.js (cookie session) -> src/core/dashboard.js, src/core/joins.js
+Operator stats (ADMIN_NUMBERS): text "admin" -> agent.js (before the brain) -> one-time link; browser -> src/server.js -> src/admin-api.js (cookie session) -> src/core/admin.js (counts only)
                               approve / deny -> src/deliver.js deliverReply(chatId, parts) through an injectable sender
 ```
 
@@ -35,12 +36,14 @@ Owner dashboard (no webhook): browser -> src/server.js -> src/home-api.js (cooki
 | `src/core/dashboard.js` | core | the owner's dashboard data: magic link tokens, sessions, the read model (`homeSnapshot`), invites, member language, item delete, photo lookup |
 | `src/core/secrets.js` | core | random tokens and the keyed hash (HMAC-SHA256 with the server key) that is stored in place of every code, token and session |
 | `src/home-api.js` | core | the HTTP side of the dashboard: `/api/home/*` (cookie session) and `/api/demo/home/*` (web sandbox, no login). Contract: `docs/DASHBOARD_API.md` |
+| `src/core/admin.js` | admin | the operator's stats: who is an admin (`ADMIN_NUMBERS`, compared by sender hash), magic link tokens and sessions (hashes only), the Europe/Berlin day windows and `adminStats` (counts, day strings and language codes only, never a text column) |
+| `src/admin-api.js` | admin | the HTTP side of the stats page: `/api/admin/session`, `/logout`, `/stats` (cookie `admin_session`). Does not answer at all while `ADMIN_NUMBERS` has no valid contact. Contract: `docs/ADMIN.md` |
 | `src/core/invites.js` | core | contacts added in advance: `normalizeContact`, `addInvite`, `listInvites`, `removeInvite`, `claimInvite`, the sender hash |
 | `src/lang.js` | core | the offline language detector and the reply language order (`detectLang`, `resolveLang`) |
 | `scripts/invite.mjs` | core | owner CLI: add, list and remove invites by hand until the dashboard exists |
 | `src/core/items.js` | core | items, places, history, undo, pending state, catalog for the brain |
 | `src/agent.js` | core | orchestrator: commands, calls brain, runs actions, builds reply parts |
-| `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` and `/api/demo/home/*` only when `DEMO_API=1`, `/api/home/*`, `GET /home` (serves `public/home.html` when the dashboard page exists), `GET /brand/*` from `public/brand` only, the base URL for the page's share tags and the dashboard link (`PUBLIC_URL`) |
+| `src/server.js` | core | wiring only: routes, boot warm-up of the brain, `POST /api/brain` and `/api/demo/home/*` only when `DEMO_API=1`, `/api/home/*`, `GET /home` (serves `public/home.html` when the dashboard page exists), `/api/admin/*` and `GET /admin` (serves `public/admin.html`, only while `ADMIN_NUMBERS` has a valid contact), `GET /brand/*` from `public/brand` only, the base URL for the page's share tags and the dashboard link (`PUBLIC_URL`) |
 | `src/brand.js` | core | the `/brand/` file rules (`brandFilePath`, `serveBrand`) and the sanitized base URL (`safeBaseUrl`, `publicBaseUrl`) |
 | `src/inbound.js` | core | one inbound Linq message start to finish (log, agent, send, log), the per chat buffer that merges parts, the one turn at a time queue per chat, the delivery of `reply.notify` messages, and the safe log lines |
 | `src/demo.js` | core | the web sandbox behind `POST /api/brain`: its own in-memory homes, sample items, cleanup |
@@ -81,6 +84,10 @@ dashboard_tokens(id INTEGER PK, home_id TEXT, member_id TEXT, token_hash TEXT UN
                  created_at INTEGER, expires_at INTEGER /* created + 15 min */, used_at INTEGER NULL)
 dashboard_sessions(id INTEGER PK, home_id TEXT, member_id TEXT, session_hash TEXT UNIQUE,
                    created_at INTEGER, expires_at INTEGER /* created + 2 hours */)
+admin_tokens(id INTEGER PK, token_hash TEXT UNIQUE, created_at INTEGER,
+             expires_at INTEGER /* created + 15 min */, used_at INTEGER NULL)   -- no home, no member
+admin_sessions(id INTEGER PK, session_hash TEXT UNIQUE, created_at INTEGER,
+               expires_at INTEGER /* created + 2 hours */)
 items(id TEXT PK, home_id TEXT, name TEXT, description TEXT, place TEXT,
       tags TEXT /* JSON array */, seasonal TEXT NULL, photo_id TEXT NULL,
       added_by TEXT /* member id */, created_at INTEGER, updated_at INTEGER,
@@ -97,6 +104,7 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
 - `sender_hash` = HMAC-SHA256(TURNS_SALT, the normalized contact of the sender handle). Raw phone numbers and e-mails are never stored.
 - Normalized contact (`normalizeContact`): a phone number as E.164 (spaces, dots, hyphens and parentheses removed, a leading `00` becomes `+`, `+` and 8 to 15 digits), an e-mail trimmed and lowercased, anything else is invalid. Inbound Linq handles already are E.164 or an e-mail, so a phone handle hashes exactly as before; a handle that is neither (for example `demo:<session>`) is hashed as it is. Members stored before this rule (an e-mail with capital letters hashed raw) are still found: the agent also tries the hash of the raw handle.
 - Databases made by an older version are migrated when opened (`PRAGMA table_info` first, then `ALTER TABLE`; `user_version` is 3: 2 added `members.preferred_lang` and `invites`, 3 added `members.hint`, `join_requests`, `join_failures`, `dashboard_tokens` and `dashboard_sessions`).
+- `admin_tokens` and `admin_sessions` are created by the schema (idempotent, `user_version` stays 3).
 - Nothing that grants access is stored as it is: the 4-digit join code, the dashboard token and the session value are kept as HMAC-SHA256 under the server key (`TURNS_SALT`, else the key in `meta`), each with its own purpose label.
 - `deleteHome` also deletes the home's join requests (and those of its members), dashboard tokens and sessions.
 - `chat_id` is kept so the bot can answer in the same chat later.
@@ -119,6 +127,7 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
   - The owner can also approve or deny from the dashboard (`docs/DASHBOARD_API.md`). Denying sends the requester a neutral "the owner did not approve" text and starts the same one hour wait.
   - Join state machine: `pending` -> `approved` (right code, or approved in the dashboard) | `locked` (3 wrong codes) | `denied` (dashboard) | `expired` (15 minutes ran out, or the sender asked another home). A pending request past its time reads as expired at once.
 - **`dashboard`** (also `settings`, `einstellungen`, `ajustes`, `paramètres`, `tableau de bord` and the word in the fifth language; the word alone): the owner gets `<PUBLIC_URL>/home#t=<token>`. The token (32 random bytes, base64url) is one-time, valid 15 minutes, stored hashed, and after the `#` so it never reaches a server log or a referrer. The reply's `summary` shows `[link]`, never the token. A member who is not the owner is told that only the owner can open the dashboard. With no `PUBLIC_URL` the reply explains a relative path (`/home#t=...`) instead.
+- **`admin`** (or `stats`; the word alone, any case, trailing punctuation allowed; only from a contact in `ADMIN_NUMBERS`, English only, no photo): the sender gets `<PUBLIC_URL>/admin#t=<token>`, one-time, 15 minutes, hashed in `admin_tokens`. Handled at the start of `processMessage`, before the member lookup and the brain, so it also works for an admin without a home and never creates one (an open "forget everything" question is cancelled like any other message would). The reply's `summary` is `[link]`: no token, and nothing that says what the link is for. From anyone else, or with `ADMIN_NUMBERS` unset, the word is an ordinary message. See `docs/ADMIN.md`.
 - **`HELP`** (also `?`, START, hilfe, ayuda, aide, ajuda): short how-to. The welcome and help texts never ask for a fixed word; they describe undo as "say it in your own words, in any language".
 - **Undo** has no command word: the brain decides by meaning, in any language and wording (see the prompt), and returns an `undo` action.
 - **Yes / no** while a `confirm_forget` is pending: deterministic word lists in agent.js (`isYes`, `isNo`), never the model. A yes is a yes word in many languages (yes, yeah, sure, confirm, ja, klar, sí, claro, oui, ouais, sim, да, evet, tak) plus at most polite filler ("yes please", "ja bitte"). A no starts with a no word (no, nope, cancel, nein, non, annuler, abbrechen, cancelar, nie, нет, não, hayır). Anything else cancels the question and is answered normally.
@@ -162,6 +171,7 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 
 - The console shows per Linq message only: `[turn] who=<pseudonym> dir=in|out len=<n> media=<n>` and, for the answer, `ms=<total from webhook receipt to send finished>`. Web sandbox: `[demo] who=<pseudonym> len=<n> ms=<n>`. Never message text, never phone numbers. Errors from other services are logged by status only.
 - The redacted mirror (`logTurn`, `GET /api/turns`) is separate: it holds redacted text of real turns only (a message that is only a 4-digit join code shows as `[code]`). Notifications and the dashboard link text are never written to it.
+- The admin API logs nothing per request except one line when the token exchange is over its limit. Admin contacts are never printed, a typo in `ADMIN_NUMBERS` is a count in one boot warning.
 - The dashboard API logs nothing per request. Messages it sends to members log the same `[turn] ... len=<n>` line, a failed one `[home] message to a member failed: HTTP <status>`. Tokens, sessions, codes, contacts and message text are never logged.
 - Turns written in a Unicode script listed in `MIRROR_HIDDEN_SCRIPTS` (comma separated script names, empty by default) are kept in the database but not shown in the public mirror. `recentTurns` reads the last 50 turns, skips those, and returns up to 5. An unknown name is ignored with one boot warning.
 

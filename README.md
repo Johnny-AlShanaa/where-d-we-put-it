@@ -56,6 +56,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 - The web tester runs in its own in-memory database and never touches real homes.
 - The home list is rendered inside a throwaway Luxor sandbox that is closed after every list. It receives only the list's text and photos, never phone numbers, hashes or the invite code, and it has no network for the page. The Luxor key stays on the server (`LUXOR_API_KEY`).
 - A typed home code never joins anyone by itself: the owner approves each newcomer with a one-time code that is stored only as a hash.
+- The operator's stats page (`docs/ADMIN.md`) shows counts only: never an item, a place, a name, a contact, an id, a message or a photo. It exists only while `ADMIN_NUMBERS` is set, and the admin contacts are compared by the same keyed hash as every member.
 
 ## Endpoints
 
@@ -69,6 +70,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | `POST /webhook` | Signed Linq events |
 | `/api/home/*` | The owner's dashboard API (magic link, session cookie, members, invites, join requests, items, photos). See `docs/DASHBOARD_API.md` |
 | `POST /api/home/export` | The home list as a PDF (`application/pdf`, attachment), rendered in a Luxor sandbox. The "Download the home list (PDF)" button of the dashboard. Needs `LUXOR_API_KEY`; 3 an hour per home |
+| `/api/admin/*`, `GET /admin` | The operator's stats page: counts only, never anyone's data. A message of exactly `admin` from a contact in `ADMIN_NUMBERS` gets a one-time link; the routes do not exist while `ADMIN_NUMBERS` is empty. See `docs/ADMIN.md` |
 | `/api/demo/home/*` | The same for the web tester's sample home, with no login and no messages. Off unless `DEMO_API=1`. Its export button (`POST /api/demo/home/export`) allows 2 lists an hour per session |
 
 ## Run it locally

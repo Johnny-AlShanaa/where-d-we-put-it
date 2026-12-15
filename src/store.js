@@ -116,6 +116,22 @@ const SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS dashboard_sessions_home ON dashboard_sessions (home_id);
 
+  -- The operator's stats page (ADMIN_NUMBERS): one-time magic link tokens and the sessions they are exchanged
+  -- for. Hashes only, and no home or member: the page shows counts of the whole app. Created by SCHEMA (idempotent).
+  CREATE TABLE IF NOT EXISTS admin_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS admin_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS items (
     id TEXT PRIMARY KEY,
     home_id TEXT NOT NULL,

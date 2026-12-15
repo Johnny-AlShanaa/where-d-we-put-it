@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F2EA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1A1F" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no, email=no">
+<title>Admin | Where'd We Put It?</title>
+<link rel="icon" href="data:,">
+<style>
+/* Colours, fonts and radii: the same values as the owner's dashboard, /brand/tokens.css and the companion page. */
+:root {
+  color-scheme: light;
+  --paper: #F5F2EA; --surface: #FFFDF8; --ink: #14232B; --ink-soft: #4C5B62; --line: #DCD5C6;
+  --tag: #F2B134; --tag-soft: #FBE7BC; --tag-edge: #C98A12; --on-tag: #14232B; --spruce: #0B5754;
+  --question-bg: #14232B; --question-ink: #F5F2EA; --field-line: #6B7A80;
+  --danger: #B3261E; --hole: #14232B;
+  --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --font-label: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
+  --shadow: 0 1px 2px rgba(20, 35, 43, 0.05), 0 10px 28px -14px rgba(20, 35, 43, 0.22);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #0F1A1F; --surface: #18272E; --ink: #F2EEE3; --ink-soft: #A8B5B9; --line: #2C3D45;
+    --tag-soft: #F2B134; --tag-edge: #0A1216; --spruce: #86D0C6; --question-bg: #2F424B; --question-ink: #F2EEE3;
+    --field-line: #7E8F96; --danger: #F2B8B5; --hole: transparent;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 1rem/1.5rem var(--font-body); background: var(--paper); color: var(--ink); }
+[hidden] { display: none !important; }
+h1, h2, h3, p, ul, figure { margin: 0; }
+ul { padding: 0; list-style: none; }
+button { font: inherit; color: inherit; margin: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--spruce); outline-offset: 2px; }
+[tabindex="-1"]:focus { outline: none; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+.defs { position: absolute; width: 0; height: 0; }
+.ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mark { width: 30px; height: 30px; flex: none; }
+.mk-tag { fill: var(--tag); }
+.mk-hole { fill: var(--hole); }
+.mk-str { fill: none; stroke: var(--ink); stroke-width: 5.6; stroke-linecap: round; stroke-linejoin: round; }
+.kicker { font: 700 0.75rem/1rem var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--spruce); }
+.meta { font-size: 0.875rem; line-height: 1.25rem; color: var(--ink-soft); }
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; font: 700 1.0625rem/1.25rem var(--font-display); white-space: nowrap; }
+.chip { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 99px; background: var(--tag-soft); color: var(--on-tag); font: 700 0.75rem/1.125rem var(--font-label); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 18px; border: 1.5px solid var(--field-line); border-radius: 12px; background: var(--surface); color: var(--ink); font-weight: 700; white-space: nowrap; }
+.btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn.go { background: var(--tag); color: var(--on-tag); border-color: transparent; box-shadow: 0 3px 0 var(--tag-edge); }
+.btn.go:hover:not(:disabled) { border-color: transparent; filter: brightness(1.05); }
+.btn.go:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--tag-edge); }
+.btn.small { min-height: 44px; padding: 0 14px; font-size: 0.9375rem; }
+.icon-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--ink-soft); }
+.icon-btn:hover { color: var(--ink); background: var(--line); }
+.busy { position: relative; }
+.busy .ic { opacity: 0.35; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { opacity: 0.3; } }
+.spin { display: inline-block; flex: none; width: 36px; height: 36px; border-radius: 50%; border: 3.5px solid var(--spruce); border-right-color: transparent; animation: pulse 1.4s ease-in-out infinite; }
+
+/* gate: opening, expired link, session ended */
+.gate { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 24px 16px; }
+.gate-card { width: 100%; max-width: 420px; padding: 28px 24px 32px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); box-shadow: var(--shadow); text-align: center; }
+.gate .brand { justify-content: center; margin-bottom: 26px; }
+.gate h1 { font: 700 1.5rem/1.875rem var(--font-display); letter-spacing: -0.02em; margin-bottom: 10px; text-wrap: balance; }
+.gate p { color: var(--ink-soft); text-wrap: pretty; }
+.gate .spin { margin-bottom: 18px; }
+.gate .btn { margin-top: 22px; width: 100%; }
+
+/* top bar */
+.banner { padding: 6px 16px; background: var(--tag-soft); color: var(--on-tag); font-size: 0.875rem; line-height: 1.25rem; text-align: center; }
+.top { border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 8px; min-height: 60px; }
+.bar .brand { margin-right: auto; }
+main.wrap { display: grid; gap: 28px; padding-top: 22px; padding-bottom: calc(48px + env(safe-area-inset-bottom)); }
+.head h1 { font: 700 1.75rem/2.125rem var(--font-display); letter-spacing: -0.02em; margin: 6px 0 4px; }
+.status { min-height: 1.25rem; }
+.status.bad { color: var(--danger); font-weight: 600; }
+h2.sec { font: 700 1.3125rem/1.75rem var(--font-display); letter-spacing: -0.01em; }
+.sec-sub { margin: 2px 0 12px; }
+.card { padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); min-width: 0; }
+
+/* headline tiles */
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tile { display: grid; align-content: space-between; gap: 6px; min-height: 124px; padding: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); min-width: 0; }
+.tile.lead { grid-column: 1 / -1; background: var(--tag-soft); border-color: transparent; color: var(--on-tag); }
+.tile .lab { font: 700 0.75rem/1rem var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-soft); }
+.tile.lead .lab, .tile.lead .sub { color: var(--on-tag); }
+.tile .num { font: 700 2.5rem/2.75rem var(--font-display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tile.lead .num { font-size: 3.25rem; line-height: 3.5rem; }
+.tile .sub { font-size: 0.875rem; line-height: 1.25rem; color: var(--ink-soft); }
+
+/* the 14 day bars: one small chart per number, one colour, the same scale for every day of that chart */
+.charts, .lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.chart { display: grid; gap: 10px; }
+.chart figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.chart figcaption b { font: 700 1.5rem/1.75rem var(--font-display); font-variant-numeric: tabular-nums; }
+.bars { display: flex; align-items: stretch; gap: 3px; height: 84px; border-bottom: 1px solid var(--field-line); }
+.col { flex: 1; display: flex; align-items: flex-end; justify-content: center; min-width: 0; }
+.pillar { display: block; width: 100%; max-width: 14px; min-height: 2px; border-radius: 4px 4px 0 0; background: var(--spruce); }
+.pillar.zero { height: 2px; border-radius: 0; background: var(--line); }
+.col.now .pillar:not(.zero) { opacity: 0.55; }
+.col:hover .pillar:not(.zero) { filter: brightness(1.2); }
+.axis { display: flex; justify-content: space-between; gap: 8px; }
+
+/* lists with a bar behind the number */
+.blist { display: grid; gap: 10px; margin-top: 12px; }
+.blist li { display: grid; grid-template-columns: minmax(64px, 7.5rem) minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.blist .lab { font-size: 0.9375rem; overflow-wrap: anywhere; }
+.blist .track { display: block; height: 10px; border-radius: 99px; background: var(--paper); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.blist .fill { display: block; height: 100%; border-radius: 99px; background: var(--spruce); }
+.blist .val { min-width: 2.5ch; text-align: right; font-variant-numeric: tabular-nums; }
+.card .meta + .meta { margin-top: 4px; }
+.card > .meta { margin-top: 12px; }
+.facts { display: grid; gap: 8px; margin-top: 12px; }
+.facts li { display: flex; justify-content: space-between; gap: 12px; }
+.facts b { font-variant-numeric: tabular-nums; }
+
+/* table view */
+details { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+summary { display: flex; align-items: center; min-height: 48px; padding: 0 16px; font-weight: 700; cursor: pointer; }
+.scroll { overflow-x: auto; padding: 0 16px 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 10px; text-align: right; white-space: nowrap; border-top: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { font: 700 0.75rem/1rem var(--font-label); text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-soft); border-top: 0; }
+
+.state { display: grid; justify-items: center; gap: 10px; padding: 26px 18px; border: 1px dashed var(--field-line); border-radius: 16px; color: var(--ink-soft); text-align: center; }
+.stack { display: grid; gap: 28px; }
+.notes { display: grid; gap: 6px; }
+
+@media (min-width: 720px) {
+  .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tile.lead { grid-column: auto; }
+  .tile.lead .num { font-size: 2.5rem; line-height: 2.75rem; }
+}
+@media (min-width: 900px) {
+  .wrap { padding: 0 24px; }
+  .head h1 { font-size: 2.25rem; line-height: 2.5rem; }
+}
+@media (max-width: 359px) {
+  .bar .brand span { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin { animation: turn 0.7s linear infinite; }
+  .busy .ic { animation: turn 0.7s linear infinite; opacity: 1; }
+  .btn, .icon-btn { transition: background-color 0.15s, color 0.15s, border-color 0.15s, transform 0.12s, box-shadow 0.12s; }
+}
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" focusable="false">
+  <symbol id="mark" viewBox="0 0 64 64">
+    <path class="mk-tag" fill-rule="evenodd" d="M30.63 28.59A2.2 2.2 0 0 1 33.37 28.59L47.87 40.1A3 3 0 0 1 49 42.45L49 55.5A5 5 0 0 1 44 60.5L20 60.5A5 5 0 0 1 15 55.5L15 42.45A3 3 0 0 1 16.13 40.1ZM28.1 40a3.9 3.9 0 1 0 7.8 0a3.9 3.9 0 1 0 -7.8 0Z"/>
+    <circle class="mk-hole" cx="32" cy="40" r="3.9"/>
+    <path class="mk-str" d="M24.35 12.26A8 8 0 1 1 36.93 20.9C33.62 23.49 32 20.4 32 23.8V27"/>
+  </symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></symbol>
+</svg>
+
+<main class="gate" id="gate">
+  <div class="gate-card">
+    <p class="brand"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg><span>Where&rsquo;d We Put It?</span></p>
+    <div data-gate="opening" role="status"><span class="spin" aria-hidden="true"></span><h1>Opening the stats...</h1></div>
+    <div data-gate="expired" hidden><h1>This link has expired</h1><p>A link works once, for 15 minutes. Text admin to the bot for a new link.</p></div>
+    <div data-gate="ended" hidden><h1>Your session has ended</h1><p>The page closes by itself after 2 hours. Text admin to the bot for a new link.</p></div>
+    <div data-gate="out" hidden><h1>You are logged out</h1><p>To come back, text admin to the bot. You get a new link.</p></div>
+    <div data-gate="rate" hidden><h1>Too many tries</h1><p>Wait <span id="rate-wait">a minute</span>, then try again.</p></div>
+    <div data-gate="offline" hidden><h1>The stats could not be opened</h1><p>Something went wrong on the way. Check your connection and try again.</p></div>
+    <button type="button" class="btn go" id="gate-btn" hidden>Try again</button>
+    <noscript><p>This page needs JavaScript to show the stats.</p></noscript>
+  </div>
+</main>
+
+<div id="app" hidden>
+  <div class="banner" id="banner" hidden>Preview with built-in sample numbers. Nothing leaves this page.</div>
+  <header class="top">
+    <div class="wrap bar">
+      <p class="brand"><svg class="mark" aria-hidden="true"><use href="#mark"/></svg><span>Where&rsquo;d We Put It?</span><span class="chip">Admin</span></p>
+      <button type="button" class="icon-btn" id="reload" aria-label="Refresh"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+      <button type="button" class="btn small" id="logout">Log out</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="head" aria-labelledby="title">
+      <p class="kicker">Operator view</p>
+      <h1 id="title">How the app is used</h1>
+      <p class="meta status" id="status" role="status" aria-live="polite"></p>
+    </section>
+    <div id="view" class="stack"></div>
+  </main>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // The one-time token leaves the address bar before anything else runs. It only lives in this variable.
+  let token = null;
+  function takeToken() {
+    const found = /^#t=([A-Za-z0-9_-]{16,128})$/.exec(location.hash);
+    if (location.hash) {
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* stays as it is */ }
+    }
+    if (found) token = found[1];
+    return Boolean(found);
+  }
+  takeToken();
+
+  const $ = (id) => document.getElementById(id);
+  const qs = new URLSearchParams(location.search);
+  // mock: built-in sample numbers and no network (also when the file is opened from disk)
+  const MODE = qs.get('mock') === '1' || location.protocol === 'file:' ? 'mock' : 'real';
+  const BASE = '/api/admin';
+  const enc = encodeURIComponent;
+
+  async function call(method, path, body) {
+    const headers = {};
+    if (method !== 'GET') headers['Content-Type'] = 'application/json';
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 20000);
+    let res;
+    let data = null;
+    try {
+      res = await fetch(BASE + path, {
+        method,
+        headers,
+        body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: ctl.signal,
+      });
+      data = await res.json().catch(() => null);
+    } catch (e) {
+      throw Object.assign(new Error('network'), { network: true });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.ok && data) return data;
+    throw Object.assign(new Error('api'), {
+      status: res.ok ? 502 : res.status,
+      code: data && data.error,
+      wait: Number(res.headers.get('retry-after')) || 0,
+    });
+  }
+
+  // ---- api: every call the page makes goes through this object (contract: docs/ADMIN.md) ----
+  const api = MODE === 'mock' ? mockApi() : {
+    session: (t) => call('POST', '/session', { token: t }),
+    logout: () => call('POST', '/logout'),
+    load: () => call('GET', '/stats'),
+  };
+
+  // ---- small helpers. Numbers and day strings from the server only ever become text nodes. ----
+  const NS = document.querySelector('svg').namespaceURI;
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    el.append(...kids.flat(2).filter((x) => x != null && x !== false && x !== ''));
+    return el;
+  }
+  const num = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0).toLocaleString('en-US');
+  const plural = (n, one, many) => num(n) + ' ' + (Number(n) === 1 ? one : many || one + 's');
+  const pct = (a, b) => (b > 0 ? Math.round((100 * a) / b) + '%' : '0%');
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dayName = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+    return m ? MONTHS[Number(m[2]) - 1] + ' ' + Number(m[3]) : '';
+  };
+  const waitText = (sec) => (sec >= 90 ? 'about ' + Math.ceil(sec / 60) + ' minutes' : sec > 0 ? plural(Math.ceil(sec), 'second') : 'a minute');
+  const LANGS = { en: 'English', de: 'German', es: 'Spanish', fr: 'French', ar: 'Arabic', unknown: 'Unknown' };
+  const langLabel = (code) => LANGS[code] || String(code).toUpperCase();
+  const sum = (list) => list.reduce((a, b) => a + b, 0);
+
+  // ---- state ----
+  const S = { data: null };
+  let loading = null;
+  let loadedAt = 0;
+
+  function status(text, bad) {
+    const el = $('status');
+    el.textContent = text;
+    el.classList.toggle('bad', Boolean(bad));
+  }
+
+  // ---- gate and errors ----
+  function wipe() {
+    S.data = null;
+    $('view').replaceChildren();
+    status('');
+  }
+  function gate(name, retry, err) {
+    if (name !== 'opening') wipe(); // nothing of the stats stays on screen
+    let title = null;
+    for (const el of document.querySelectorAll('[data-gate]')) {
+      el.hidden = el.dataset.gate !== name;
+      if (!el.hidden) title = el.querySelector('h1');
+    }
+    if (name === 'rate') $('rate-wait').textContent = waitText(err && err.wait);
+    $('gate-btn').hidden = !retry;
+    $('gate-btn').onclick = retry || null;
+    $('app').hidden = true;
+    $('gate').hidden = false;
+    if (name !== 'opening' && title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+  }
+  function showApp() {
+    $('gate').hidden = true;
+    $('app').hidden = false;
+  }
+
+  // ---- drawing ----
+  function tile(label, value, sub, lead) {
+    return h('div', { class: 'tile' + (lead ? ' lead' : '') },
+      h('p', { class: 'lab' }, label),
+      h('p', { class: 'num' }, num(value)),
+      h('p', { class: 'sub' }, sub));
+  }
+
+  /** One small bar chart: one number per day, oldest first, all bars on the same scale. */
+  function chart(title, key) {
+    const days = S.data.daily;
+    const values = days.map((d) => Number(d[key]) || 0);
+    const peak = Math.max(1, ...values);
+    const last = days.length - 1;
+    const cols = days.map((d, i) => {
+      const v = values[i];
+      const bar = h('span', { class: 'pillar' + (v === 0 ? ' zero' : '') });
+      if (v > 0) bar.style.height = Math.max(4, Math.round((v / peak) * 100)) + '%';
+      return h('span', { class: 'col' + (i === last ? ' now' : ''), title: dayName(d.day) + ': ' + num(v) + (i === last ? ' (today, so far)' : '') }, bar);
+    });
+    return h('figure', { class: 'card chart' },
+      h('figcaption', null, h('span', { class: 'kicker' }, title), h('b', null, num(sum(values)))),
+      h('div', { class: 'bars', role: 'img', 'aria-label': title + ' per day, oldest first: ' + values.join(', ') }, cols),
+      h('p', { class: 'meta axis' }, h('span', null, dayName(days[0].day)), h('span', null, 'busiest day ' + num(Math.max(...values))), h('span', null, 'today')));
+  }
+
+  /** A list of labelled counts with a bar behind each, drawn relative to the largest. */
+  function barList(title, rows, note) {
+    const max = Math.max(1, ...rows.map((r) => Number(r[1]) || 0));
+    return h('section', { class: 'card' },
+      h('h3', { class: 'kicker' }, title),
+      h('ul', { class: 'blist' }, rows.map(([label, n]) => {
+        const fill = h('span', { class: 'fill' });
+        fill.style.width = (n > 0 ? Math.max(2, (n / max) * 100) : 0) + '%';
+        return h('li', null, h('span', { class: 'lab' }, label), h('span', { class: 'track' }, fill), h('b', { class: 'val' }, num(n)));
+      })),
+      note ? h('p', { class: 'meta' }, note) : null);
+  }
+
+  function table(days) {
+    const cols = [['Day', 'day'], ['New homes', 'new_homes'], ['Things added', 'items_added'], ['Things moved', 'items_moved'], ['Messages in', 'messages_in'], ['Messages out', 'messages_out']];
+    return h('details', null,
+      h('summary', null, 'Show the daily numbers as a table'),
+      h('div', { class: 'scroll' }, h('table', null,
+        h('thead', null, h('tr', null, cols.map(([label]) => h('th', { scope: 'col' }, label)))),
+        h('tbody', null, days.slice().reverse().map((d) => h('tr', null, cols.map(([, key]) => (key === 'day' ? h('th', { scope: 'row' }, dayName(d.day)) : h('td', null, num(d[key])))))))))
+    );
+  }
+
+  function render() {
+    const d = S.data;
+    const view = $('view');
+    if (!d) return view.replaceChildren();
+    const newHomes = sum(d.daily.map((x) => x.new_homes));
+    const excluded = Number(d.test_homes_excluded) || 0;
+    const joins = d.joins_30d;
+    const langs = Object.entries(d.languages).map(([code, n]) => [langLabel(code), n]);
+    view.replaceChildren(
+      h('section', { 'aria-label': 'Headline numbers' }, h('div', { class: 'tiles' },
+        tile('Homes storing things', d.homes.storing, 'of ' + plural(d.homes.total, 'real home'), true),
+        tile('Real homes', d.homes.total, plural(newHomes, 'new home') + ' in 14 days'),
+        tile('Active in 7 days', d.homes.active_7d, pct(d.homes.active_7d, d.homes.total) + ' of real homes'),
+        tile('People', d.people.members, num(d.people.joined_by_code) + ' joined an existing home'),
+        tile('Things saved', d.things.items, num(d.things.with_photo) + ' with a photo'),
+        tile('Photos', d.things.photos, 'stored on the server'))),
+
+      h('section', { 'aria-labelledby': 'h-days' },
+        h('h2', { class: 'sec', id: 'h-days' }, 'The last 14 days'),
+        h('p', { class: 'meta sec-sub' }, 'Days are Berlin calendar days, oldest first. The last bar is today so far.'),
+        h('div', { class: 'charts' },
+          chart('New homes', 'new_homes'),
+          chart('Things added', 'items_added'),
+          chart('Things moved', 'items_moved'),
+          chart('Messages in', 'messages_in'),
+          chart('Messages out', 'messages_out')),
+        h('div', { style: 'margin-top: 12px' }, table(d.daily))),
+
+      h('section', { 'aria-labelledby': 'h-shape' },
+        h('h2', { class: 'sec', id: 'h-shape' }, 'Homes and things'),
+        h('p', { class: 'meta sec-sub' }, 'How many people live in a home, and how much each home has saved.'),
+        h('div', { class: 'lists' },
+          barList('People per home', Object.entries(d.homes.by_size).map(([k, n]) => [k + (k === '1' ? ' person' : ' people'), n])),
+          barList('Things per home', Object.entries(d.things.per_home).map(([k, n]) => [k + (k === '1' ? ' thing' : ' things'), n])))),
+
+      h('section', { 'aria-labelledby': 'h-people' },
+        h('h2', { class: 'sec', id: 'h-people' }, 'People and joining'),
+        h('p', { class: 'meta sec-sub' }, 'Join requests of the last 30 days, and the language each person last wrote in.'),
+        h('div', { class: 'lists' },
+          barList('Join requests, 30 days',
+            [['Approved', joins.approved], ['Waiting', joins.pending], ['Expired', joins.expired], ['Locked', joins.locked], ['Denied', joins.denied]],
+            'The app keeps join requests for 7 days, so older ones are not in these numbers.'),
+          barList('Languages', langs.length ? langs : [['No people yet', 0]]),
+          h('section', { class: 'card' },
+            h('h3', { class: 'kicker' }, 'People'),
+            h('ul', { class: 'facts' },
+              h('li', null, h('span', null, 'In a home'), h('b', null, num(d.people.members))),
+              h('li', null, h('span', null, 'Joined an existing home'), h('b', null, num(d.people.joined_by_code))),
+              h('li', null, h('span', null, 'Invites waiting'), h('b', null, num(d.people.invites_open))))))),
+
+      h('div', { class: 'notes' },
+        h('p', { class: 'meta' }, excluded === 0 ? 'No test homes are left out of these numbers.' : plural(excluded, 'test home') + (excluded === 1 ? ' is' : ' are') + ' not counted.'),
+        h('p', { class: 'meta' }, 'This page shows counts only. It never shows what people saved, where they put it, or who they are.')));
+    status('Updated ' + new Date(d.generated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '.');
+  }
+
+  /** Read the numbers again and draw them. */
+  function refresh() {
+    if (loading) return loading;
+    loading = (async () => {
+      try {
+        S.data = await api.load();
+        loadedAt = Date.now();
+        render();
+        return true;
+      } catch (e) {
+        if (e.status === 401 || e.status === 403) gate(S.data ? 'ended' : 'expired');
+        else if (e.status === 429) gate('rate', () => start(), e);
+        else if (!S.data) gate('offline', () => start(), e);
+        else status(e.network ? 'The server did not answer. Check your connection.' : 'Something went wrong. Try again.', true);
+        return false;
+      } finally {
+        loading = null;
+      }
+    })();
+    return loading;
+  }
+
+  async function start() {
+    gate('opening');
+    try {
+      if (token) {
+        const t = token;
+        token = null;
+        try {
+          await api.session(t);
+        } catch (e) {
+          // 401: the link is used up or too old. The cookie of an earlier visit may still be good, so read once.
+          if (e.status !== 401) throw e;
+        }
+      }
+      S.data = await api.load();
+      loadedAt = Date.now();
+    } catch (e) {
+      if (e.status === 401 || e.status === 403) return gate('expired');
+      return gate(e.status === 429 ? 'rate' : 'offline', () => start(), e);
+    }
+    showApp();
+    render();
+  }
+
+  $('reload').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.classList.add('busy');
+    b.disabled = true;
+    await refresh();
+    b.classList.remove('busy');
+    b.disabled = false;
+  });
+  $('logout').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      await api.logout();
+      gate('out');
+    } catch (err) {
+      status('Could not log out. Try again.', true);
+    }
+    b.disabled = false;
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && S.data && Date.now() - loadedAt > 60000) refresh();
+  });
+
+  // ---- page chrome ----
+  {
+    // The tab icon: the brand mark on marigold, built here so the page asks for no extra file.
+    const d = (cls) => document.querySelector('#mark .' + cls).getAttribute('d');
+    const art = '<svg xmlns="' + NS + '" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#F2B134"/><g transform="translate(4.91 4.78) scale(.85)">' +
+      '<path fill="#14232B" fill-rule="evenodd" d="' + d('mk-tag') + '"/><path fill="none" stroke="#14232B" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round" d="' + d('mk-str') + '"/></g></svg>';
+    document.querySelector('link[rel="icon"]').href = 'data:image/svg+xml,' + enc(art);
+    // The headline font of the companion page, from our own server. Mock mode stays on system fonts (no network).
+    if (MODE !== 'mock') {
+      document.head.append(h('style', null, '@font-face { font-family: "Bricolage Grotesque"; font-weight: 700; font-display: swap; src: url(/brand/fonts/BricolageGrotesque-Bold-subset.woff2) format("woff2"); }'));
+    } else {
+      $('banner').hidden = false;
+      $('logout').hidden = true; // the preview has no login
+    }
+  }
+
+  // ---- start ----
+  // A new link opened in this same tab only changes the part after the #, so the page is not loaded again.
+  window.addEventListener('hashchange', () => {
+    if (takeToken() && MODE === 'real') {
+      wipe();
+      start();
+    }
+  });
+  if (MODE === 'real') start();
+  else if (qs.get('expired') === '1') gate('expired');
+  else {
+    showApp();
+    refresh();
+  }
+
+  // ---- mock mode: sample numbers, answered from memory after 400 ms. No request ever leaves the page. ----
+  // Extra switches for a reviewer: &expired=1 (the expired-link screen), &empty=1 (a new app), &fail=1 (the first read fails).
+  function mockApi() {
+    const bare = qs.get('empty') === '1';
+    let fails = qs.get('fail') === '1' ? 1 : 0;
+    const later = (fn) => new Promise((resolve, reject) => setTimeout(() => {
+      try {
+        resolve(fn());
+      } catch (e) {
+        reject(e);
+      }
+    }, 400));
+    const pad = (n) => String(n).padStart(2, '0');
+    const sample = () => {
+      // new homes, things added (x3), things moved, messages in (x4), messages out
+      const rows = [[0, 1, 1, 2, 9], [1, 2, 1, 3, 14], [0, 0, 0, 1, 2], [2, 3, 2, 5, 21], [1, 1, 3, 3, 12], [0, 2, 2, 4, 15], [1, 4, 3, 7, 27],
+        [3, 5, 4, 8, 30], [1, 2, 1, 4, 17], [0, 1, 0, 2, 7], [2, 3, 2, 5, 19], [1, 6, 5, 9, 33], [2, 4, 3, 6, 25], [1, 2, 1, 3, 12]];
+      return rows.map((r, i) => {
+        const when = new Date();
+        when.setDate(when.getDate() - (13 - i));
+        const z = bare ? [0, 0, 0, 0, 0, 0] : r;
+        return { day: when.getFullYear() + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate()), new_homes: z[0], items_added: z[1] * 3, items_moved: z[2], messages_in: z[3] * 4, messages_out: z[4] };
+      });
+    };
+    const full = {
+      homes: { total: 38, storing: 29, active_7d: 21, by_size: { '1': 14, '2': 12, '3-5': 10, '6+': 2 } },
+      people: { members: 71, joined_by_code: 33, invites_open: 5 },
+      things: { items: 412, with_photo: 268, photos: 281, per_home: { '0': 9, '1-5': 11, '6-20': 12, '21+': 6 } },
+      joins_30d: { pending: 1, approved: 17, expired: 4, locked: 1, denied: 2 },
+      languages: { en: 36, de: 19, es: 8, fr: 5, ar: 2, unknown: 1 },
+    };
+    const empty = {
+      homes: { total: 0, storing: 0, active_7d: 0, by_size: { '1': 0, '2': 0, '3-5': 0, '6+': 0 } },
+      people: { members: 0, joined_by_code: 0, invites_open: 0 },
+      things: { items: 0, with_photo: 0, photos: 0, per_home: { '0': 0, '1-5': 0, '6-20': 0, '21+': 0 } },
+      joins_30d: { pending: 0, approved: 0, expired: 0, locked: 0, denied: 0 },
+      languages: {},
+    };
+    return {
+      session: () => later(() => ({ ok: true })),
+      logout: () => later(() => ({ ok: true })),
+      load: () => later(() => {
+        if (fails-- > 0) throw Object.assign(new Error('network'), { network: true });
+        return { generated_at: Date.now(), test_homes_excluded: bare ? 0 : 2, ...(bare ? empty : full), daily: sample() };
+      }),
+    };
+  }
+})();
+</script>
+</body>
+</html>
