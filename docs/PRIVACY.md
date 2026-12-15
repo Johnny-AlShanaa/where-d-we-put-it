@@ -19,6 +19,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 | Item names, descriptions, places, tags, season | SQLite database `DATA_DIR/app.db` | Encrypted field by field (needs `DATA_KEY`) |
 | Place history of an item (from and to) | database | Encrypted |
 | Names of homes, display names of members, hints ("last 2 digits"), chat ids | database | Encrypted |
+| The name a member goes by (said in chat, set by the owner in the dashboard, or given in an invite) | database (`members.display_name`) | Encrypted, like every other personal text. It is checked first: one line, up to 40 characters, no number or address |
 | Names and hints of people invited in advance | database | Encrypted |
 | Join requests: chat id and hint | database | Encrypted |
 | An open question to a member (what the bot asked and is waiting for) | database | Encrypted |
@@ -29,6 +30,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 | Join codes, dashboard links, dashboard sessions | database | Keyed hashes only, never the value |
 | The server's own hashing secret, when `TURNS_SALT` is not set | database (`meta` table) | Encrypted |
 | Ids, timestamps, roles, language codes, counters, the hashes above | database | Not encrypted (they say nothing about what you stored) |
+| A member's number in the home ("Member 3"), whether the bot asked for their name, and what they may do (delete things, erase the home) | database | Not encrypted: numbers and on/off switches, no text |
 | Home invite code (like `TEA-31`) | database | Not encrypted: it is looked up by its text, and it grants nothing by itself (the owner must approve every newcomer) |
 | Photo file path, type and size | database | Not encrypted (no content, and the file itself is encrypted) |
 
@@ -75,6 +77,8 @@ The companion web page has a live feed backed by `GET /api/turns`. It shows only
 | Web tester sample homes | 24 hours, in memory only |
 | Items, places, history, photos | Until you delete them, or say "forget everything" |
 
+A member's name is used where the home shows who saved a thing: in answers, the dashboard, the home list PDF and the messages to the owner (for example "Tom (***14) wants to join", which is masked without a name). It is asked for once, can be ignored, and the owner can correct or clear it in the dashboard. Whoever may erase the home is the owner's choice (off by default for everybody else), and the owner is told by name when somebody else did.
+
 "Forget everything" (the bot asks yes or no first, and for a voice message it asks you to type the YES, so a mishearing cannot delete a home) deletes the home's items, their history, their photos (the files too), open questions and undo steps. Deleted values are overwritten in the database file (`secure_delete`), and a photo file is removed from disk.
 
 ## Who else sees your data
@@ -82,7 +86,7 @@ The companion web page has a live feed backed by `GET /api/turns`. It shows only
 These services handle your data for a moment, to do what you asked. None of them is a place where the bot keeps your data.
 
 - The messaging service (Linq) carries your iMessages to the bot and back. It sees them as the messaging service. Photos the bot sends back are uploaded there so they can be attached to a reply.
-- The AI model provider reads your message text, and the photo if you sent one, together with the item names, places and descriptions of your home that are needed to answer, so the bot can understand what you wrote and find your things. This is in transit, per message. The data is decrypted in memory just for that call. What the provider does with API traffic is governed by its own terms, which this project does not control.
+- The AI model provider reads your message text, and the photo if you sent one, together with the item names, places and descriptions of your home that are needed to answer, who saved each thing (the names of the members, or "Member N" for a member without one) and the name of the person writing, so the bot can understand what you wrote and find your things. This is in transit, per message. The data is decrypted in memory just for that call. What the provider does with API traffic is governed by its own terms, which this project does not control.
 - An isolated Luxor sandbox turns a voice message into text. A new sandbox is made from a prepared image that holds an open speech model (the speech is understood there, not by an outside speech service), it has no outbound network at all, it receives the audio and nothing else (no number, no hash, no home data), and it is closed right after, also when something goes wrong. The audio is deleted with it. The limits (60 seconds of speech, a number of voice messages per person and per day) keep it from being abused. When it is switched off or fails, you are asked to type the message, or to use the microphone key on the iPhone keyboard.
 - An isolated Luxor sandbox makes the PDF when you ask for the home list. It receives the list's text and photos only (never phone numbers, hashes or the invite code), has no network access for the page, and is closed after every list. The photos are decrypted in the server's memory and sent to it for that one run.
 - The hackathon platform gets a count of users: one hashed id per sender (a keyed hash, different from the one stored in the database), nothing else.

@@ -9,16 +9,27 @@ import path from 'node:path';
 import { transaction } from './store.js';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 import {
+  canAskName,
+  canDelete,
+  canErase,
+  closeNameQuestion,
   createHomeFor,
   getHome,
+  getMember,
   getMemberBySender,
+  getOwner,
+  homeLang,
+  markNameAsked,
+  memberNames,
+  nameQuestionOpen,
   normalizeCode,
   setMemberChat,
   setMemberHint,
   setMemberLang,
+  setMemberName,
 } from './core/homes.js';
 import { claimInvite, contactHint, senderHasher, senderKey } from './core/invites.js';
-import { requestJoin, verifyJoinPin } from './core/joins.js';
+import { hasOpenJoinRequest, requestJoin, verifyJoinPin } from './core/joins.js';
 import { createDashboardToken } from './core/dashboard.js';
 import { adminHashes, createAdminToken, isAdminCommand } from './core/admin.js';
 import { safeBaseUrl } from './brand.js';
@@ -139,24 +150,25 @@ export const COPY = {
     es: 'Ya se lo pregunté al dueño de ese hogar. Pídele el código de 4 dígitos y envíamelo aquí. Funciona durante 15 minutos.',
     fr: "J'ai déjà demandé au propriétaire de cette maison. Demande-lui le code à 4 chiffres et envoie-le-moi ici. Il est valable 15 minutes.",
   },
+  // The person is named when they have told us their name ("Tom (***14)"), else only the masked contact ("Someone (***14)").
   joinOwnerAsk: {
-    en: (hint, pin) =>
-      `Someone (${hint}) wants to join your home. If you know them, give them this code: ${pin}\nIt works for 15 minutes. If you don't know them, just ignore this message.`,
-    ar: (hint, pin) =>
-      `شخص (${hint}) يريد الانضمام إلى بيتك. إذا كنت تعرفه، أعطه هذا الرمز: ${pin}\nيعمل لمدة 15 دقيقة. إذا كنت لا تعرفه، تجاهل هذه الرسالة.`,
-    de: (hint, pin) =>
-      `Jemand (${hint}) möchte deinem Zuhause beitreten. Wenn du die Person kennst, gib ihr diesen Code: ${pin}\nEr gilt 15 Minuten. Wenn du die Person nicht kennst, ignoriere diese Nachricht einfach.`,
-    es: (hint, pin) =>
-      `Alguien (${hint}) quiere unirse a tu hogar. Si lo conoces, dale este código: ${pin}\nFunciona durante 15 minutos. Si no lo conoces, ignora este mensaje.`,
-    fr: (hint, pin) =>
-      `Quelqu'un (${hint}) veut rejoindre ta maison. Si tu le connais, donne-lui ce code : ${pin}\nIl est valable 15 minutes. Si tu ne le connais pas, ignore simplement ce message.`,
+    en: (hint, pin, name) =>
+      `${name || 'Someone'} (${hint}) wants to join your home. If you know them, give them this code: ${pin}\nIt works for 15 minutes. If you don't know them, just ignore this message.`,
+    ar: (hint, pin, name) =>
+      `${name || 'شخص'} (${hint}) يريد الانضمام إلى بيتك. إذا كنت تعرفه، أعطه هذا الرمز: ${pin}\nيعمل لمدة 15 دقيقة. إذا كنت لا تعرفه، تجاهل هذه الرسالة.`,
+    de: (hint, pin, name) =>
+      `${name || 'Jemand'} (${hint}) möchte deinem Zuhause beitreten. Wenn du die Person kennst, gib ihr diesen Code: ${pin}\nEr gilt 15 Minuten. Wenn du die Person nicht kennst, ignoriere diese Nachricht einfach.`,
+    es: (hint, pin, name) =>
+      `${name || 'Alguien'} (${hint}) quiere unirse a tu hogar. Si lo conoces, dale este código: ${pin}\nFunciona durante 15 minutos. Si no lo conoces, ignora este mensaje.`,
+    fr: (hint, pin, name) =>
+      `${name || "Quelqu'un"} (${hint}) veut rejoindre ta maison. Si tu le connais, donne-lui ce code : ${pin}\nIl est valable 15 minutes. Si tu ne le connais pas, ignore simplement ce message.`,
   },
   joinOwnerJoined: {
-    en: (hint) => `${hint} joined your home.`,
-    ar: (hint) => `${hint} انضم إلى بيتك.`,
-    de: (hint) => `${hint} ist deinem Zuhause beigetreten.`,
-    es: (hint) => `${hint} se unió a tu hogar.`,
-    fr: (hint) => `${hint} a rejoint ta maison.`,
+    en: (hint, name) => `${name ? `${name} (${hint})` : hint} joined your home. What they may delete or erase can be changed in your dashboard.`,
+    ar: (hint, name) => `${name ? `${name} (${hint})` : hint} انضم إلى بيتك. يمكنك تغيير ما يحق له حذفه أو مسحه من لوحة التحكم.`,
+    de: (hint, name) => `${name ? `${name} (${hint})` : hint} ist deinem Zuhause beigetreten. Was die Person löschen darf, kannst du im Dashboard ändern.`,
+    es: (hint, name) => `${name ? `${name} (${hint})` : hint} se unió a tu hogar. Lo que puede borrar lo cambias en tu panel.`,
+    fr: (hint, name) => `${name ? `${name} (${hint})` : hint} a rejoint ta maison. Ce que la personne peut supprimer ou effacer se change dans ton tableau de bord.`,
   },
   joinWrongCode: {
     en: (left) => `That code isn't right. ${left} ${left === 1 ? 'try' : 'tries'} left.`,
@@ -199,6 +211,68 @@ export const COPY = {
     de: 'Die Person, der dieses Zuhause gehört, hat deine Anfrage nicht bestätigt.',
     es: 'El dueño de ese hogar no aprobó tu solicitud.',
     fr: "Le propriétaire de cette maison n'a pas approuvé ta demande.",
+  },
+  // ---- names, and how to add people ----
+  // One short extra line after a reply or a welcome, asked once per member. Nobody has to answer.
+  nameAsk: {
+    en: 'By the way, what should I call you? Just reply with your name, or ignore this.',
+    ar: 'بالمناسبة، بماذا أناديك؟ أرسل لي اسمك فقط، أو تجاهل هذا السؤال.',
+    de: 'Übrigens, wie soll ich dich nennen? Antworte einfach mit deinem Namen oder ignoriere das.',
+    es: 'Por cierto, ¿cómo te llamo? Respóndeme solo con tu nombre, o ignora esto.',
+    fr: 'Au fait, comment dois-je t\'appeler ? Réponds simplement avec ton prénom, ou ignore ceci.',
+  },
+  inviteHelpOwner: {
+    en: (code) =>
+      `To add someone, ask them to text me:\nJOIN ${code}\nI'll send you a 4-digit code to give them. Or add their number or e-mail in your dashboard (text DASHBOARD) and they're in as soon as they write to me.`,
+    ar: (code) =>
+      `لإضافة شخص، اطلب منه أن يرسل لي:\nJOIN ${code}\nسأرسل لك رمزاً من 4 أرقام لتعطيه إياه. أو أضف رقمه أو بريده الإلكتروني في لوحة التحكم (أرسل DASHBOARD) فيدخل بمجرد أن يراسلني.`,
+    de: (code) =>
+      `Um jemanden hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\nDann schicke ich dir einen 4-stelligen Code, den du ihr gibst. Oder trage ihre Nummer oder E-Mail im Dashboard ein (schreib DASHBOARD), dann ist sie dabei, sobald sie mir schreibt.`,
+    es: (code) =>
+      `Para añadir a alguien, pídele que me escriba:\nJOIN ${code}\nTe envío un código de 4 dígitos para que se lo des. O añade su número o e-mail en tu panel (escribe DASHBOARD) y entra en cuanto me escriba.`,
+    fr: (code) =>
+      `Pour ajouter quelqu'un, demande-lui de m'écrire :\nJOIN ${code}\nJe t'envoie un code à 4 chiffres à lui donner. Ou ajoute son numéro ou son e-mail dans ton tableau de bord (écris DASHBOARD) et la personne est dedans dès qu'elle m'écrit.`,
+  },
+  inviteHelpMember: {
+    en: (code) => `To add someone, ask them to text me:\nJOIN ${code}\nI'll ask the owner of the home, who gives them a 4-digit code to confirm.`,
+    ar: (code) => `لإضافة شخص، اطلب منه أن يرسل لي:\nJOIN ${code}\nسأسأل صاحب البيت، وهو يعطيه رمزاً من 4 أرقام للتأكيد.`,
+    de: (code) =>
+      `Um jemanden hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\nIch frage die Person, der das Zuhause gehört, und sie gibt einen 4-stelligen Code zur Bestätigung weiter.`,
+    es: (code) => `Para añadir a alguien, pídele que me escriba:\nJOIN ${code}\nSe lo pregunto al dueño del hogar, que le da un código de 4 dígitos para confirmar.`,
+    fr: (code) =>
+      `Pour ajouter quelqu'un, demande-lui de m'écrire :\nJOIN ${code}\nJe demande au propriétaire de la maison, qui lui donne un code à 4 chiffres pour confirmer.`,
+  },
+  // What a member may do is the owner's choice (two rights per member: delete single things, erase the whole home). A
+  // member without the right is told so, kindly, with the owner's name when it is known (`owner`, else '').
+  eraseNotAllowed: {
+    en: (owner) => `You're not allowed to erase the whole home, so nothing was changed. The owner of the home${ownerTag(owner)} can change that.`,
+    ar: (owner) => `ليس لديك صلاحية مسح البيت كله، لذلك لم يتغير شيء. صاحب البيت${ownerTag(owner)} يستطيع تغيير ذلك.`,
+    de: (owner) => `Du darfst nicht das ganze Zuhause löschen, deshalb wurde nichts geändert. Die Person, der das Zuhause gehört${ownerTag(owner)}, kann das ändern.`,
+    es: (owner) => `No tienes permiso para borrar todo el hogar, así que no se cambió nada. El dueño del hogar${ownerTag(owner)} puede cambiarlo.`,
+    fr: (owner) => `Tu n'as pas le droit d'effacer toute la maison, donc rien n'a été changé. Le propriétaire de la maison${ownerTag(owner)} peut changer ça.`,
+  },
+  deleteNotAllowed: {
+    en: (owner) => `You're not allowed to delete things here, so nothing was changed. The owner of the home${ownerTag(owner)} can change that.`,
+    ar: (owner) => `ليس لديك صلاحية حذف الأغراض هنا، لذلك لم يتغير شيء. صاحب البيت${ownerTag(owner)} يستطيع تغيير ذلك.`,
+    de: (owner) => `Du darfst hier nichts löschen, deshalb wurde nichts geändert. Die Person, der das Zuhause gehört${ownerTag(owner)}, kann das ändern.`,
+    es: (owner) => `No tienes permiso para borrar cosas aquí, así que no se cambió nada. El dueño del hogar${ownerTag(owner)} puede cambiarlo.`,
+    fr: (owner) => `Tu n'as pas le droit de supprimer des choses ici, donc rien n'a été changé. Le propriétaire de la maison${ownerTag(owner)} peut changer ça.`,
+  },
+  // The same, when the other things the message asked for were done.
+  deleteNotAllowedRest: {
+    en: (owner) => `I did the rest, but I deleted nothing: you're not allowed to delete things here. The owner of the home${ownerTag(owner)} can change that.`,
+    ar: (owner) => `نفّذت الباقي، لكنني لم أحذف شيئاً: ليس لديك صلاحية حذف الأغراض هنا. صاحب البيت${ownerTag(owner)} يستطيع تغيير ذلك.`,
+    de: (owner) => `Das Übrige habe ich erledigt, aber nichts gelöscht: Du darfst hier nichts löschen. Die Person, der das Zuhause gehört${ownerTag(owner)}, kann das ändern.`,
+    es: (owner) => `Hice el resto, pero no borré nada: no tienes permiso para borrar cosas aquí. El dueño del hogar${ownerTag(owner)} puede cambiarlo.`,
+    fr: (owner) => `J'ai fait le reste, mais je n'ai rien supprimé : tu n'as pas le droit de supprimer des choses ici. Le propriétaire de la maison${ownerTag(owner)} peut changer ça.`,
+  },
+  // To the owner, when somebody else erased the home (an erase by the owner is not announced).
+  erasedByMember: {
+    en: (hint, name) => `${name || 'Someone'} (${hint}) erased your home's whole memory. You can choose who may do that in your dashboard (text DASHBOARD).`,
+    ar: (hint, name) => `${name || 'شخص'} (${hint}) مسح كل ذاكرة بيتك. يمكنك تحديد من يملك هذه الصلاحية في لوحة التحكم (أرسل DASHBOARD).`,
+    de: (hint, name) => `${name || 'Jemand'} (${hint}) hat das ganze Gedächtnis deines Zuhauses gelöscht. Wer das darf, legst du im Dashboard fest (schreib DASHBOARD).`,
+    es: (hint, name) => `${name || 'Alguien'} (${hint}) borró toda la memoria de tu hogar. Puedes elegir quién puede hacerlo en tu panel (escribe DASHBOARD).`,
+    fr: (hint, name) => `${name || "Quelqu'un"} (${hint}) a effacé toute la mémoire de ta maison. Tu peux choisir qui a le droit de le faire dans ton tableau de bord (écris DASHBOARD).`,
   },
   dashboardLink: {
     en: (url) => `Here is your dashboard link. It works once, for 15 minutes:\n${url}`,
@@ -434,6 +508,9 @@ export const COPY = {
   done: { en: 'Done.', ar: 'تم.', de: 'Erledigt.', es: 'Hecho.', fr: "C'est fait." },
 };
 
+/** " (Sara)" after "the owner of the home" when the owner's name is known, else nothing. */
+const ownerTag = (owner) => (owner ? ` (${owner})` : '');
+
 const call = (entry, lang, ...args) => {
   const v = entry[lang] ?? entry.en;
   return typeof v === 'function' ? v(...args) : v;
@@ -577,6 +654,19 @@ export function parsePin(text) {
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
     .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
   return PIN_RE.exec(ascii)?.[1] ?? null;
+}
+
+/**
+ * The 4 digits inside a short sentence ("it's 4821", "the code is 4821"): exactly one separate group of four digits
+ * (not part of a longer number, a word or a decimal), else null. Only used for a sender with an open join request.
+ */
+export function parsePinInText(text) {
+  const ascii = String(text ?? '')
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+  if (ascii.length > 120) return null;
+  const groups = ascii.match(/(?<![\p{L}\p{N}]|\d[.,:/-])\d{4}(?![\p{L}\p{N}]|[.,:/-]\d)/gu) ?? [];
+  return groups.length === 1 ? groups[0] : null;
 }
 
 /** True for the dashboard command in any of the five languages. */
@@ -792,7 +882,7 @@ async function processMessage(msg, deps) {
     return adminReply(deps, { now });
   }
 
-  if (known) return converse(msg, deps, { member: known, text, mediaParts, now });
+  if (known) return withNameAsk(deps, await converse(msg, deps, { member: known, text, mediaParts, now }), known, now);
 
   // 2. A contact the owner added in advance: they join that home, no new home and no JOIN code.
   const invited = claimInvite(db, senderHash, { chatId: msg.chatId, lang: detectLang(text), now });
@@ -803,7 +893,7 @@ async function processMessage(msg, deps) {
   const started = onboard(db, { msg, senderHash, hint: contactHint(key), text, hasMedia: mediaParts.length > 0, now });
   if (started.reply) return started.reply;
   const answer = await converse(msg, deps, { member: started.member, text, mediaParts, now });
-  return withWelcomeLine(answer, started.home.invite_code, resolveLang(text, started.member), COPY.welcomeLine);
+  return withNameAsk(deps, withWelcomeLine(answer, started.home.invite_code, resolveLang(text, started.member), COPY.welcomeLine), started.member, now);
 }
 
 /**
@@ -818,9 +908,10 @@ async function onInvited(msg, deps, { home, member, text, mediaParts, now }) {
   const code = parseJoin(text);
   const ownCode = code !== null && normalizeCode(code) === home.invite_code;
   const plain = ownCode || (mediaParts.length === 0 && (!text || HELP_RE.test(text) || isGreeting(text)));
-  if (plain) return reply(call(COPY.invitedWelcome, lang, home.invite_code));
+  // An invited person with no name yet is asked for it in the welcome (an invite that carried a name needs no question).
+  if (plain) return appendNameAsk(deps, reply(call(COPY.invitedWelcome, lang, home.invite_code)), member, lang, now);
   const answer = await converse(msg, deps, { member, text, mediaParts, now });
-  return withWelcomeLine(answer, home.invite_code, lang, COPY.invitedWelcomeLine);
+  return withNameAsk(deps, withWelcomeLine(answer, home.invite_code, lang, COPY.invitedWelcomeLine), member, now);
 }
 
 /** The normal path for a member (known, or just created by onboard): commands first, then one brain call. */
@@ -839,14 +930,32 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   const home = getHome(db, member.home_id);
   const lang = resolveLang(text, member);
 
+  // The question for this member's name is over with this message, whatever the message is: it is never asked twice.
+  // Only a message that arrives while it is open can answer it (the brain is told below).
+  const nameOpen = nameQuestionOpen(member, now);
+  if (member.name_ask > 0) closeNameQuestion(db, member.id);
+
   // 2. Commands that never reach the AI.
   let pending = getPending(db, member.id, now);
 
   if (pending?.kind === 'confirm_forget') {
     if (isYes(text)) {
-      const paths = forgetAll(db, home.id);
+      // Who may erase the home is the owner's choice. The right is read again from the database now, not taken from the
+      // question that was stored earlier (it may have been taken away since) or from anything the model said.
+      const asker = getMember(db, member.id);
+      clearPending(db, member.id);
+      if (!asker || !canErase(asker)) return reply(call(COPY.eraseNotAllowed, lang, ownerNameOf(db, asker?.home_id ?? home.id)));
+      const owner = getOwner(db, asker.home_id);
+      const paths = forgetAll(db, asker.home_id);
       await deletePhotoFiles(paths, deps.dataDir);
-      return reply(call(COPY.forgotten, lang));
+      const done = reply(call(COPY.forgotten, lang));
+      // The owner is told when somebody else erased the home, with the person's name; an erase by the owner is not announced.
+      if (owner && owner.id !== asker.id && owner.chat_id) {
+        const ownerLang = resolveLang('', owner);
+        const value = call(COPY.erasedByMember, ownerLang, asker.hint || '', asker.display_name || null);
+        done.notify = [{ chatId: owner.chat_id, parts: [{ type: 'text', value }], summary: value }];
+      }
+      return done;
     }
     clearPending(db, member.id); // NO, or any other message, cancels the question
     pending = null;
@@ -856,11 +965,12 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   // The owner asks for the dashboard link. Only an owner gets one.
   if (isDashboardCommand(text)) return dashboardReply(deps, { member, text, lang, now });
 
-  // Four digits (or JOIN 1234) answer a join request, but only for a sender who has one.
-  const pin = parsePin(text);
+  // Four digits (or JOIN 1234) answer a join request, but only for a sender who has one. A short sentence with one
+  // group of four digits ("it's 4821") counts too while the request is open. Wrong tries count for the lockout.
+  const pin = parsePin(text) ?? (hasOpenJoinRequest(db, member, now) ? parsePinInText(text) : null);
   if (pin !== null) {
     const outcome = verifyJoinPin(db, { member, pin, now });
-    if (outcome) return pinReply(outcome, { lang });
+    if (outcome) return pinReply(db, outcome, { lang, text, now, askNames: deps.askNames });
   }
 
   // JOIN <CODE> never joins by itself: it asks the home's owner.
@@ -907,7 +1017,18 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   }
 
   // 4. One brain call.
-  const input = { text, catalog: catalog(db, home.id), places: places(db, home.id), defaultLang: resolveLang('', member) };
+  // The model is told who the member is: the name (or "Member N"), whether it is a real name, and the role. The catalog
+  // lines the member saved themselves are marked: the names in a home are all different, so the label tells them apart.
+  const mine = memberNames(db, home.id).get(member.id);
+  const input = {
+    text,
+    catalog: catalog(db, home.id).map((r) => (r.added_by_name === mine ? { ...r, mine: true } : r)),
+    places: places(db, home.id),
+    defaultLang: resolveLang('', member),
+    memberName: mine,
+    memberNamed: Boolean(member.display_name),
+    memberRole: member.role,
+  };
   if (readable.length > 0) input.images = readable.map((p) => ({ n: p.n, data: p.image.data, mime: p.image.mime }));
   if (unreadable.length > 0) input.unreadablePhotos = unreadable;
   if (kept.length > 0 && readable.length === 0) {
@@ -915,9 +1036,9 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   } else if (pending) {
     input.pending = pendingView(pending.kind, pending.payload, carriedPhotos(pending));
   }
+  if (nameOpen && !input.pending) input.pending = { kind: 'ask_name', payload: {} };
   const last = lastAction(db, member.id, home.id);
   if (last) input.lastAction = last;
-  if (member.display_name) input.memberName = member.display_name;
 
   let decision;
   try {
@@ -944,6 +1065,16 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     return exportReply(msg, deps, { home, text, lang, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
   }
 
+  // 4d. How to add somebody: the real answer depends on who asks (the owner has the code and the dashboard), so the
+  // app writes it, not the model. It stands alone too.
+  if (Array.isArray(decision?.actions) && decision.actions.some((a) => a?.type === 'invite_help')) {
+    rememberBrainLang(db, member, decision);
+    const brainLang = baseLang(decision.lang);
+    const useLang = SUPPORTED_LANGS.includes(brainLang) ? brainLang : (detectLang(text) ?? lang);
+    const owner = getMember(db, member.id)?.role === 'owner';
+    return reply(call(owner ? COPY.inviteHelpOwner : COPY.inviteHelpMember, useLang, home.invite_code));
+  }
+
   // 5. Run the actions in order, all or nothing.
   let outcome;
   try {
@@ -959,6 +1090,11 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
   rememberBrainLang(db, member, decision);
 
   // 6. Build the parts: one text part first, then up to 3 photos.
+  if (outcome.eraseDenied) return reply(call(COPY.eraseNotAllowed, lang, ownerNameOf(db, home.id)));
+  if (outcome.deleteDenied) {
+    // Not what the model wrote (it says things were removed): what was not done, and that the rest was.
+    return reply(call(outcome.applied > 0 ? COPY.deleteNotAllowedRest : COPY.deleteNotAllowed, lang, ownerNameOf(db, home.id)));
+  }
   if (outcome.askForget) {
     return reply(call(COPY.forgetAsk, lang, countItems(db, home.id)));
   }
@@ -980,7 +1116,13 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
       console.warn('[agent] could not prepare a photo to send:', err.code || err.message);
     }
   }
-  return { parts, summary: value };
+  const answer = { parts, summary: value };
+  // After a save, with no question left open, a member without a name is asked for it (once): see withNameAsk.
+  if (outcome.saved && !getPending(db, member.id, now)) {
+    const brainLang = baseLang(decision?.lang);
+    answer.wantsName = SUPPORTED_LANGS.includes(brainLang) ? brainLang : lang;
+  }
+  return answer;
 }
 
 /**
@@ -991,6 +1133,23 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
  */
 function onboard(db, { msg, senderHash, hint, text, hasMedia, now }) {
   const lang = resolveLang(text, null);
+  try {
+    return onboardNew(db, { msg, senderHash, hint, text, hasMedia, now, lang });
+  } catch (err) {
+    if (err instanceof JoinRefused) return { reply: err.reply }; // the home that was just made is rolled back
+    throw err;
+  }
+}
+
+/** A JOIN from a new sender that was refused (too many tries, owner not reachable ...): thrown to undo the new home. */
+class JoinRefused extends Error {
+  constructor(reply) {
+    super('join refused');
+    this.reply = reply;
+  }
+}
+
+function onboardNew(db, { msg, senderHash, hint, text, hasMedia, now, lang }) {
   return transaction(db, () => {
     const { home, member } = createHomeFor(db, { senderHash, chatId: msg.chatId, lang, hint, now });
     const code = parseJoin(text);
@@ -1005,7 +1164,11 @@ function onboard(db, { msg, senderHash, hint, text, hasMedia, now }) {
       // with the bad-code note; any other refusal (too many tries, owner not reachable) is said first.
       const result = code ? requestJoin(db, { member, code, hint, chatId: msg.chatId, now }) : { status: 'not_found' };
       if (result.status === 'created') return { reply: joinReply(result, lang) };
-      intro = `${result.status === 'not_found' ? call(COPY.welcomeBadCode, lang) : joinReply(result, lang).summary}\n\n`;
+      // A refused or throttled request never leaves a home of its own behind and never gets the full welcome: the
+      // person is only told why, and the next message they write starts a home. Only a wrong code keeps the old
+      // answer (the code was not found, so a home was started, and they are told so).
+      if (result.status !== 'not_found') throw new JoinRefused(joinReply(result, lang));
+      intro = `${call(COPY.welcomeBadCode, lang)}\n\n`;
     }
     return { reply: reply(intro + call(COPY.welcome, lang, home.invite_code)) };
   });
@@ -1017,9 +1180,10 @@ function onboard(db, { msg, senderHash, hint, text, hasMedia, now }) {
 function ownerAskNotice(created) {
   const lang = resolveLang('', created.owner);
   const hint = created.request.hint;
+  const name = created.requester?.display_name || null; // named when they told us, else only the masked contact
   return {
     chatId: created.owner.chat_id,
-    parts: [{ type: 'text', value: call(COPY.joinOwnerAsk, lang, hint, created.pin) }],
+    parts: [{ type: 'text', value: call(COPY.joinOwnerAsk, lang, hint, created.pin, name) }],
     summary: call(COPY.joinOwnerAsk, lang, hint, '****'),
   };
 }
@@ -1039,19 +1203,29 @@ function joinReply(result, lang) {
       return reply(call(COPY.joinOwnerUnreachable, lang));
     case 'cooldown':
       return reply(call(result.reason === 'locked' ? COPY.joinLocked : COPY.joinTryLater, lang));
-    default: // throttled, owner_busy
+    default: // throttled, requester_busy, owner_busy
       return reply(call(COPY.joinTryLater, lang));
   }
 }
 
+/**
+ * The welcome of a person who was let into a home, in the language of their own message, else the home's: the text
+ * of COPY.joined, and for a member with no name who was never asked, the one question for it (marked as asked).
+ */
+export function joinedWelcome(db, member, { text = '', now = Date.now(), lang, askNames } = {}) {
+  const useLang = lang ?? detectLang(text) ?? baseLang(member?.preferred_lang) ?? homeLang(db, member.home_id);
+  const answer = appendNameAsk({ db, askNames }, reply(call(COPY.joined, useLang)), member, useLang, now);
+  return answer.summary;
+}
+
 /** The answer to a 4-digit message that belonged to a join request. */
-function pinReply(outcome, { lang }) {
+function pinReply(db, outcome, { lang, text, now, askNames }) {
   switch (outcome.status) {
     case 'joined': {
-      const answer = reply(call(COPY.joined, lang));
+      const answer = reply(joinedWelcome(db, outcome.member, { text, now, askNames }));
       if (outcome.owner?.chat_id) {
         const ownerLang = resolveLang('', outcome.owner);
-        const value = call(COPY.joinOwnerJoined, ownerLang, outcome.hint);
+        const value = call(COPY.joinOwnerJoined, ownerLang, outcome.hint, outcome.name);
         answer.notify = [{ chatId: outcome.owner.chat_id, parts: [{ type: 'text', value }], summary: value }];
       }
       return answer;
@@ -1130,11 +1304,38 @@ function exportReply(msg, deps, { home, text, lang, brainLang }) {
   return { ...reply(call(COPY.listAck, useLang)), followUp: { chatId: msg.chatId, job, cancel: () => started.cancel() } };
 }
 
+/** The name of the home's owner when they gave one, else ''. */
+function ownerNameOf(db, homeId) {
+  return getOwner(db, homeId)?.display_name || '';
+}
+
 /** The language the brain answered in becomes the member's last detected language. */
 function rememberBrainLang(db, member, decision) {
   if (typeof decision?.lang === 'string' && decision.lang && decision.lang !== member.lang) {
     setMemberLang(db, member.id, decision.lang.slice(0, 12));
   }
+}
+
+/**
+ * Add the one question for the member's name after an answer, in the same text part, and remember it was asked. Only a
+ * member with no name who was never asked gets it (read again from the database, so a name given in this very
+ * message, or a question asked before, means no question).
+ */
+function appendNameAsk({ db, askNames }, answer, member, lang, now) {
+  if (askNames === false) return answer; // a switch for tests that are about something else (deps.askNames)
+  const fresh = getMember(db, member.id);
+  const first = answer?.parts?.[0];
+  if (!fresh || !canAskName(fresh) || first?.type !== 'text') return answer;
+  markNameAsked(db, fresh.id, now);
+  const value = `${first.value}\n\n${call(COPY.nameAsk, lang)}`;
+  return { ...answer, parts: [{ ...first, value }, ...answer.parts.slice(1)], summary: value };
+}
+
+/** An answer that asked for it (`wantsName`: the language) gets the name question; the marker never leaves this module. */
+function withNameAsk(deps, answer, member, now) {
+  if (!answer || !answer.wantsName) return answer;
+  const { wantsName, ...rest } = answer;
+  return appendNameAsk(deps, rest, member, wantsName, now);
 }
 
 /** Add the one-line welcome (with the JOIN code) after the answer, in the same text part. */
@@ -1156,7 +1357,7 @@ function runActions(db, { decision, home, member, photos, now }) {
   if (actions.length > MAX_ACTIONS) throw new Error(`a decision holds at most ${MAX_ACTIONS} actions, got ${actions.length}`);
   const undo = undoGroup();
   const ctx = { db, home: home.id, member: member.id, undo, now };
-  const out = { applied: 0, failure: null, askForget: false, storedPhotos: new Set() };
+  const out = { applied: 0, failure: null, askForget: false, eraseDenied: false, deleteDenied: false, saved: false, storedPhotos: new Set() };
   let added = false;
   let askedPlace = false;
   const waiting = []; // the items of every need_place action: one question, one pending row
@@ -1173,6 +1374,7 @@ function runActions(db, { decision, home, member, photos, now }) {
         if (result.items.length > 0) {
           out.applied++;
           added = true;
+          out.saved = true;
           for (const item of result.items) if (item.photo_id) out.storedPhotos.add(item.photo_id);
         } else {
           out.failure ??= 'tryAgain';
@@ -1201,6 +1403,12 @@ function runActions(db, { decision, home, member, photos, now }) {
         step(out, renameItem(db, { ...ctx, itemId: action.item_id, newName: action.new_name }));
         break;
       case 'delete_item':
+        // May this member remove things? Read from the database at this moment (the owner always may). The other actions
+        // of the same message still run; the reply says what was not done.
+        if (!canDelete(getMember(db, member.id))) {
+          out.deleteDenied = true;
+          break;
+        }
         step(out, deleteItem(db, { ...ctx, itemId: action.item_id }));
         break;
       case 'undo': {
@@ -1210,10 +1418,21 @@ function runActions(db, { decision, home, member, photos, now }) {
         break;
       }
       case 'forget_all_request':
+        // Only a member who may erase the home can ask for it to be erased: from the database, not from the model.
+        if (!canErase(getMember(db, member.id))) {
+          out.eraseDenied = true;
+          break;
+        }
         setPending(db, member.id, 'confirm_forget', {}, now);
         out.askForget = true;
         out.applied++;
         break;
+      case 'set_my_name': {
+        const named = setMemberName(db, member.id, action.name);
+        if (named.ok) out.applied++;
+        else out.failure ??= 'tryAgain';
+        break;
+      }
       default:
         break; // 'none' and anything unknown
     }

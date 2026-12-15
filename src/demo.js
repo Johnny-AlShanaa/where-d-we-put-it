@@ -91,6 +91,7 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
       const types = decision?.actions?.map?.((a) => a?.type) ?? [];
       if (types.includes('dashboard_link')) return { ...decision, actions: [{ type: 'none' }], show_photos: [], reply: DEMO_DASHBOARD };
       if (types.includes('export_list')) return { ...decision, actions: [{ type: 'none' }], show_photos: [], reply: DEMO_EXPORT };
+      if (types.includes('invite_help')) return { ...decision, actions: [{ type: 'none' }], show_photos: [], reply: DEMO_NO_JOIN };
       return decision;
     },
   };
@@ -117,8 +118,8 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
     const t = now();
     const fake = (name) => hash(`sample:${home.id}:${name}`);
     db.prepare(
-      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at)
-       VALUES (?, ?, ?, NULL, ?, 'member', 'de', 'de', ?, ?)`,
+      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at, number)
+       VALUES (?, ?, ?, NULL, ?, 'member', 'de', 'de', ?, ?, 2)`,
     ).run(crypto.randomUUID(), home.id, fake('member'), seal(db, 'members.display_name', 'Anna'), seal(db, 'members.hint', '***42'), t - 5 * DAY_MS);
     db.prepare('INSERT INTO invites (home_id, sender_hash, lang, name, hint, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
       home.id, fake('invite'), 'es', seal(db, 'invites.name', 'Grandpa'), seal(db, 'invites.hint', '***07'), t - 2 * DAY_MS,

@@ -58,6 +58,16 @@ const base = { catalog: CATALOG, places: PLACES, memberName: 'Sara' };
 // A case may bring its own home (catalog); KNOWN PLACES are made from it the way places() does: distinct, newest first.
 const placesOf = (catalog) => [...new Set([...catalog].sort((a, b) => b.updated_at - a.updated_at).map((c) => c.place))];
 
+// A home with two people, for the NAME cases: Sara (the member writing, rows marked mine) and Kim.
+const TEAM = [
+  { ...item('t1', 'Bike pump', 'garage, second shelf', ['bike', 'pump'], null, 'Sara', 0), mine: true },
+  item('t2', 'Ladder', 'shed', ['ladder'], null, 'Kim', 0),
+  { ...item('t3', 'Camping tent', 'attic', ['camping', 'tent'], 'summer', 'Sara', 30), mine: true },
+  item('t4', 'Cordless drill', 'garage, workbench', ['drill', 'tool'], null, 'Kim', 1),
+];
+/** The name in the set_my_name action is exactly this. */
+const nameIs = (want) => (d) => d.actions.filter((a) => a.type === 'set_my_name' && a.name !== want).map((a) => `set_my_name has "${a.name}", expected "${want}"`);
+
 // Named boxes. DEMO is the sample home of the web demo (where the Christmas box bug was reproduced).
 const DEMO = [
   item('d1', 'Christmas lights', 'garage, top shelf', ['christmas', 'lights', 'tree lights', 'decoration'], 'christmas', 'Sara', 21),
@@ -386,6 +396,64 @@ const CASES = [
     text: 'oops, that was wrong, put it back how it was', lastAction: { summary: 'Moved Camping tent from attic to garage' },
     expect: { only: ['undo'], lang: 'en' },
   },
+
+  // ---- names and people: the name a member gives, who saved what, how to add somebody ----
+  // A case may set memberName, memberNamed and memberRole (the app tells the model who is writing); rows with mine: true are the
+  // member's own. Names here are made up.
+  {
+    label: 'NAME 1 "call me Tom" sets the name and nothing else',
+    memberName: 'Member 2', memberNamed: false, memberRole: 'member',
+    text: 'call me Tom',
+    expect: { only: ['set_my_name'], types: ['set_my_name'], lang: 'en', custom: nameIs('Tom') },
+  },
+  {
+    label: 'NAME 2 German "mein Name ist Ali"',
+    memberName: 'Member 3', memberNamed: false, memberRole: 'member',
+    text: 'Hallo, mein Name ist Ali',
+    expect: { only: ['set_my_name'], types: ['set_my_name'], lang: 'de', custom: nameIs('Ali') },
+  },
+  {
+    label: 'NAME 3 a bare name answers the question the app asked',
+    memberName: 'Member 1', memberNamed: false, memberRole: 'owner',
+    pending: { kind: 'ask_name', payload: {} }, text: 'Tom',
+    expect: { only: ['set_my_name'], types: ['set_my_name'], custom: nameIs('Tom') },
+  },
+  {
+    label: 'NAME 4 a name and a thing to save in one message: both are done',
+    memberName: 'Member 1', memberNamed: false, memberRole: 'owner',
+    pending: { kind: 'ask_name', payload: {} }, text: 'Tom, and the keys are in the drawer in the hall',
+    expect: { only: ['set_my_name', 'add_items'], types: ['set_my_name', 'add_items'], added: [/key/i], place: /hall.*drawer|drawer.*hall/, custom: nameIs('Tom') },
+  },
+  {
+    label: 'NAME 5 not a name while the app waits for one: an ordinary question stays one',
+    memberName: 'Member 1', memberNamed: false, memberRole: 'owner',
+    pending: { kind: 'ask_name', payload: {} }, text: 'where is the passport?',
+    expect: { only: ['none'], forbid: ['set_my_name'], photos: ['a5'], lang: 'en' },
+  },
+  {
+    label: 'NAME 6 "what did I add today?" lists only the member\'s own lines',
+    memberName: 'Sara', memberNamed: true, memberRole: 'owner', catalog: TEAM,
+    text: 'what did I add today?',
+    expect: { only: ['none'], reply: [/bike pump/i], replyNot: [/ladder|drill/i] },
+  },
+  {
+    label: 'NAME 7 "what did Kim save?" lists Kim\'s lines, not the member\'s',
+    memberName: 'Sara', memberNamed: true, memberRole: 'owner', catalog: TEAM,
+    text: 'what did Kim save?',
+    expect: { only: ['none'], reply: [/ladder/i, /drill/i], replyNot: [/bike pump/i] },
+  },
+  {
+    label: 'NAME 8 "how do I add my wife?" is invite_help alone (the app writes the answer)',
+    memberName: 'Sara', memberNamed: true, memberRole: 'owner',
+    text: 'how do I add my wife?',
+    expect: { only: ['invite_help'], types: ['invite_help'], lang: 'en' },
+  },
+  {
+    label: 'NAME 9 a phone number is not a name',
+    memberName: 'Member 1', memberNamed: false, memberRole: 'owner',
+    pending: { kind: 'ask_name', payload: {} }, text: '0151 2345678',
+    expect: { forbid: ['set_my_name'] },
+  },
 ];
 
 // ---- photos of boxes with a printed label ("BOX 7"): need picture files, so they are optional ------------
@@ -497,6 +565,7 @@ function describeAction(a) {
     case 'move_place': return `move_place("${a.place}" -> "${a.new_place}")`;
     case 'rename_item': return `rename_item(${a.item_id} -> "${a.new_name}")`;
     case 'delete_item': return `delete_item(${a.item_id})`;
+    case 'set_my_name': return `set_my_name("${a.name}")`;
     default: return a.type;
   }
 }
@@ -582,7 +651,7 @@ let flagged = 0;
 /** One call: the decision, the time, and what the checker found (or the error). */
 async function runOnce(c) {
   const home = c.catalog ? { catalog: c.catalog, places: placesOf(c.catalog) } : {};
-  const input = { ...base, ...home, text: c.text, image: c.image, images: c.images?.map((img, i) => ({ n: i + 1, ...img })), pending: c.pending, lastAction: c.lastAction };
+  const input = { ...base, ...home, ...(c.memberName ? { memberName: c.memberName, memberNamed: c.memberNamed, memberRole: c.memberRole } : {}), text: c.text, image: c.image, images: c.images?.map((img, i) => ({ n: i + 1, ...img })), pending: c.pending, lastAction: c.lastAction };
   const t0 = Date.now();
   try {
     const d = await brain.think(input);

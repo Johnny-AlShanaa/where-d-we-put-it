@@ -77,7 +77,8 @@ test('the right code joins: B moves, their empty home goes, the owner is told, B
   assert.equal(count(w.db, 'homes'), 1, 'the empty home of B was dropped');
   assert.equal(done.notify.length, 1);
   assert.equal(done.notify[0].chatId, chatIdFor(A));
-  assert.equal(done.notify[0].parts[0].value, '***02 joined your home.');
+  assert.equal(done.notify[0].parts[0].value, COPY.joinOwnerJoined.en('***02', null));
+  assert.match(done.notify[0].parts[0].value, /^\*\*\*02 joined your home\. .*dashboard\.$/);
   assert.equal(requests(w)[0].status, 'approved');
   await w.cleanup();
 });
@@ -113,7 +114,8 @@ test('the replies follow the language of each person: the requester and the owne
   assert.match(asked.notify[0].parts[0].value, /^Alguien \(\*\*\*02\) quiere unirse a tu hogar/);
   const done = await w.send(B, pinOf(asked));
   assert.match(text(done), /^Du bist dabei!/);
-  assert.equal(done.notify[0].parts[0].value, '***02 se unió a tu hogar.');
+  assert.equal(done.notify[0].parts[0].value, COPY.joinOwnerJoined.es('***02', null));
+  assert.match(done.notify[0].parts[0].value, /^\*\*\*02 se unió a tu hogar\./);
   await w.cleanup();
 });
 
@@ -278,21 +280,26 @@ test('a wrong code from a brand new sender keeps the old welcome with the bad-co
   await w.cleanup();
 });
 
-test('at most 3 owner messages per home per hour; the 4th requester is told to try later', async () => {
+test('at most 3 join requests per requester per hour, whatever the home; the 4th is told to try later', async () => {
   const w = await makeWorld();
   for (const s of [A, B, C, D, E]) await w.send(s, 'START');
-  const code = homeCode(w, A);
-  for (const s of [B, C, D]) {
-    const r = await w.send(s, `JOIN ${code}`);
+  // E asks the homes of A, B and C (each question replaces the one before), then D's: that is the 4th.
+  for (const owner of [A, B, C]) {
+    const r = await w.send(E, `JOIN ${homeCode(w, owner)}`);
     assert.equal(r.notify.length, 1);
   }
-  const fourth = await w.send(E, `JOIN ${code}`);
+  const fourth = await w.send(E, `JOIN ${homeCode(w, D)}`);
   assert.match(text(fourth), /Too many tries\. Please try again later\./);
   assert.equal(fourth.notify, undefined);
   assert.equal(count(w.db, 'join_requests'), 3);
+  assert.equal(count(w.db, 'homes'), 5, 'a refused request never makes a home');
+
+  // Somebody else is not held back by E's tries.
+  const other = await w.send(B, `JOIN ${homeCode(w, A)}`);
+  assert.equal(other.notify.length, 1);
 
   w.clock.t += HOUR + 1000;
-  const later = await w.send(E, `JOIN ${code}`);
+  const later = await w.send(E, `JOIN ${homeCode(w, D)}`);
   assert.match(text(later), /asked the owner/);
   assert.equal(later.notify.length, 1);
   await w.cleanup();

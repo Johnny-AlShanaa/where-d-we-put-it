@@ -11,12 +11,13 @@
 // SameSite=Strict cookie and no CORS headers at all, that is the CSRF guard. Errors are
 // {"error": "<code>"}. Tokens, sessions, phone numbers and message text are never logged.
 import path from 'node:path';
-import { fixedReply } from './agent.js';
+import { fixedReply, joinedWelcome } from './agent.js';
 import { clientIp, createWindowLimiter, demoApiEnabled } from './demo-guard.js';
 import { turnLine, safeError } from './inbound.js';
 import { pseudonym } from './privacy.js';
 import { parseHiddenLangs, resolveLang, SUPPORTED_LANGS } from './lang.js';
 import { getMember, removeMember } from './core/homes.js';
+import { cleanPersonName } from './core/names.js';
 import { approveJoinRequest, denyJoinRequest, settleSampleRequest } from './core/joins.js';
 import {
   addHomeInvite,
@@ -29,6 +30,8 @@ import {
   removeInvite,
   SESSION_TTL_MS,
   setHomeMemberLang,
+  setHomeMemberName,
+  setHomeMemberRights,
 } from './core/dashboard.js';
 import { detectType } from './media.js';
 import { readPhotoBytes } from './core/photo-files.js';
@@ -173,7 +176,9 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
       if (typeof body.contact !== 'string') return fail(res, 400, 'invalid_contact');
       if (typeof body.lang !== 'string') return fail(res, 400, 'invalid_lang');
       if (body.name !== undefined && body.name !== null && typeof body.name !== 'string') return fail(res, 400, 'invalid_body');
-      const added = addHomeInvite(db, { homeId: ctx.homeId, contact: body.contact, lang: body.lang, name: body.name ?? null, now: now(), hash: sandbox?.hash });
+      // What the person may do once they are in: delete things (default yes) and erase the whole home (default no).
+      for (const key of ['can_delete', 'can_erase']) if (body[key] !== undefined && typeof body[key] !== 'boolean') return fail(res, 400, 'invalid_body');
+      const added = addHomeInvite(db, { homeId: ctx.homeId, contact: body.contact, lang: body.lang, name: body.name ?? null, canDelete: body.can_delete ?? true, canErase: body.can_erase ?? false, now: now(), hash: sandbox?.hash });
       if (!added.ok) return fail(res, 400, added.reason);
       respond(res, 201, { ok: true, invite: added.invite });
     },
@@ -195,8 +200,8 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
       if (approve) {
         const done = approveJoinRequest(db, { homeId: ctx.homeId, requestId: id, now: now() });
         if (!done.ok) return done.reason === 'not_found' ? fail(res, 404, 'not_found') : fail(res, 409, 'not_pending', { status: done.status });
-        const requester = await tell(done.member.chat_id, fixedReply('joined', resolveLang('', done.member)));
-        const owner = done.owner ? await tell(done.owner.chat_id, fixedReply('joinOwnerJoined', resolveLang('', done.owner), done.hint)) : false;
+        const requester = await tell(done.member.chat_id, joinedWelcome(db, done.member, { now: now() }));
+        const owner = done.owner ? await tell(done.owner.chat_id, fixedReply('joinOwnerJoined', resolveLang('', done.owner), done.hint, done.name)) : false;
         return respond(res, 200, { ok: true, request: done.request, notified: { requester, owner } });
       }
       const done = denyJoinRequest(db, { homeId: ctx.homeId, requestId: id, now: now() });
@@ -205,13 +210,33 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
       return respond(res, 200, { ok: true, request: done.request, notified: { requester } });
     },
 
+    // The owner sets a member's default language (`preferred_lang`), their name (`display_name`, null or an empty text
+    // clears it) and what they may do (`can_delete`, `can_erase`, booleans). Everything is checked before anything is written.
     memberPatch(ctx, res, _req, body, [id]) {
       if (!UUID_RE.test(id)) return fail(res, 404, 'not_found');
-      if (!Object.hasOwn(body, 'preferred_lang') || (body.preferred_lang !== null && typeof body.preferred_lang !== 'string')) {
-        return fail(res, 400, 'invalid_lang');
+      const hasLang = Object.hasOwn(body, 'preferred_lang');
+      const hasName = Object.hasOwn(body, 'display_name');
+      const hasRights = Object.hasOwn(body, 'can_delete') || Object.hasOwn(body, 'can_erase');
+      if (!hasLang && !hasName && !hasRights) return fail(res, 400, 'invalid_lang');
+      for (const key of ['can_delete', 'can_erase']) if (Object.hasOwn(body, key) && typeof body[key] !== 'boolean') return fail(res, 400, 'invalid_body');
+      if (hasLang && body.preferred_lang !== null && typeof body.preferred_lang !== 'string') return fail(res, 400, 'invalid_lang');
+      let name = null;
+      if (hasName) {
+        if (body.display_name !== null && typeof body.display_name !== 'string') return fail(res, 400, 'invalid_name');
+        if (body.display_name !== null && body.display_name.trim() !== '') {
+          name = cleanPersonName(body.display_name);
+          if (!name) return fail(res, 400, 'invalid_name');
+        }
       }
-      const done = setHomeMemberLang(db, { homeId: ctx.homeId, memberId: id, lang: body.preferred_lang });
-      if (!done.ok) return fail(res, done.reason === 'invalid_lang' ? 400 : 404, done.reason === 'invalid_lang' ? 'invalid_lang' : 'not_found');
+      if (hasLang) {
+        const done = setHomeMemberLang(db, { homeId: ctx.homeId, memberId: id, lang: body.preferred_lang });
+        if (!done.ok) return fail(res, done.reason === 'invalid_lang' ? 400 : 404, done.reason === 'invalid_lang' ? 'invalid_lang' : 'not_found');
+      }
+      if (hasRights) {
+        const done = setHomeMemberRights(db, { homeId: ctx.homeId, memberId: id, canDelete: body.can_delete, canErase: body.can_erase });
+        if (!done.ok) return done.reason === 'cannot_change_owner' ? fail(res, 400, 'cannot_change_owner') : fail(res, 404, 'not_found');
+      }
+      if (hasName && !setHomeMemberName(db, { homeId: ctx.homeId, memberId: id, name }).ok) return fail(res, 404, 'not_found');
       respond(res, 200, { ok: true, member: snapshot(ctx).members.find((m) => m.id === id) });
     },
 

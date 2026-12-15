@@ -69,13 +69,14 @@ export function fakeMedia({ convert = false, failSave = false, failOutbound = fa
 export const chatIdFor = (sender) => `chat_${String(sender).slice(-1)}`;
 
 /** A whole agent test world: db, brain, media, clock and a `send` helper. */
-export async function makeWorld(mediaOptions) {
+export async function makeWorld(mediaOptions, { askNames = false } = {}) {
   const db = openDb(':memory:');
   const brain = fakeBrain();
   const media = fakeMedia(mediaOptions);
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'home-memory-test-'));
   const clock = { t: 1_800_000_000_000 };
-  const deps = { db, brain, media, dataDir, now: () => clock.t };
+  // askNames: false keeps the one-line question for a member's name out of the replies the other tests compare exactly.
+  const deps = { db, brain, media, dataDir, askNames, now: () => clock.t };
   let n = 0;
 
   /** send(sender, text, extra) -> reply. Senders are fake handles like '+10000000001'. */

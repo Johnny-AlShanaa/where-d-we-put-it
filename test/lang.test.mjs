@@ -107,7 +107,11 @@ test('resolveLang uses the language part of a regional code', () => {
 const OTHER_ARGS = {
   forgetAsk: [3],
   joinOwnerAsk: ['***14', '4821'],
-  joinOwnerJoined: ['***14'],
+  joinOwnerJoined: ['***14', 'Tom'],
+  eraseNotAllowed: ['Tom'],
+  deleteNotAllowed: ['Tom'],
+  deleteNotAllowedRest: ['Tom'],
+  erasedByMember: ['***14', 'Tom'],
   joinWrongCode: [2],
   dashboardLink: ['https://example.com/home#t=abc'],
   dashboardLinkRelative: ['/home#t=abc'],

@@ -6,8 +6,9 @@
 //                    third wrong one locks the request ("locked", no new request for an hour).
 //   late         ->  "expired". The owner can also approve or deny from the dashboard ("approved", "denied").
 //
-// Limits: 5 wrong home codes per sender per hour (then the code is not even looked up), 3 owner
-// notifications per home per hour, one open request per sender and home.
+// Limits: 5 wrong home codes per sender per hour (then the code is not even looked up), 3 new requests per
+// requester per hour (whatever home they ask), 10 owner notifications per home per hour (so one person cannot
+// use up what the others need), one open request per sender and home.
 // Every function takes the database first, is synchronous and never logs. Only the keyed hash of the
 // 4-digit code is stored.
 import crypto from 'node:crypto';
@@ -21,7 +22,8 @@ export const JOIN_TTL_MS = 15 * 60 * 1000;
 export const MAX_PIN_ATTEMPTS = 3;
 export const LOCK_MS = HOUR_MS;
 export const MAX_BAD_CODES_PER_HOUR = 5;
-export const MAX_OWNER_NOTICES_PER_HOUR = 3;
+export const MAX_REQUESTS_PER_SENDER_PER_HOUR = 3;
+export const MAX_OWNER_NOTICES_PER_HOUR = 10;
 /** After a request ran out, a 4-digit message from that sender still gets the "expired" answer for this long. */
 export const EXPIRED_ANSWER_MS = HOUR_MS;
 /** The dashboard lists requests created within this time, and older rows are deleted. */
@@ -59,8 +61,10 @@ export function insertRequest(db, { id = crypto.randomUUID(), homeId, senderHash
  * @param {{member: {id: string}, code: string, hint?: string, chatId?: string | null, now?: number}} opts
  * @returns {{status: 'throttled'} | {status: 'not_found'} | {status: 'already', home: object} |
  *   {status: 'cooldown', reason: 'locked' | 'denied', home: object} | {status: 'pending', home: object} |
- *   {status: 'owner_unreachable', home: object} | {status: 'owner_busy', home: object} |
- *   {status: 'created', home: object, owner: object, request: object, pin: string}}
+ *   {status: 'owner_unreachable', home: object} | {status: 'requester_busy', home: object} |
+ *   {status: 'owner_busy', home: object} |
+ *   {status: 'created', home: object, owner: object, requester: object, request: object, pin: string}}
+ *   `requester` is the member who asked (the owner's notice names them when they have a name).
  *   `pin` (the plain 4 digits) is only ever in this return value, for the message to the owner.
  */
 export function requestJoin(db, { member, code, hint = '', chatId = null, now = Date.now() }) {
@@ -100,6 +104,10 @@ export function requestJoin(db, { member, code, hint = '', chatId = null, now = 
     const owner = getOwner(db, home.id);
     if (!owner?.chat_id) return { status: 'owner_unreachable', home };
 
+    // A person who keeps asking is stopped first, by their own count; the higher count of the home only matters
+    // when many different people ask, and never because of one.
+    const own = db.prepare('SELECT COUNT(*) AS n FROM join_requests WHERE sender_hash = ? AND created_at > ?').get(current.sender_hash, hourAgo).n;
+    if (own >= MAX_REQUESTS_PER_SENDER_PER_HOUR) return { status: 'requester_busy', home };
     const notices = db.prepare('SELECT COUNT(*) AS n FROM join_requests WHERE home_id = ? AND created_at > ?').get(home.id, hourAgo).n;
     if (notices >= MAX_OWNER_NOTICES_PER_HOUR) return { status: 'owner_busy', home };
 
@@ -109,7 +117,7 @@ export function requestJoin(db, { member, code, hint = '', chatId = null, now = 
 
     const pin = newPin();
     const id = insertRequest(db, { homeId: home.id, senderHash: current.sender_hash, chatId, hint, pin, createdAt: now });
-    return { status: 'created', home, owner, request: db.prepare('SELECT * FROM join_requests WHERE id = ?').get(id), pin };
+    return { status: 'created', home, owner, requester: current, request: db.prepare('SELECT * FROM join_requests WHERE id = ?').get(id), pin };
   });
 }
 
@@ -123,13 +131,13 @@ function completeApproval(db, request, now) {
   }
   const moved = moveMemberToHome(db, requester, home, { now });
   db.prepare(`UPDATE join_requests SET status = 'approved', resolved_at = ? WHERE id = ?`).run(now, request.id);
-  return { ok: true, member: moved.member, home, owner: getOwner(db, home.id), hint: request.hint, already: moved.already };
+  return { ok: true, member: moved.member, home, owner: getOwner(db, home.id), hint: request.hint, name: moved.member?.display_name ?? null, already: moved.already };
 }
 
 /**
  * The second step: a message that is 4 digits (or `JOIN 1234`). Only a sender with a relevant request
  * is affected; for everyone else this returns null and the message goes the normal way.
- * @returns {null | {status: 'joined', member: object, home: object, owner: object | null, hint: string} |
+ * @returns {null | {status: 'joined', member: object, home: object, owner: object | null, hint: string, name: string | null} |
  *   {status: 'wrong', left: number} | {status: 'locked'} | {status: 'expired'}}
  */
 export function verifyJoinPin(db, { member, pin, now = Date.now() }) {
@@ -146,7 +154,7 @@ export function verifyJoinPin(db, { member, pin, now = Date.now() }) {
       }
       if (sameHash(pinHash(db, request.id, pin), request.code_hash)) {
         const done = completeApproval(db, request, now);
-        return done.ok ? { status: 'joined', member: done.member, home: done.home, owner: done.owner, hint: done.hint } : { status: 'expired' };
+        return done.ok ? { status: 'joined', member: done.member, home: done.home, owner: done.owner, hint: done.hint, name: done.name } : { status: 'expired' };
       }
       const attempts = request.attempts + 1;
       if (attempts >= MAX_PIN_ATTEMPTS) {
@@ -160,6 +168,13 @@ export function verifyJoinPin(db, { member, pin, now = Date.now() }) {
     if (request.status === 'expired' && request.expires_at <= now && now - request.expires_at <= EXPIRED_ANSWER_MS) return { status: 'expired' };
     return null;
   });
+}
+
+/** True while this member has a join request that waits for its code and has not run out. */
+export function hasOpenJoinRequest(db, member, now = Date.now()) {
+  const current = getMember(db, typeof member === 'string' ? member : member.id);
+  if (!current) return false;
+  return Boolean(db.prepare(`SELECT 1 FROM join_requests WHERE sender_hash = ? AND status = 'pending' AND expires_at > ?`).get(current.sender_hash, now));
 }
 
 // ---- the owner's side (dashboard) ----
@@ -180,7 +195,7 @@ function ownRequest(db, homeId, requestId) {
 /**
  * The owner approves a request from the dashboard: the requester joins now.
  * @returns {{ok: false, reason: 'not_found'} | {ok: false, reason: 'not_pending', status: string} |
- *   {ok: true, request: object, member: object, home: object, owner: object | null, hint: string}}
+ *   {ok: true, request: object, member: object, home: object, owner: object | null, hint: string, name: string | null}}
  */
 export function approveJoinRequest(db, { homeId, requestId, now = Date.now() }) {
   return transaction(db, () => {
@@ -190,7 +205,7 @@ export function approveJoinRequest(db, { homeId, requestId, now = Date.now() }) 
     if (status !== 'pending') return { ok: false, reason: 'not_pending', status };
     const done = completeApproval(db, request, now);
     if (!done.ok) return { ok: false, reason: 'not_pending', status: 'expired' };
-    return { ok: true, request: publicRequest({ ...request, status: 'approved' }, now), member: done.member, home: done.home, owner: done.owner, hint: done.hint };
+    return { ok: true, request: publicRequest({ ...request, status: 'approved' }, now), member: done.member, home: done.home, owner: done.owner, hint: done.hint, name: done.name };
   });
 }
 

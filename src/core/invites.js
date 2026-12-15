@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { getSecret, transaction } from '../store.js';
 import { SUPPORTED_LANGS } from '../lang.js';
-import { getHome } from './homes.js';
+import { getHome, nextMemberNumber } from './homes.js';
 import { seal } from './crypto.js';
 
 export { SUPPORTED_LANGS };
@@ -71,7 +71,7 @@ const cleanName = (name) => {
  *          hash?: (sender: string) => string}} opts  hash defaults to the server's sender hash
  * @returns {{ok: true, id: number} | {ok: false, reason: 'invalid_contact' | 'invalid_lang' | 'unknown_home' | 'already_member'}}
  */
-export function addInvite(db, { homeId, contact, lang, name = null, now = Date.now(), hash } = {}) {
+export function addInvite(db, { homeId, contact, lang, name = null, canDelete = true, canErase = false, now = Date.now(), hash } = {}) {
   const normalized = normalizeContact(contact);
   if (!normalized) return { ok: false, reason: 'invalid_contact' };
   if (!SUPPORTED_LANGS.includes(lang)) return { ok: false, reason: 'invalid_lang' };
@@ -83,8 +83,8 @@ export function addInvite(db, { homeId, contact, lang, name = null, now = Date.n
     }
     db.prepare('DELETE FROM invites WHERE sender_hash = ?').run(senderHash);
     const result = db
-      .prepare('INSERT INTO invites (home_id, sender_hash, lang, name, hint, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(homeId, senderHash, lang, seal(db, 'invites.name', cleanName(name)), seal(db, 'invites.hint', contactHint(normalized)), now);
+      .prepare('INSERT INTO invites (home_id, sender_hash, lang, name, hint, created_at, can_delete, can_erase) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(homeId, senderHash, lang, seal(db, 'invites.name', cleanName(name)), seal(db, 'invites.hint', contactHint(normalized)), now, canDelete === false ? 0 : 1, canErase === true ? 1 : 0);
     return { ok: true, id: Number(result.lastInsertRowid) };
   });
 }
@@ -92,7 +92,7 @@ export function addInvite(db, { homeId, contact, lang, name = null, now = Date.n
 /** The open invites of a home, oldest first. The hash is never part of the rows. */
 export function listInvites(db, homeId) {
   return db
-    .prepare('SELECT id, lang, name, hint, created_at FROM invites WHERE home_id = ? ORDER BY id')
+    .prepare('SELECT id, lang, name, hint, created_at, can_delete, can_erase FROM invites WHERE home_id = ? ORDER BY id')
     .all(homeId)
     .map((row) => ({ ...row }));
 }
@@ -119,8 +119,8 @@ export function claimInvite(db, senderHash, { chatId = null, lang = null, now = 
     if (!home) return null;
     const memberId = crypto.randomUUID();
     db.prepare(
-      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at)
-       VALUES (?, ?, ?, ?, ?, 'member', ?, ?, ?, ?)`,
+      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at, number, can_delete, can_erase)
+       VALUES (?, ?, ?, ?, ?, 'member', ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       memberId,
       home.id,
@@ -131,6 +131,9 @@ export function claimInvite(db, senderHash, { chatId = null, lang = null, now = 
       invite.lang,
       seal(db, 'members.hint', invite.hint || null),
       now,
+      nextMemberNumber(db, home.id),
+      invite.can_delete === 0 ? 0 : 1, // what the owner chose when adding them (an invite from before the choice has the defaults)
+      invite.can_erase === 1 ? 1 : 0,
     );
     const member = { ...db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) };
     return { home, member, invite: { lang: invite.lang, name: invite.name } };

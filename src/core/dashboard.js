@@ -3,7 +3,7 @@
 // here, only hints. Tokens and sessions are stored hashed and are never logged.
 import { transaction } from '../store.js';
 import { baseLang, languageOptions, SUPPORTED_LANGS } from '../lang.js';
-import { getHome, getMember, listMembers, memberNames, setMemberPreferredLang } from './homes.js';
+import { canDelete, canErase, getHome, getMember, listMembers, memberNames, setMemberName, setMemberPreferredLang, setMemberRights } from './homes.js';
 import { addInvite, listInvites, removeInvite } from './invites.js';
 import { listJoinRequests } from './joins.js';
 import { CATALOG_LIMIT, deleteItem, undoGroup } from './items.js';
@@ -125,14 +125,18 @@ export function homeSnapshot(db, { homeId, memberId, now = Date.now(), hiddenLan
   const names = memberNames(db, homeId);
   const members = listMembers(db, homeId).map((m) => ({
     id: m.id,
-    display_name: names.get(m.id),
+    display_name: names.get(m.id), // what to show: the name, or "Member N"; two equal names carry the member's number
+    name: m.display_name ?? null, // the name itself, as it was given (null when there is none), for the edit field
+    number: m.number,
     hint: m.hint ?? null,
     role: m.role,
     lang: m.lang ?? null,
     preferred_lang: m.preferred_lang ?? null,
     joined_at: m.joined_at,
+    can_delete: canDelete(m), // what this person may do (the owner always may both); only the owner's session ever reads this
+    can_erase: canErase(m),
   }));
-  const invites = listInvites(db, homeId).map((i) => ({ id: i.id, hint: i.hint, name: i.name ?? null, lang: i.lang, created_at: i.created_at }));
+  const invites = listInvites(db, homeId).map(inviteView);
   const items = db
     .prepare(
       `SELECT i.id, i.name, i.place, i.description, i.added_by, i.updated_at, (p.id IS NOT NULL) AS has_photo
@@ -160,6 +164,17 @@ export function homeSnapshot(db, { homeId, memberId, now = Date.now(), hiddenLan
   };
 }
 
+/** An invite as the dashboard shows it. */
+const inviteView = (i) => ({
+  id: i.id,
+  hint: i.hint,
+  name: i.name ?? null,
+  lang: i.lang,
+  created_at: i.created_at,
+  can_delete: i.can_delete !== 0,
+  can_erase: i.can_erase === 1,
+});
+
 // ---- the owner's changes ----
 
 /**
@@ -167,13 +182,13 @@ export function homeSnapshot(db, { homeId, memberId, now = Date.now(), hiddenLan
  * too_many_invites.
  * @returns {{ok: true, invite: object} | {ok: false, reason: string}}
  */
-export function addHomeInvite(db, { homeId, contact, lang, name = null, now = Date.now(), hash }) {
+export function addHomeInvite(db, { homeId, contact, lang, name = null, canDelete: del = true, canErase: erase = false, now = Date.now(), hash }) {
   if (!SUPPORTED_LANGS.includes(lang)) return { ok: false, reason: 'invalid_lang' };
   if (listInvites(db, homeId).length >= MAX_INVITES_PER_HOME) return { ok: false, reason: 'too_many_invites' };
-  const added = addInvite(db, { homeId, contact, lang, name, now, hash });
+  const added = addInvite(db, { homeId, contact, lang, name, canDelete: del, canErase: erase, now, hash });
   if (!added.ok) return added;
   const row = listInvites(db, homeId).find((i) => i.id === added.id);
-  return { ok: true, invite: { id: row.id, hint: row.hint, name: row.name ?? null, lang: row.lang, created_at: row.created_at } };
+  return { ok: true, invite: inviteView(row) };
 }
 
 export { removeInvite };
@@ -183,6 +198,28 @@ export function setHomeMemberLang(db, { homeId, memberId, lang }) {
   const row = db.prepare('SELECT id FROM members WHERE id = ? AND home_id = ?').get(memberId, homeId);
   if (!row) return { ok: false, reason: 'not_found' };
   return setMemberPreferredLang(db, memberId, lang);
+}
+
+/**
+ * Set what a member of this home may do: `canDelete` (remove single things) and/or `canErase` (erase the whole
+ * home). Reasons: `not_found`, `cannot_change_owner` (the owner always has both).
+ */
+export function setHomeMemberRights(db, { homeId, memberId, canDelete: del, canErase: erase }) {
+  const row = db.prepare('SELECT id FROM members WHERE id = ? AND home_id = ?').get(memberId, homeId);
+  if (!row) return { ok: false, reason: 'not_found' };
+  const done = setMemberRights(db, memberId, { canDelete: del, canErase: erase });
+  return done.ok ? { ok: true } : { ok: false, reason: done.reason === 'cannot_change_owner' ? 'cannot_change_owner' : 'not_found' };
+}
+
+/**
+ * Set (or clear, with null) the name of a member of this home. The same rules as a name given in chat (one line, at
+ * most 40 characters, not a number): reasons `invalid_name`, `not_found`.
+ */
+export function setHomeMemberName(db, { homeId, memberId, name }) {
+  const row = db.prepare('SELECT id FROM members WHERE id = ? AND home_id = ?').get(memberId, homeId);
+  if (!row) return { ok: false, reason: 'not_found' };
+  const done = setMemberName(db, memberId, name);
+  return done.ok ? { ok: true } : { ok: false, reason: done.reason === 'invalid_name' ? 'invalid_name' : 'not_found' };
 }
 
 /**

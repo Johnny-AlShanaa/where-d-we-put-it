@@ -121,7 +121,9 @@ test('collectHomeList: at most MAX_PHOTOS photos are sent, the rest are counted'
 test('buildListHtml: everything a member typed is escaped, nothing can add a tag, a script or an address', async (t) => {
   const w = await world(t);
   const evil = '<script>alert(1)</script>';
-  setMemberName(w.db, w.a.member.id, '<b>Eve</b> & "Co"');
+  // A name with a tag in it is refused on the way in (src/core/names.js); what stays is escaped like everything else.
+  assert.deepEqual(setMemberName(w.db, w.a.member.id, '<b>Eve</b>'), { ok: false, reason: 'invalid_name' });
+  setMemberName(w.db, w.a.member.id, "Eve & O'Co");
   w.db.prepare('UPDATE homes SET name = ? WHERE id = ?').run(`Mi'ller <u>home</u>`, w.a.home.id);
   w.add(w.a.home, w.a.member, 'Garage & <i>shelf</i>', [{ name: evil, description: '"><img src=x onerror=alert(1)>' }, { name: 'Tom & Jerry\'s </li></ul><h1>x</h1>' }]);
   const list = await collectHomeList(w.db, w.a.home.id, { dataDir: w.dataDir });
@@ -134,7 +136,7 @@ test('buildListHtml: everything a member typed is escaped, nothing can add a tag
   assert.ok(html.includes('&quot;&gt;&lt;img src=x onerror=alert(1)&gt;'));
   assert.ok(html.includes('Garage &amp; &lt;i&gt;shelf&lt;/i&gt;'));
   assert.ok(html.includes('Tom &amp; Jerry&#39;s &lt;/li&gt;&lt;/ul&gt;&lt;h1&gt;x&lt;/h1&gt;'));
-  assert.ok(html.includes('&lt;b&gt;Eve&lt;/b&gt; &amp; &quot;Co&quot;'), 'the member name is escaped');
+  assert.ok(html.includes('Eve &amp; O&#39;Co'), 'the member name is escaped');
   assert.ok(html.includes('Mi&#39;ller &lt;u&gt;home&lt;/u&gt;'), 'the home name is escaped');
   assert.doesNotMatch(html, /<h1>x<\/h1>/);
   assert.doesNotMatch(html, /https?:\/\/|javascript:/i, 'no address of any kind');

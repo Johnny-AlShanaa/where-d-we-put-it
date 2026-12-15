@@ -3,7 +3,8 @@
 import crypto from 'node:crypto';
 import { transaction } from '../store.js';
 import { seal } from './crypto.js';
-import { SUPPORTED_LANGS } from '../lang.js';
+import { resolveLang, SUPPORTED_LANGS } from '../lang.js';
+import { cleanPersonName } from './names.js';
 
 /** About 100 short, easy English words for invite codes (WORD-NN). */
 export const INVITE_WORDS = [
@@ -58,35 +59,120 @@ export function findHomeByCode(db, code) {
   return plain(db.prepare('SELECT * FROM homes WHERE invite_code = ?').get(normalizeCode(code)));
 }
 
-/** Members of a home in the order they joined. */
+/**
+ * Members of a home in the order they joined. `number` is the member's number in the home: given when they joined and
+ * never changed, so "Member 3" stays Member 3 when somebody else is removed. (A row stored without one, which only a
+ * hand written insert does, is numbered after the others in join order, here and not in the database.)
+ */
 export function listMembers(db, homeId) {
-  return db
+  const rows = db
     .prepare('SELECT * FROM members WHERE home_id = ? ORDER BY joined_at, rowid')
     .all(homeId)
     .map(plain);
+  let next = Math.max(0, ...rows.map((r) => r.number ?? 0)) + 1;
+  for (const r of rows) if (r.number == null) r.number = next++;
+  return rows;
+}
+
+/** The number a member joining this home gets: above every number given so far (a removed member's number is not reused unless it was the highest). */
+export function nextMemberNumber(db, homeId) {
+  return db.prepare('SELECT max(COALESCE(MAX(number), 0), COUNT(*)) + 1 AS n FROM members WHERE home_id = ?').get(homeId).n;
 }
 
 /**
- * A name for a member: the display name if there is one, else "Member N" (N = join order in the home).
- * Linq gives us no real names, so this is what the brain sees in `added_by_name`.
+ * What every member of a home is called, id -> label. The display name when there is one, else "Member N" (N =
+ * the member's own number). Two members with the same name (letter case ignored) get their number added,
+ * "Tom (#2)" and "Tom (#4)", so a list never shows two people alike; the word "Someone" is kept for a removed member.
+ */
+function labelsOf(rows) {
+  const base = (m) => m.display_name || `Member ${m.number}`;
+  const counts = new Map();
+  for (const m of rows) counts.set(base(m).toLowerCase(), (counts.get(base(m).toLowerCase()) ?? 0) + 1);
+  const used = new Set();
+  const labels = new Map();
+  for (const m of rows) {
+    const key = base(m).toLowerCase();
+    let label = counts.get(key) > 1 || key === 'someone' ? `${base(m)} (#${m.number})` : base(m);
+    while (used.has(label.toLowerCase())) label += '+';
+    used.add(label.toLowerCase());
+    labels.set(m.id, label);
+  }
+  return labels;
+}
+
+/**
+ * A name for a member: the display name if there is one, else "Member N". Linq gives us no real names, so this is
+ * what the brain sees in `added_by_name`, and what the dashboard and the PDF show.
  */
 export function memberName(db, member) {
   const row = typeof member === 'string' ? getMember(db, member) : member;
   if (!row) return 'Someone';
-  if (row.display_name) return row.display_name;
-  const rank = listMembers(db, row.home_id).findIndex((m) => m.id === row.id);
-  return rank >= 0 ? `Member ${rank + 1}` : 'Someone';
+  return labelsOf(listMembers(db, row.home_id)).get(row.id) ?? 'Someone';
 }
 
-/** id -> name for every member of a home. */
+/** id -> name for every member of a home (see labelsOf: the names of two members are never equal). */
 export function memberNames(db, homeId) {
-  const names = new Map();
-  listMembers(db, homeId).forEach((m, i) => names.set(m.id, m.display_name || `Member ${i + 1}`));
-  return names;
+  return labelsOf(listMembers(db, homeId));
 }
 
+/**
+ * Set (or clear, with null) the name a member goes by. The name is checked here too (cleanPersonName), and sealed
+ * like every personal text. A name that fails the check changes nothing.
+ * @returns {{ok: true, name: string | null} | {ok: false, reason: 'invalid_name' | 'unknown_member'}}
+ */
 export function setMemberName(db, memberId, name) {
-  db.prepare('UPDATE members SET display_name = ? WHERE id = ?').run(seal(db, 'members.display_name', name || null), memberId);
+  const clean = name === null || name === undefined ? null : cleanPersonName(name);
+  if (name !== null && name !== undefined && !clean) return { ok: false, reason: 'invalid_name' };
+  const done = db.prepare('UPDATE members SET display_name = ? WHERE id = ?').run(seal(db, 'members.display_name', clean), memberId);
+  return done.changes === 1 ? { ok: true, name: clean } : { ok: false, reason: 'unknown_member' };
+}
+
+// ---- what a member may do ----
+
+/** True when the member may remove single things in chat: the owner always, others while can_delete is on (the default). */
+export const canDelete = (member) => member?.role === 'owner' || (member?.can_delete ?? 1) !== 0;
+
+/** True when the member may erase the whole home: the owner always, others only when the owner switched can_erase on. */
+export const canErase = (member) => member?.role === 'owner' || member?.can_erase === 1;
+
+/**
+ * Set what a member may do. Only the given keys change. The owner's rights cannot be changed (they always have both).
+ * @param {{canDelete?: boolean, canErase?: boolean}} rights
+ * @returns {{ok: true} | {ok: false, reason: 'unknown_member' | 'cannot_change_owner'}}
+ */
+export function setMemberRights(db, memberId, { canDelete: del, canErase: erase } = {}) {
+  const row = getMember(db, memberId);
+  if (!row) return { ok: false, reason: 'unknown_member' };
+  if (row.role === 'owner') return { ok: false, reason: 'cannot_change_owner' };
+  if (typeof del === 'boolean') db.prepare('UPDATE members SET can_delete = ? WHERE id = ?').run(del ? 1 : 0, memberId);
+  if (typeof erase === 'boolean') db.prepare('UPDATE members SET can_erase = ? WHERE id = ?').run(erase ? 1 : 0, memberId);
+  return { ok: true };
+}
+
+// ---- asking a member for their name (once) ----
+// members.name_ask: NULL = never asked, a time (ms) = asked then, 0 = over. The question stays open for 30 minutes and
+// for one message: whatever the member writes next ends it, so it is never asked twice.
+
+export const NAME_ASK_TTL_MS = 30 * 60 * 1000;
+
+/** True while the bot is waiting for this member's name (asked less than 30 minutes ago, not answered, not ended). */
+export const nameQuestionOpen = (member, now = Date.now()) => !member.display_name && member.name_ask > 0 && now - member.name_ask <= NAME_ASK_TTL_MS;
+
+/** True for a member without a name who has never been asked. */
+export const canAskName = (member) => !member.display_name && (member.name_ask ?? null) === null;
+
+export function markNameAsked(db, memberId, now = Date.now()) {
+  db.prepare('UPDATE members SET name_ask = ? WHERE id = ?').run(Math.max(1, now), memberId);
+}
+
+/** The question is over (answered or not): it is not asked again. */
+export function closeNameQuestion(db, memberId) {
+  db.prepare('UPDATE members SET name_ask = 0 WHERE id = ? AND name_ask > 0').run(memberId);
+}
+
+/** The language of a home: the owner's (the default the owner set, else the one they last wrote in, else English). */
+export function homeLang(db, homeId) {
+  return resolveLang('', getOwner(db, homeId));
 }
 
 export function setMemberLang(db, memberId, lang) {
@@ -131,8 +217,8 @@ export function createHomeFor(db, { senderHash, chatId = null, lang = null, hint
       now,
     );
     db.prepare(
-      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, hint, joined_at)
-       VALUES (?, ?, ?, ?, NULL, 'owner', ?, ?, ?)`,
+      `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, hint, joined_at, number)
+       VALUES (?, ?, ?, ?, NULL, 'owner', ?, ?, ?, 1)`,
     ).run(memberId, homeId, senderHash, seal(db, 'members.chat_id', chatId || null), lang, seal(db, 'members.hint', hint || null), now);
     return { home: getHome(db, homeId), member: getMember(db, memberId) };
   });
@@ -215,9 +301,11 @@ export function moveMemberToHome(db, member, target, { now = Date.now() } = {}) 
     // Dashboard access belonged to the old home.
     db.prepare('DELETE FROM dashboard_tokens WHERE member_id = ?').run(current.id);
     db.prepare('DELETE FROM dashboard_sessions WHERE member_id = ?').run(current.id);
-    db.prepare(`UPDATE members SET home_id = ?, role = 'member', joined_at = ? WHERE id = ?`).run(
+    // A new number in the new home: the old one belonged to the old home. The rights start over at the defaults too.
+    db.prepare(`UPDATE members SET home_id = ?, role = 'member', joined_at = ?, number = ?, can_delete = 1, can_erase = 0 WHERE id = ?`).run(
       target.id,
       now,
+      nextMemberNumber(db, target.id),
       current.id,
     );
 

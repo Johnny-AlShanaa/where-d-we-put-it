@@ -34,7 +34,9 @@ There is no way to log in with a password, and no way to extend a session: the o
 | 400 | `invalid_lang` | language code not supported, or `preferred_lang` missing or not a string or null |
 | 400 | `already_member` | the invite contact already is a member of a home |
 | 400 | `too_many_invites` | the home already has 50 open invites |
-| 400 | `invalid_body` | a field has the wrong type (for example `name`) |
+| 400 | `invalid_body` | a field has the wrong type (for example `name`, or a right that is not `true` or `false`) |
+| 400 | `invalid_name` | `display_name` of a member is not a usable name (more than 40 characters, a number, an address, two lines, markup) |
+| 400 | `cannot_change_owner` | `PATCH` of `can_delete` or `can_erase` on the owner (the owner always has both) |
 | 400 | `cannot_remove_owner` | `DELETE` of the owner member |
 | 400 | `invalid_session` | demo only: no valid session id |
 | 401 | `invalid_token` | the magic link token is unknown, used, expired or malformed (all the same answer) |
@@ -126,13 +128,13 @@ Needs the session cookie. Answer `200`, exactly these top-level keys:
     { "code": "ar", "label": "Arabic" }
   ],
   "members": [
-    { "id": "5f0c...", "display_name": "Member 1", "hint": "***01", "role": "owner",
-      "lang": "en", "preferred_lang": null, "joined_at": 1800000000000 },
-    { "id": "9a41...", "display_name": "Anna", "hint": "***42", "role": "member",
-      "lang": "de", "preferred_lang": "de", "joined_at": 1800000100000 }
+    { "id": "5f0c...", "display_name": "Member 1", "name": null, "number": 1, "hint": "***01", "role": "owner",
+      "lang": "en", "preferred_lang": null, "joined_at": 1800000000000, "can_delete": true, "can_erase": true },
+    { "id": "9a41...", "display_name": "Anna", "name": "Anna", "number": 2, "hint": "***42", "role": "member",
+      "lang": "de", "preferred_lang": "de", "joined_at": 1800000100000, "can_delete": true, "can_erase": false }
   ],
   "invites": [
-    { "id": 3, "hint": "***07", "name": "Grandpa", "lang": "es", "created_at": 1800000200000 }
+    { "id": 3, "hint": "***07", "name": "Grandpa", "lang": "es", "created_at": 1800000200000, "can_delete": true, "can_erase": false }
   ],
   "requests": [
     { "id": "c3d2...", "hint": "***31", "created_at": 1800000300000, "expires_at": 1800001200000, "status": "pending" }
@@ -149,8 +151,8 @@ Field notes:
 
 - `home.name` is `null` today. `home.invite_code` is the code people text as `JOIN <code>`; show it with a copy button. Never show it as a login.
 - `me` is the owner using the page (`role` is always `"owner"` for a valid session).
-- `members`: oldest first, the owner first. `display_name` is always a non-empty string (a real name from an invite, else `Member N`). `hint` is a short mask of the contact, or `null` for a member who has not written since the hint existed. `lang` is the last detected language (can be a regional code such as `de-DE`, or `null`), `preferred_lang` is the default the owner set (a code, or `null` for "none").
-- `invites`: open invites, oldest first. `name` can be `null`. `lang` is the default language of that person.
+- `members`: oldest first, the owner first. `display_name` is always a non-empty string, the label to show: the member's name (given by them in chat, by an invite, or by the owner here), else `Member N`; two members with the same name get their number added (`Tom (#2)`) so the list never shows two people alike. `name` is the name itself as it was given, or `null` when there is none: use it to fill the edit field. `number` is the member's number in the home, given when they joined and never changed (`Member 3` stays 3 when somebody else is removed). `can_delete` (may remove single things in chat) and `can_erase` (may erase the whole home) are what the owner allowed; the owner always has both (`true`, and they cannot be changed). These two are only in this owner-only answer. `hint` is a short mask of the contact, or `null` for a member who has not written since the hint existed. `lang` is the last detected language (can be a regional code such as `de-DE`, or `null`), `preferred_lang` is the default the owner set (a code, or `null` for "none").
+- `invites`: open invites, oldest first. `name` can be `null`. `lang` is the default language of that person. `can_delete` and `can_erase` are what that person will be allowed once they write (copied to the member then).
 - `requests`: join requests created in the last 24 hours, newest first. `status` is one of `pending`, `approved`, `expired`, `locked`, `denied`. A request past its `expires_at` is already `expired` here, even before anyone touched it. The 4-digit code is never sent. Only `pending` rows can be approved or denied.
 - `items`: newest change first, at most 500, deleted ones excluded. `has_photo` tells whether `GET /api/home/photos/<item id>` has an image. `saved_by` is a member's `display_name`, or `"Someone"` when that member was removed.
 - `export_ready`: `true` when this server can make the home list PDF (it has a Luxor key). When `false`, hide the export button.
@@ -168,15 +170,15 @@ Add a contact so that their first message puts them into the home by itself, wit
 { "contact": "+49 151 2345 6789", "lang": "de", "name": "Oma" }
 ```
 
-`contact` is a phone number (any common formatting) or an e-mail. `lang` must be a supported code (any of the five, whatever `languages` lists). `name` is optional (up to 60 characters; it becomes the person's display name).
+`contact` is a phone number (any common formatting) or an e-mail. `lang` must be a supported code (any of the five, whatever `languages` lists). `name` is optional (up to 60 characters; it becomes the person's display name). `can_delete` and `can_erase` are optional booleans: what the person may do once they are in (defaults `true` and `false`; an invite made before they existed has the defaults).
 
 Answer `201`:
 
 ```json
-{ "ok": true, "invite": { "id": 4, "hint": "***89", "name": "Oma", "lang": "de", "created_at": 1800000500000 } }
+{ "ok": true, "invite": { "id": 4, "hint": "***89", "name": "Oma", "lang": "de", "created_at": 1800000500000, "can_delete": true, "can_erase": false } }
 ```
 
-Errors (all `400`): `invalid_contact`, `invalid_lang`, `already_member`, `too_many_invites`, `invalid_body`. The contact itself is never returned or stored, only its hint.
+Errors (all `400`): `invalid_contact`, `invalid_lang`, `already_member`, `too_many_invites`, `invalid_body` (also for a right that is not a boolean). The contact itself is never returned or stored, only its hint.
 
 ### DELETE /api/home/invites/:id
 
@@ -184,7 +186,7 @@ Errors (all `400`): `invalid_contact`, `invalid_lang`, `already_member`, `too_ma
 
 ### POST /api/home/requests/:id/approve
 
-Body `{}`. The requester joins the home now (their own empty home, if they had one, is deleted). The server also sends two texts: the requester gets the "you're in" text, the owner gets "(hint) joined your home." Both in the person's own language.
+Body `{}`. The requester joins the home now (their own empty home, if they had one, is deleted). The server also sends two texts: the requester gets the "you're in" text, the owner gets "(name or hint) joined your home." with a short note that what the person may delete or erase can be changed in the dashboard. Both in the person's own language; the person's welcome also asks for their name once, when they have none.
 
 ```json
 {
@@ -212,13 +214,17 @@ Same errors as approve.
 
 ### PATCH /api/home/members/:id
 
-Set the language the bot answers a member in when their message has no clear language.
+Change one or more settings of a member. At least one key must be present, and everything is checked before anything is written (a bad value changes nothing).
 
 ```json
-{ "preferred_lang": "es" }
+{ "preferred_lang": "es", "display_name": "Anna", "can_delete": true, "can_erase": false }
 ```
 
-`null` clears it. The key must be present. Answer `200 {"ok": true, "member": { ...the member object of GET /api/home... }}`. Errors: `400 invalid_lang`, `404 not_found`.
+- `preferred_lang`: the language the bot answers the member in when their message has no clear language; `null` clears it.
+- `display_name`: the member's name, set or corrected by the owner. The same rules as a name given in chat: one line, 1 to 40 characters, with a letter, not a number or an address; spaces and quotes around it are removed. `null` or an empty text clears it (the member is `Member N` again). A bad one is `400 invalid_name`.
+- `can_delete`, `can_erase`: booleans. `can_delete` lets the member remove single things in chat (on by default; undo of their own save always works). `can_erase` lets them erase the whole home ("forget everything", then YES): off by default, and the UI should say in one clear sentence what turning it on means. Both are read from the database at the moment of the action, so a change counts at once, also for an erase question that is already open. On the owner they are `400 cannot_change_owner`. Anything that is not a boolean is `400 invalid_body`. When somebody who is not the owner erases the home, the owner gets a message with that person's name.
+
+Answer `200 {"ok": true, "member": { ...the member object of GET /api/home... }}`. Errors: `400 invalid_lang` (also when none of the keys is present), `400 invalid_name`, `400 invalid_body`, `400 cannot_change_owner`, `404 not_found`.
 
 ### DELETE /api/home/members/:id
 

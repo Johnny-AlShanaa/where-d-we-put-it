@@ -159,6 +159,17 @@ input::placeholder { color: var(--ink-soft); opacity: 1; }
 .sel select { padding-right: 40px; text-overflow: ellipsis; }
 .sel::after { content: ""; position: absolute; right: 17px; top: 50%; width: 8px; height: 8px; margin-top: -7px; border: solid var(--ink-soft); border-width: 0 2px 2px 0; transform: rotate(45deg); pointer-events: none; }
 .sel-line { display: flex; align-items: center; gap: 10px; }
+.grow { display: block; flex: 1; min-width: 0; }
+.switch { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 6px 0; cursor: pointer; }
+.switch input { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 46px; height: 28px; margin: 2px 0 0; border: 1.5px solid var(--field-line); border-radius: 999px; background: var(--field); cursor: pointer; }
+.switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: var(--ink-soft); }
+.switch input:checked { background: var(--spruce); border-color: var(--spruce); }
+.switch input:checked::after { left: 21px; background: var(--surface); }
+.switch input:disabled { opacity: 0.5; cursor: default; }
+.sw-text { display: grid; gap: 2px; min-width: 0; font-size: 0.9375rem; line-height: 1.25rem; }
+.sw-text b { font-weight: 600; }
+.sw-text small { font-size: 0.8125rem; line-height: 1.125rem; color: var(--ink-soft); text-wrap: pretty; }
+.sw-text .note { white-space: normal; }
 .note { display: inline-flex; align-items: center; gap: 4px; font-size: 0.875rem; font-weight: 600; color: var(--spruce); white-space: nowrap; }
 .note.bad, .err { color: var(--danger); }
 .note:empty { display: none; }
@@ -370,6 +381,16 @@ dialog { color: var(--ink); }
               <p class="err" id="e-lang" role="alert"></p>
             </div>
           </div>
+          <div class="field" role="group" aria-label="What they may do">
+            <label class="switch" for="f-del">
+              <input id="f-del" type="checkbox" role="switch" checked>
+              <span class="sw-text"><b>Can delete things</b><small>They can remove single things. Undo brings a thing back.</small></span>
+            </label>
+            <label class="switch" for="f-erase">
+              <input id="f-erase" type="checkbox" role="switch">
+              <span class="sw-text"><b>Can erase the whole home</b><small>They can wipe everything saved here, for everybody, photos too. This cannot be undone.</small></span>
+            </label>
+          </div>
           <button type="submit" class="btn go" id="f-add">Add</button>
           <p class="err" id="e-form" role="alert"></p>
         </form>
@@ -512,6 +533,8 @@ dialog { color: var(--ink); }
     approve: (id) => call('POST', '/requests/' + enc(id) + '/approve'),
     deny: (id) => call('POST', '/requests/' + enc(id) + '/deny'),
     setLang: (id, lang) => call('PATCH', '/members/' + enc(id), { preferred_lang: lang }),
+    setName: (id, name) => call('PATCH', '/members/' + enc(id), { display_name: name }),
+    setRight: (id, key, on) => call('PATCH', '/members/' + enc(id), { [key]: on }),
     removeMember: (id) => call('DELETE', '/members/' + enc(id)),
     removeItem: (id) => call('DELETE', '/items/' + enc(id)),
     exportPdf: () => call('POST', '/export', {}, { file: true, timeout: 170000 }),
@@ -644,6 +667,8 @@ dialog { color: var(--ink); }
   const SAY = {
     cannot_remove_owner: 'The owner cannot be removed.',
     invalid_lang: 'That language cannot be used here.',
+    invalid_name: 'Use a real name: letters, up to 40 characters, no numbers or addresses.',
+    cannot_change_owner: 'The owner can always do everything.',
     invalid_session: 'This sample home could not be opened. Reload the page.',
   };
   /** What to show for a failed call. `retry` runs the same thing again; `onLoad` marks the big read. */
@@ -914,6 +939,16 @@ dialog { color: var(--ink); }
       const sel = h('select', { id: 'ml-' + n, data: { k: 'ml-' + m.id } }, h('option', { value: '' }, 'Match what they write'), langOptions(m.preferred_lang));
       sel.value = m.preferred_lang || '';
       sel.addEventListener('change', () => saveLang(m, sel, note));
+      const nameIn = h('input', { type: 'text', id: 'mn-' + n, maxlength: '40', dir: 'auto', autocomplete: 'off', placeholder: 'Not given yet', data: { k: 'mn-' + m.id } });
+      nameIn.value = m.name || '';
+      const nameNote = h('span', { class: 'note', role: 'status' });
+      const nameBtn = h('button', { type: 'button', class: 'btn small', data: { k: 'ms-' + m.id }, onclick: () => saveName(m, nameIn, nameNote, nameBtn) }, 'Save');
+      nameIn.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          saveName(m, nameIn, nameNote, nameBtn);
+        }
+      });
       return h('li', { class: 'row' },
         h('div', { class: 'row-top' },
           h('div', { class: 'who' },
@@ -921,9 +956,76 @@ dialog { color: var(--ink); }
             h('p', { class: 'meta' }, [m.hint, m.lang && 'last wrote in ' + langLabel(m.lang)].filter(Boolean).join(' · '))),
           !owner && !mine && h('button', { type: 'button', class: 'btn small bad', data: { k: 'rm-' + m.id }, onclick: () => removeMember(m) }, 'Remove')),
         h('div', { class: 'field' },
+          h('label', { for: 'mn-' + n }, 'Name'),
+          h('div', { class: 'sel-line' }, h('span', { class: 'grow' }, nameIn), nameBtn, nameNote)),
+        h('div', { class: 'field' },
           h('label', { for: 'ml-' + n }, 'Default language'),
-          h('div', { class: 'sel-line' }, h('span', { class: 'sel' }, sel), note)));
+          h('div', { class: 'sel-line' }, h('span', { class: 'sel' }, sel), note)),
+        !owner && h('div', { class: 'field', role: 'group', 'aria-label': 'What they may do' },
+          rightSwitch(m, 'can_delete', 'Can delete things', 'They can remove single things. Undo brings a thing back.', n),
+          rightSwitch(m, 'can_erase', 'Can erase the whole home', 'They can wipe everything saved here, for everybody, photos too. This cannot be undone.', n)));
     })));
+  }
+  /** The owner sets or corrects a name. Empty clears it; the server decides what a usable name is. */
+  async function saveName(m, input, note, btn) {
+    const want = input.value.trim();
+    if (want === (m.name || '')) return;
+    input.disabled = btn.disabled = true;
+    note.className = 'note';
+    note.replaceChildren(h('span', { class: 'spin' }), h('span', { class: 'sr' }, 'Saving'));
+    try {
+      await api.setName(m.id, want || null);
+      toast(want ? 'The name is saved: ' + want + '.' : 'The name was removed.', 'good');
+      await reread(); // other people's labels can change too (two equal names carry a number)
+    } catch (e) {
+      note.className = 'note bad';
+      note.replaceChildren(icon('alert'), e.status === 400 && e.code === 'invalid_name' ? 'Use a real name' : 'Not saved');
+      if (!(e.status === 400 && e.code === 'invalid_name')) fail(e, () => saveName(m, input, note, btn));
+      else toast(SAY.invalid_name, 'bad');
+    }
+    input.disabled = btn.disabled = false;
+  }
+  /** One of the two rights of a member, as a switch with one line saying what it means. */
+  function rightSwitch(m, key, title, line, n) {
+    const input = h('input', { type: 'checkbox', role: 'switch', id: key + '-' + n, data: { k: key + '-' + m.id } });
+    input.checked = Boolean(m[key]);
+    const note = h('span', { class: 'note', role: 'status' });
+    input.addEventListener('change', () => changeRight(m, key, input, note));
+    return h('label', { class: 'switch', for: key + '-' + n }, input, h('span', { class: 'sw-text' }, h('b', null, title), h('small', null, line), note));
+  }
+  async function changeRight(m, key, input, note) {
+    const want = input.checked;
+    if (key === 'can_erase' && want) {
+      input.checked = false; // stays off until the owner has said yes
+      return ask({
+        title: 'Let ' + m.display_name + ' erase everything?',
+        text: 'They will be able to erase everything saved in your home, for everybody, photos too, by texting "forget everything" and confirming. That cannot be undone. You can switch it off again at any time.',
+        ok: 'Allow',
+        danger: true,
+        panel: 'p-people',
+        go: () => api.setRight(m.id, key, true),
+        done: () => toast(m.display_name + ' can erase the whole home now.', 'good'),
+      });
+    }
+    input.disabled = true;
+    note.className = 'note';
+    note.replaceChildren(h('span', { class: 'spin' }), h('span', { class: 'sr' }, 'Saving'));
+    try {
+      const out = await api.setRight(m.id, key, want);
+      m[key] = out.member ? out.member[key] : want;
+      note.replaceChildren(icon('check'), 'Saved');
+      setTimeout(() => note.replaceChildren(), 2500);
+    } catch (e) {
+      note.className = 'note bad';
+      note.replaceChildren(icon('alert'), 'Not saved');
+      fail(e, () => {
+        if (!input.isConnected) return;
+        input.checked = want;
+        changeRight(m, key, input, note);
+      });
+    }
+    input.checked = Boolean(m[key]); // what the server holds: the new value, or the old one after a failure
+    input.disabled = false;
   }
   async function saveLang(m, sel, note) {
     const want = sel.value || null;
@@ -951,7 +1053,7 @@ dialog { color: var(--ink); }
   function removeMember(m) {
     ask({
       title: 'Remove this person?',
-      text: m.display_name + ' will need a new approval to come back. What they saved stays.',
+      text: m.display_name + (m.hint ? ' (' + m.hint + ')' : '') + ' will need a new approval to come back. What they saved stays.',
       ok: 'Remove',
       danger: true,
       panel: 'p-people',
@@ -967,7 +1069,7 @@ dialog { color: var(--ink); }
     box.replaceChildren(h('ul', { class: 'rows' }, list.map((i) => h('li', { class: 'row row-top' },
       h('div', { class: 'who' },
         h('p', { class: 'name' }, h('bdi', null, i.name || i.hint)),
-        h('p', { class: 'meta' }, [i.name && i.hint, langLabel(i.lang), 'added ' + ago(i.created_at)].filter(Boolean).join(' · '))),
+        h('p', { class: 'meta' }, [i.name && i.hint, langLabel(i.lang), i.can_delete === false && 'cannot delete things', i.can_erase === true && 'can erase the home', 'added ' + ago(i.created_at)].filter(Boolean).join(' · '))),
       h('button', { type: 'button', class: 'btn small bad', data: { k: 'iv-' + i.id }, onclick: () => ask({
         title: 'Delete this invite?',
         text: (i.name || i.hint) + ' will no longer join your home by themselves.',
@@ -1016,9 +1118,11 @@ dialog { color: var(--ink); }
     adding = true;
     busy(add, true);
     try {
-      const out = await api.addInvite({ contact, lang, name: name || undefined });
+      const out = await api.addInvite({ contact, lang, name: name || undefined, can_delete: $('f-del').checked, can_erase: $('f-erase').checked });
       const inv = out.invite || {};
       $('f-contact').value = $('f-name').value = ''; // the full number never stays on screen
+      $('f-del').checked = true; // the next person starts from the defaults again
+      $('f-erase').checked = false;
       toast('Added ' + (inv.name || inv.hint || 'them') + '. They join when they first text the bot.', 'good');
       await reread();
     } catch (e) {
@@ -1381,11 +1485,11 @@ dialog { color: var(--ink); }
       me: { member_id: id(1), role: 'owner' },
       languages: [{ code: 'en', label: 'English' }, { code: 'de', label: 'German' }, { code: 'es', label: 'Spanish' }, { code: 'fr', label: 'French' }],
       members: [
-        { id: id(1), display_name: 'Sara', hint: '***14', role: 'owner', lang: 'en', preferred_lang: null, joined_at: T - 90 * DAY },
-        { id: id(2), display_name: 'Tom', hint: '***32', role: 'member', lang: 'en', preferred_lang: null, joined_at: T - 88 * DAY },
-        { id: id(3), display_name: 'Oma Lotte', hint: '***88', role: 'member', lang: 'de', preferred_lang: 'de', joined_at: T - 40 * DAY },
+        { id: id(1), display_name: 'Sara', name: 'Sara', number: 1, hint: '***14', role: 'owner', lang: 'en', preferred_lang: null, joined_at: T - 90 * DAY, can_delete: true, can_erase: true },
+        { id: id(2), display_name: 'Tom', name: 'Tom', number: 2, hint: '***32', role: 'member', lang: 'en', preferred_lang: null, joined_at: T - 88 * DAY, can_delete: true, can_erase: false },
+        { id: id(3), display_name: 'Oma Lotte', name: 'Oma Lotte', number: 3, hint: '***88', role: 'member', lang: 'de', preferred_lang: 'de', joined_at: T - 40 * DAY, can_delete: false, can_erase: false },
       ].slice(0, bare ? 1 : 3),
-      invites: bare ? [] : [{ id: 7, hint: '***07', name: 'Abuela', lang: 'es', created_at: T - 2 * DAY }],
+      invites: bare ? [] : [{ id: 7, hint: '***07', name: 'Abuela', lang: 'es', created_at: T - 2 * DAY, can_delete: true, can_erase: false }],
       requests: bare ? [] : [
         { id: id(11), hint: '***31', created_at: T - 3 * MIN, expires_at: T + 12 * MIN, status: 'pending' },
         { id: id(12), hint: '***58', created_at: T - 50 * MIN, expires_at: T - 35 * MIN, status: 'expired' },
@@ -1427,7 +1531,8 @@ dialog { color: var(--ink); }
       if (state(r) !== 'pending') throw bad(409, 'not_pending', { status: state(r) });
       r.status = status;
       if (status === 'approved') {
-        db.members.push({ id: id(++seq), display_name: 'Member ' + (db.members.length + 1), hint: r.hint, role: 'member', lang: null, preferred_lang: null, joined_at: Date.now() });
+        const number = Math.max(0, ...db.members.map((m) => m.number)) + 1;
+        db.members.push({ id: id(++seq), display_name: 'Member ' + number, name: null, number, hint: r.hint, role: 'member', lang: null, preferred_lang: null, joined_at: Date.now(), can_delete: true, can_erase: false });
       }
       return { ok: true, request: { ...r }, notified: { requester: true, owner: true } };
     });
@@ -1441,7 +1546,7 @@ dialog { color: var(--ink); }
         copy.export_ready = true; // show the button in the offline preview, it answers with the 'mock' message
         return copy;
       }),
-      addInvite: ({ contact, lang, name }) => later(() => {
+      addInvite: ({ contact, lang, name, can_delete, can_erase }) => later(() => {
         const c = String(contact).trim().toLowerCase();
         const mail = /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(c);
         const phone = c.replace(/[\s.()-]/g, '').replace(/^00/, '+');
@@ -1450,7 +1555,7 @@ dialog { color: var(--ink); }
         const hint = mail ? c[0] + '***' + c.slice(c.indexOf('@')) : '***' + phone.slice(-2);
         if (db.members.some((m) => m.hint === hint)) throw bad(400, 'already_member');
         db.invites = db.invites.filter((i) => i.hint !== hint);
-        const invite = { id: ++seq, hint, name: String(name || '').trim().slice(0, 60) || null, lang, created_at: Date.now() };
+        const invite = { id: ++seq, hint, name: String(name || '').trim().slice(0, 60) || null, lang, created_at: Date.now(), can_delete: can_delete !== false, can_erase: can_erase === true };
         db.invites.push(invite);
         return { ok: true, invite };
       }),
@@ -1460,6 +1565,20 @@ dialog { color: var(--ink); }
       setLang: (key, lang) => later(() => {
         const m = find('members', key);
         m.preferred_lang = lang;
+        return { ok: true, member: { ...m } };
+      }),
+      setName: (key, name) => later(() => {
+        const m = find('members', key);
+        const clean = String(name || '').trim();
+        if (clean && (!/\p{L}/u.test(clean) || clean.length > 40 || (clean.match(/\d/g) || []).length >= 5)) throw bad(400, 'invalid_name');
+        m.name = clean || null;
+        m.display_name = clean || 'Member ' + m.number;
+        return { ok: true, member: { ...m } };
+      }),
+      setRight: (key, right, on) => later(() => {
+        const m = find('members', key);
+        if (m.role === 'owner') throw bad(400, 'cannot_change_owner');
+        m[right] = on;
         return { ok: true, member: { ...m } };
       }),
       removeMember: (key) => later(() => {

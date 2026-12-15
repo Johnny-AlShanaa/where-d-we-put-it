@@ -57,7 +57,11 @@ const SCHEMA = `
     lang TEXT,
     preferred_lang TEXT,
     joined_at INTEGER NOT NULL,
-    hint TEXT
+    hint TEXT,
+    number INTEGER,
+    name_ask INTEGER,
+    can_delete INTEGER NOT NULL DEFAULT 1,
+    can_erase INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS members_home ON members (home_id);
 
@@ -68,7 +72,9 @@ const SCHEMA = `
     lang TEXT NOT NULL,
     name TEXT,
     hint TEXT NOT NULL DEFAULT '',
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    can_delete INTEGER NOT NULL DEFAULT 1,
+    can_erase INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX IF NOT EXISTS invites_home ON invites (home_id);
 
@@ -205,6 +211,24 @@ function migrate(d) {
   // join_failures, dashboard_tokens and dashboard_sessions tables are created by SCHEMA.
   if (!columnNames(d, 'members').includes('hint')) {
     d.exec('ALTER TABLE members ADD COLUMN hint TEXT');
+  }
+  // A member's number in the home ("Member 3"): given once and never changed when somebody else leaves. Older rows get
+  // the number they were shown until now, their place in the order they joined.
+  if (!columnNames(d, 'members').includes('number')) {
+    d.exec('ALTER TABLE members ADD COLUMN number INTEGER');
+    d.exec(`UPDATE members SET number = (SELECT COUNT(*) FROM members m WHERE m.home_id = members.home_id
+      AND (m.joined_at < members.joined_at OR (m.joined_at = members.joined_at AND m.rowid <= members.rowid)))`);
+  }
+  // Whether the bot asked this member for their name: NULL never, a time (ms) while the question is open, 0 once it is over.
+  if (!columnNames(d, 'members').includes('name_ask')) {
+    d.exec('ALTER TABLE members ADD COLUMN name_ask INTEGER');
+  }
+  // What a member may do: delete single things (on by default, undo brings a thing back) and erase the whole home (off
+  // by default). The owner has both whatever is stored. Rows made before this change get the defaults from the column
+  // default, members and invites alike.
+  for (const table of ['members', 'invites']) {
+    if (!columnNames(d, table).includes('can_delete')) d.exec(`ALTER TABLE ${table} ADD COLUMN can_delete INTEGER NOT NULL DEFAULT 1`);
+    if (!columnNames(d, table).includes('can_erase')) d.exec(`ALTER TABLE ${table} ADD COLUMN can_erase INTEGER NOT NULL DEFAULT 0`);
   }
   // Data protection: only turns of the mirror line (MIRROR_NUMBERS) are public. Older rows stay hidden (0).
   // This column did not bump user_version: the check above is what decides, like the two before it.

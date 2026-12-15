@@ -407,14 +407,14 @@ test('GET /api/home has exactly the agreed keys and field names, times in epoch 
   assert.deepEqual(body.languages, ALL_LANGS);
 
   assert.equal(body.members.length, 2);
-  for (const m of body.members) assert.deepEqual(Object.keys(m), ['id', 'display_name', 'hint', 'role', 'lang', 'preferred_lang', 'joined_at']);
+  for (const m of body.members) assert.deepEqual(Object.keys(m), ['id', 'display_name', 'name', 'number', 'hint', 'role', 'lang', 'preferred_lang', 'joined_at', 'can_delete', 'can_erase']);
   const [first, second] = body.members;
   assert.deepEqual([first.display_name, first.role, first.hint], ['Member 1', 'owner', '***01']);
   assert.deepEqual([second.display_name, second.role, second.hint], ['Member 2', 'member', '***02']);
   assert.ok(Number.isInteger(first.joined_at) && first.joined_at > 1e12, 'epoch milliseconds');
 
   assert.equal(body.invites.length, 1);
-  assert.deepEqual(Object.keys(body.invites[0]), ['id', 'hint', 'name', 'lang', 'created_at']);
+  assert.deepEqual(Object.keys(body.invites[0]), ['id', 'hint', 'name', 'lang', 'created_at', 'can_delete', 'can_erase']);
   assert.deepEqual([body.invites[0].hint, body.invites[0].name, body.invites[0].lang], ['***77', 'Oma', 'de']);
 
   assert.equal(body.requests.length, 2, "B's approved request and C's pending one, newest first");
@@ -569,7 +569,7 @@ test('invites: add (201, a hint only), replace, each language, and the reasons a
   const first = await add({ contact: '+1 (000) 000-0077', lang: 'de', name: '  Oma  ' });
   assert.equal(first.status, 201);
   assert.deepEqual(Object.keys(first.json), ['ok', 'invite']);
-  assert.deepEqual(first.json.invite, { id: first.json.invite.id, hint: '***77', name: 'Oma', lang: 'de', created_at: ctx.w.clock.t });
+  assert.deepEqual(first.json.invite, { id: first.json.invite.id, hint: '***77', name: 'Oma', lang: 'de', created_at: ctx.w.clock.t, can_delete: true, can_erase: false });
   for (const lang of ['en', 'ar', 'es', 'fr']) assert.equal((await add({ contact: `+100000008${lang === 'en' ? 1 : lang === 'ar' ? 2 : lang === 'es' ? 3 : 4}`, lang })).status, 201, lang);
   const replaced = await add({ contact: '+10000000077', lang: 'fr' });
   assert.equal(replaced.status, 201);
@@ -629,8 +629,8 @@ test('approve joins the requester at once and sends both people the right messag
   assert.deepEqual(res.json.notified, { requester: true, owner: true });
   assert.equal(memberOf(w, B).home_id, memberOf(w, A).home_id);
   assert.deepEqual(sent, [
-    { chatId: chatIdFor(B), text: COPY.joined.en },
-    { chatId: chatIdFor(A), text: '***02 joined your home.' },
+    { chatId: chatIdFor(B), text: `${COPY.joined.en}\n\n${COPY.nameAsk.en}` },
+    { chatId: chatIdFor(A), text: COPY.joinOwnerJoined.en('***02', null) },
   ]);
   const after = (await ctx.call('GET', '/api/home', { cookie })).json;
   assert.equal(after.members.length, 2);
@@ -716,7 +716,7 @@ test('member default language: PATCH sets it and the next reply uses it; null cl
 
   const set = await patch({ preferred_lang: 'es' });
   assert.equal(set.status, 200);
-  assert.deepEqual(Object.keys(set.json.member), ['id', 'display_name', 'hint', 'role', 'lang', 'preferred_lang', 'joined_at']);
+  assert.deepEqual(Object.keys(set.json.member), ['id', 'display_name', 'name', 'number', 'hint', 'role', 'lang', 'preferred_lang', 'joined_at', 'can_delete', 'can_erase']);
   assert.equal(set.json.member.preferred_lang, 'es');
   assert.match(text(await w.send(B, 'help')), /^Cada vez|^Así funciono/);
   assert.equal((await patch({ preferred_lang: null })).json.member.preferred_lang, null);

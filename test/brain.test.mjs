@@ -167,7 +167,7 @@ test('prompt: still one static string with the cache marker, and the rest of the
   }
 });
 
-test('output schema is strict: every object closed, all eleven action types present', async () => {
+test('output schema is strict: every object closed, all thirteen action types present', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);
   const schema = client.calls[0].params.output_config.format.schema;
@@ -184,7 +184,7 @@ test('output schema is strict: every object closed, all eleven action types pres
   })(schema);
   assert.deepEqual(
     enums.sort(),
-    ['add_items', 'dashboard_link', 'delete_item', 'export_list', 'forget_all_request', 'move_item', 'move_place', 'need_place', 'none', 'rename_item', 'undo'],
+    ['add_items', 'dashboard_link', 'delete_item', 'export_list', 'forget_all_request', 'invite_help', 'move_item', 'move_place', 'need_place', 'none', 'rename_item', 'set_my_name', 'undo'],
   );
   assert.deepEqual(Object.keys(schema.properties), ['lang', 'actions', 'show_photos', 'reply']);
 });

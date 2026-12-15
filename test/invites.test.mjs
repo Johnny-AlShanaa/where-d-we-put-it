@@ -192,7 +192,7 @@ test('listInvites shows the invites of one home without the hash', () => {
   const rows = listInvites(db, home.id);
   assert.equal(rows.length, 2);
   assert.deepEqual(rows.map((r) => r.lang), ['de', 'es']);
-  assert.deepEqual(Object.keys(rows[0]).sort(), ['created_at', 'hint', 'id', 'lang', 'name']);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['can_delete', 'can_erase', 'created_at', 'hint', 'id', 'lang', 'name']);
   assert.equal(rows[0].hint, '***89');
   assert.equal(rows[1].hint, 'd***@example.com');
   assert.doesNotMatch(JSON.stringify(rows), /h:|sender_hash|4915123456789|dad@example/);
@@ -323,7 +323,7 @@ test('a database made with the old schema is migrated when opened, and keeps its
     const db = openDb(file);
     assert.ok(columns(db, 'members').includes('preferred_lang'), 'the new column was added');
     assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE name = 'invites'").get(), 'the invites table exists');
-    assert.deepEqual(columns(db, 'invites'), ['id', 'home_id', 'sender_hash', 'lang', 'name', 'hint', 'created_at']);
+    assert.deepEqual(columns(db, 'invites'), ['id', 'home_id', 'sender_hash', 'lang', 'name', 'hint', 'created_at', 'can_delete', 'can_erase']);
     assert.ok(columns(db, 'members').includes('hint'), 'the contact hint column was added');
     for (const table of ['join_requests', 'join_failures', 'dashboard_tokens', 'dashboard_sessions']) {
       assert.ok(db.prepare('SELECT name FROM sqlite_master WHERE name = ?').get(table), `${table} exists`);
@@ -357,7 +357,7 @@ test('a database made with the old schema is migrated when opened, and keeps its
 test('a new database has the column and the table from the start', () => {
   const db = openDb(':memory:');
   assert.ok(columns(db, 'members').includes('preferred_lang'));
-  assert.equal(columns(db, 'invites').length, 7);
+  assert.equal(columns(db, 'invites').length, 9);
   assert.ok(columns(db, 'members').includes('hint'));
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
 });
