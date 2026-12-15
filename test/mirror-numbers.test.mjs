@@ -5,15 +5,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInboundProcessor } from '../src/inbound.js';
+import { createInboundProcessor, turnContent } from '../src/inbound.js';
+import { pseudonym } from '../src/privacy.js';
 import { createNumberMatcher, hashNumbers, parseNumbers } from '../src/core/numbers.js';
 import { senderHasher } from '../src/core/invites.js';
 import {
+  hideOtherTurns,
   insertTurn,
   openDb,
   publicTurns,
@@ -180,6 +183,25 @@ test('the operator\'s "admin" and the link it gets back never reach the public f
   assert.deepEqual(recorded.map((r) => [r.direction, r.public]), [['in', false], ['out', false]]);
 });
 
+test('a voice message is in the turns log as "Voice message": no photo, and never its words', async () => {
+  const audio = { id: 'v1', url: 'https://cdn.linqapp.com/v1.m4a', mime: 'audio/mp4', filename: 'v1.m4a' };
+  const picture = { id: 'p1', url: 'https://cdn.linqapp.com/p1.jpg', mime: 'image/jpeg', filename: 'p1.jpg' };
+  assert.deepEqual(turnContent({ text: '', media: [audio] }), { text: 'Voice message', media: 0 });
+  assert.deepEqual(turnContent({ text: '', media: [audio, picture] }), { text: 'Voice message', media: 1 });
+  assert.deepEqual(turnContent({ text: 'the drill', media: [audio] }), { text: 'the drill', media: 0 });
+  assert.deepEqual(turnContent({ text: '', media: [picture] }), { text: '', media: 1 });
+  assert.deepEqual(turnContent({ text: 'call +14155550199', media: [] }), { text: 'call [number]', media: 0 });
+
+  const said = 'where is my passport';
+  const voice = { prefetch: () => {}, handle: (msg, next) => next({ ...msg, text: said, media: [] }) };
+  const { processInbound, recorded } = processorWith({ mirrorNumbers: LISTED_PHONE, voice });
+  const event = eventFrom(LISTED_PHONE, 'evt_voice');
+  event.data.parts = [{ type: 'media', id: 'v1', url: audio.url, mime_type: 'audio/mp4', size_bytes: 64, filename: 'v1.m4a' }];
+  await processInbound(event);
+  assert.deepEqual(recorded.map((r) => [r.direction, r.text, r.media]), [['in', 'Voice message', 0], ['out', 'In the garage.', 0]]);
+  assert.ok(!JSON.stringify(recorded).includes(said));
+});
+
 test('with no list set, no turn is public', async () => {
   const { processInbound, recorded } = processorWith({ mirrorNumbers: '' });
   await processInbound(eventFrom(LISTED_PHONE));
@@ -217,6 +239,20 @@ test('publicTurns returns only public turns, newest first, with the fields of th
   assert.equal(turns[0].media, 1);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM turns').get().n, 4, 'private turns are kept, only not shown');
   db.close();
+});
+
+test('hideOtherTurns takes the turns of everyone off the mirror who is not the demo phone any more', () => {
+  const db = openDb(':memory:');
+  const [demo, former] = [pseudonym(LISTED_PHONE), pseudonym(OTHER_PHONE)];
+  insertTurn(db, { who: former, direction: 'in', text: 'where is my passport', public: true });
+  insertTurn(db, { who: demo, direction: 'in', text: 'where is the drill', public: true });
+  insertTurn(db, { who: former, direction: 'out', text: 'in the desk' });
+  assert.equal(hideOtherTurns([demo], db), 1);
+  assert.deepEqual(publicTurns(db).map((r) => r.text), ['where is the drill']);
+  assert.equal(hideOtherTurns([demo], db), 0);
+  assert.equal(hideOtherTurns([], db), 1, 'an empty list hides everything');
+  assert.deepEqual(publicTurns(db), []);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM turns').get().n, 3, 'hidden, not deleted');
 });
 
 test('a turn is private unless it is marked public: the column defaults to 0 and an old row stays hidden', () => {
@@ -487,15 +523,19 @@ test('entries of MIRROR_NUMBERS that are not numbers are ignored with one warnin
   assert.ok(!/nonsense-entry/.test(lines[0]) && !lines[0].includes('4155550199'));
 });
 
-test('at startup turns older than 7 days are deleted and newer ones stay', async (t) => {
+test('at startup turns older than 7 days are deleted, newer ones stay, and a phone taken off the list leaves the mirror', async (t) => {
   const now = Date.now();
+  const salt = 'mirror-test-salt';
+  const who = (sender) => 'u_' + createHmac('sha256', salt).update(sender).digest('hex').slice(0, 10);
   const server = await startServer(t, {
+    env: { MIRROR_NUMBERS: LISTED_PHONE, TURNS_SALT: salt },
     seed: (d) => {
-      insertTurn(d, { who: 'u_seeded', direction: 'in', text: 'eight days old', public: true, at: now - 8 * DAY });
-      insertTurn(d, { who: 'u_seeded', direction: 'in', text: 'private and old', at: now - 30 * DAY });
-      insertTurn(d, { who: 'u_seeded', direction: 'in', text: 'six days old', public: true, at: now - 6 * DAY });
+      insertTurn(d, { who: who(LISTED_PHONE), direction: 'in', text: 'eight days old', public: true, at: now - 8 * DAY });
+      insertTurn(d, { who: who(LISTED_PHONE), direction: 'in', text: 'private and old', at: now - 30 * DAY });
+      insertTurn(d, { who: who(LISTED_PHONE), direction: 'in', text: 'six days old', public: true, at: now - 6 * DAY });
+      insertTurn(d, { who: who(OTHER_PHONE), direction: 'in', text: 'from a phone taken off the list', public: true, at: now - DAY });
     },
   });
-  assert.deepEqual(server.rows().map((r) => r.text), ['six days old']);
+  assert.deepEqual(server.rows().map((r) => [r.text, r.public]), [['six days old', 1], ['from a phone taken off the list', 0]]);
   assert.deepEqual((await server.turns()).map((x) => x.text), ['six days old']);
 });

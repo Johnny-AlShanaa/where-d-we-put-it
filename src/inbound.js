@@ -36,6 +36,7 @@ import { pingTelemetry } from './telemetry.js';
 import { handleInbound } from './agent.js';
 import { isAdminCommand } from './core/admin.js';
 import { deliverReply } from './deliver.js';
+import { isAudioPart } from './voice.js';
 
 /** Quiet time after the last part before the batch is handled. */
 export const DEFAULT_COALESCE_MS = 2000;
@@ -71,6 +72,16 @@ export function turnLine({ who, direction, text = '', media = 0, ms }) {
   const parts = [`[turn] who=${who}`, `dir=${direction}`, `len=${String(text ?? '').length}`, `media=${media}`];
   if (ms !== undefined) parts.push(`ms=${ms}`);
   return parts.join(' ');
+}
+
+/**
+ * What the turns log keeps of an incoming message: its redacted text and its number of photos. A voice message reads
+ * "Voice message" and is no photo. Its words are never written there, not even for the demo phone.
+ */
+export function turnContent(msg) {
+  const photos = msg.media.filter((part) => !isAudioPart(part)).length;
+  const spoken = photos < msg.media.length;
+  return { text: redact(msg.text) || (spoken ? 'Voice message' : ''), media: photos };
 }
 
 /**
@@ -257,7 +268,7 @@ export function createInboundProcessor({
     const who = pseudonym(msg.sender);
     log(turnLine({ who, direction: 'in', text: msg.text, media: msg.media.length }));
     // The operator's "admin" (and the link it gets back) stays out of the public feed even from the demo phone.
-    record({ who, direction: 'in', text: redact(msg.text), media: msg.media.length, public: !isAdminCommand(msg.text) && isMirrorSender(msg.sender) });
+    record({ who, direction: 'in', ...turnContent(msg), public: !isAdminCommand(msg.text) && isMirrorSender(msg.sender) });
     ping(msg.sender);
 
     if (msg.isGroup) return; // group chats come later

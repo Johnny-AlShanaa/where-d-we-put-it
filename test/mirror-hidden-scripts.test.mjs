@@ -7,6 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -141,6 +142,11 @@ const waitFor = async (check, what, ms = 8000) => {
   throw new Error(`timed out waiting for ${what}`);
 };
 
+// The seeded turns belong to the demo phone of these servers: at startup everyone else's leave the mirror.
+const DEMO_PHONE = '+14155550199';
+const SALT = 'mirror-test-salt';
+const DEMO_WHO = 'u_' + createHmac('sha256', SALT).update(DEMO_PHONE).digest('hex').slice(0, 10);
+
 /**
  * Seed `rows` ([direction, text, media?]) into a fresh database, then start the real server on it.
  * `env` is added to the server's environment (a value of undefined removes the variable; with none
@@ -154,7 +160,7 @@ async function startWithTurns(t, rows, env = {}) {
   const insert = seed.prepare('INSERT INTO turns (at, who, direction, text, media, public) VALUES (?, ?, ?, ?, ?, 1)');
   // recent times: turns older than 7 days are deleted when the server starts
   const start = Date.now() - 10 * 60 * 1000;
-  rows.forEach(([direction, text, media = 0], i) => insert.run(start + i * 1000, 'u_seeded0001', direction, text, media));
+  rows.forEach(([direction, text, media = 0], i) => insert.run(start + i * 1000, DEMO_WHO, direction, text, media));
   seed.close();
 
   const port = await freePort();
@@ -174,7 +180,8 @@ async function startWithTurns(t, rows, env = {}) {
     LINQ_NUMBER: '',
     PUBLIC_URL: '',
     MIRROR_HIDDEN_SCRIPTS: '',
-    MIRROR_NUMBERS: '',
+    MIRROR_NUMBERS: DEMO_PHONE,
+    TURNS_SALT: SALT,
     ...env,
   };
   delete childEnv.DEMO_API;

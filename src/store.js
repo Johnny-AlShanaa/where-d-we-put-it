@@ -388,6 +388,17 @@ export function logTurn(turn) {
   insertTurn(realDefaultDb(), turn);
 }
 
+/**
+ * Hide the public turns of everyone who is not (or no longer) the demo phone. Run at startup, so a number that was
+ * taken out of MIRROR_NUMBERS is gone from the mirror at once and not only when newer turns push it out.
+ * @param {string[]} whos the pseudonyms that may stay public (none: everything is hidden)
+ * @returns {number} how many turns were hidden
+ */
+export function hideOtherTurns(whos, d = realDefaultDb()) {
+  const keep = whos.map(() => '?').join(', ');
+  return Number(d.prepare(`UPDATE turns SET public = 0 WHERE public = 1${keep ? ` AND who NOT IN (${keep})` : ''}`).run(...whos).changes);
+}
+
 /** Turns are only a mirror and a debugging aid: they are deleted after this long. */
 export const TURN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 export const TURN_PURGE_EVERY_MS = 60 * 60 * 1000;

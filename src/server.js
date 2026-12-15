@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyWebhook } from './linq.js';
-import { db, DATA_DIR, firstTimeEvent, openDefaultDb, recentTurns, startTurnRetention } from './store.js';
+import { db, DATA_DIR, firstTimeEvent, hideOtherTurns, openDefaultDb, recentTurns, startTurnRetention } from './store.js';
 import { parseNumbers } from './core/numbers.js';
 import { startPhotoSweep } from './core/photo-sweep.js';
 import { pseudonym } from './privacy.js';
@@ -70,6 +70,7 @@ const mirrorList = parseNumbers(process.env.MIRROR_NUMBERS);
 if (mirrorList.ignored > 0) console.warn(`[config] MIRROR_NUMBERS: ${mirrorList.ignored} entr${mirrorList.ignored === 1 ? 'y' : 'ies'} ignored, not a phone number or e-mail`);
 // Turns are a mirror and a debug aid: older than 7 days they are deleted, now and then once an hour.
 startTurnRetention();
+hideOtherTurns(mirrorList.contacts.map((contact) => pseudonym(contact))); // a number taken off the list leaves the mirror now
 // Photos nothing points to any more are removed at start and every few hours (counts only in the log).
 startPhotoSweep({ db, dataDir: DATA_DIR });
 
