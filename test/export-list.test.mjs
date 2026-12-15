@@ -9,7 +9,7 @@ import { createDailyBudget, createHomeExporter } from '../src/home-export.js';
 import { createInboundProcessor } from '../src/inbound.js';
 import { LuxorError } from '../src/luxor.js';
 import { fakePdf } from './luxor-fake.mjs';
-import { chatIdFor, decision, fakeBrain, joinWithApproval, makeWorld } from './helpers.mjs';
+import { chatIdFor, decision, fakeBrain, joinWithApproval, makeWorld, memberRowByChat } from './helpers.mjs';
 
 const A = '+10000000001';
 const B = '+10000000002';
@@ -43,7 +43,7 @@ async function setup(t, { render, configured = () => true, cap = 100 } = {}) {
   assert.equal(countItems(w.db, homeOf(w, A)), 3, 'three things are saved');
   return w;
 }
-const homeOf = (w, sender) => w.db.prepare('SELECT home_id FROM members WHERE chat_id = ?').get(chatIdFor(sender)).home_id;
+const homeOf = (w, sender) => memberRowByChat(w.db, chatIdFor(sender)).home_id;
 
 test('the brain action export_list: a short note now, the job later; the brain reply text is not sent and nothing else runs', async (t) => {
   const w = await setup(t);

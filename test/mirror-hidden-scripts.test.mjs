@@ -1,13 +1,13 @@
 // The public mirror (GET /api/turns) leaves out turns written in the Unicode scripts listed in
 // MIRROR_HIDDEN_SCRIPTS, in either direction, and nothing is hidden when it is empty or unset. The
 // rows stay in the database. The real server runs as a child process on a free local port with no
-// keys, so nothing can leave the machine; turns are seeded straight into its database.
+// keys, so nothing can leave the machine; turns are seeded straight into its database, as public
+// turns (only the turns of MIRROR_NUMBERS are public, see mirror-numbers.test.mjs).
 // Non-Latin text is written with \u escapes so this file itself holds no such characters.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { DatabaseSync } from 'node:sqlite';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -151,8 +151,10 @@ async function startWithTurns(t, rows, env = {}) {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'home-memory-mirror-'));
   const file = path.join(dataDir, 'app.db');
   const seed = openDb(file);
-  const insert = seed.prepare('INSERT INTO turns (at, who, direction, text, media) VALUES (?, ?, ?, ?, ?)');
-  rows.forEach(([direction, text, media = 0], i) => insert.run(1_700_000_000_000 + i * 1000, 'u_seeded0001', direction, text, media));
+  const insert = seed.prepare('INSERT INTO turns (at, who, direction, text, media, public) VALUES (?, ?, ?, ?, ?, 1)');
+  // recent times: turns older than 7 days are deleted when the server starts
+  const start = Date.now() - 10 * 60 * 1000;
+  rows.forEach(([direction, text, media = 0], i) => insert.run(start + i * 1000, 'u_seeded0001', direction, text, media));
   seed.close();
 
   const port = await freePort();
@@ -172,6 +174,7 @@ async function startWithTurns(t, rows, env = {}) {
     LINQ_NUMBER: '',
     PUBLIC_URL: '',
     MIRROR_HIDDEN_SCRIPTS: '',
+    MIRROR_NUMBERS: '',
     ...env,
   };
   delete childEnv.DEMO_API;
@@ -203,7 +206,7 @@ async function startWithTurns(t, rows, env = {}) {
     output: () => output,
     turns: async () => (await (await fetch(`${base}/api/turns`)).json()).turns,
     rows: () => {
-      const view = new DatabaseSync(file, { readOnly: true });
+      const view = openDb(file); // opened the way the server opens it, so a value sealed by DATA_KEY reads back as text
       try {
         return view.prepare('SELECT direction, text, media FROM turns ORDER BY id').all();
       } finally {
@@ -238,7 +241,7 @@ test('with MIRROR_HIDDEN_SCRIPTS=Arabic, a message and its reply stay in the dat
 });
 
 test('a real message through the webhook is stored, redacted like any other, and not mirrored when its script is hidden', async (t) => {
-  const server = await startWithTurns(t, [['in', 'where is the drill?']], ARABIC);
+  const server = await startWithTurns(t, [['in', 'where is the drill?']], { ...ARABIC, MIRROR_NUMBERS: '+14155550199' });
   const text = `${AR_QUESTION} 1234567`;
   const res = await server.webhook({
     event_type: 'message.received',

@@ -7,7 +7,7 @@ import { addInvite } from '../src/core/invites.js';
 import { createDemoSandbox, DEMO_NO_JOIN } from '../src/demo.js';
 import { deleteHome, getHome } from '../src/core/homes.js';
 import { JOIN_TTL_MS, pinHash } from '../src/core/joins.js';
-import { chatIdFor, decision, fakeBrain, makeWorld } from './helpers.mjs';
+import { chatIdFor, decision, fakeBrain, homeCodeOfChat, makeWorld, memberRowByChat } from './helpers.mjs';
 
 const A = '+10000000001'; // the owner
 const B = '+10000000002'; // wants to join
@@ -19,9 +19,8 @@ const HOUR = 60 * 60 * 1000;
 const MIN = 60 * 1000;
 
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
-const memberOf = (w, sender) => w.db.prepare('SELECT * FROM members WHERE chat_id = ?').get(chatIdFor(sender));
-const homeCode = (w, owner) =>
-  w.db.prepare('SELECT h.invite_code AS code FROM homes h JOIN members m ON m.home_id = h.id WHERE m.chat_id = ?').get(chatIdFor(owner)).code;
+const memberOf = (w, sender) => memberRowByChat(w.db, chatIdFor(sender));
+const homeCode = (w, owner) => homeCodeOfChat(w.db, chatIdFor(owner));
 const requests = (w) => w.db.prepare('SELECT * FROM join_requests ORDER BY created_at, rowid').all();
 /** The 4 digits in the message the owner was sent. */
 const pinOf = (reply) => /\b(\d{4})\b/.exec(reply.notify[0].parts[0].value)[1];
@@ -107,8 +106,8 @@ test('parsePin reads a bare code, JOIN <code> and Arabic-Indic digits, and nothi
 
 test('the replies follow the language of each person: the requester and the owner', async () => {
   const { w, code } = await twoHomes();
-  w.db.prepare(`UPDATE members SET preferred_lang = 'es' WHERE chat_id = ?`).run(chatIdFor(A));
-  w.db.prepare(`UPDATE members SET preferred_lang = 'de' WHERE chat_id = ?`).run(chatIdFor(B));
+  w.db.prepare(`UPDATE members SET preferred_lang = 'es' WHERE id = ?`).run(memberOf(w, A).id);
+  w.db.prepare(`UPDATE members SET preferred_lang = 'de' WHERE id = ?`).run(memberOf(w, B).id);
   const asked = await w.send(B, `JOIN ${code}`);
   assert.match(text(asked), /^Ich habe die Person gefragt/);
   assert.match(asked.notify[0].parts[0].value, /^Alguien \(\*\*\*02\) quiere unirse a tu hogar/);
@@ -329,7 +328,7 @@ test('asking another home replaces the older open request of the sender', async 
 
 test('when the owner chat is unknown the requester is told, no request is made and nobody joins', async () => {
   const { w, code } = await twoHomes();
-  w.db.prepare('UPDATE members SET chat_id = NULL WHERE chat_id = ?').run(chatIdFor(A));
+  w.db.prepare('UPDATE members SET chat_id = NULL WHERE id = ?').run(memberOf(w, A).id);
   const r = await w.send(B, `JOIN ${code}`);
   assert.match(text(r), /can't reach the owner of that home right now/);
   assert.equal(r.notify, undefined);

@@ -26,9 +26,11 @@
 // When the note could not be sent the job never starts and `cancel()` is called instead.
 import { parseInbound } from './linq.js';
 import { logTurn } from './store.js';
+import { createNumberMatcher } from './core/numbers.js';
 import { pseudonym, redact } from './privacy.js';
 import { pingTelemetry } from './telemetry.js';
 import { handleInbound } from './agent.js';
+import { isAdminCommand } from './core/admin.js';
 import { deliverReply } from './deliver.js';
 
 /** Quiet time after the last part before the batch is handled. */
@@ -85,12 +87,16 @@ export function mergeParts(parts) {
 
 /**
  * @param {{agentDeps: object, handle?: Function, deliver?: Function, record?: Function,
+ *          mirrorNumbers?: string, isMirrorSender?: (sender: string) => boolean,
  *          ping?: Function, log?: (line: string) => void, now?: () => number,
  *          coalesceMs?: number, coalesceMaxMs?: number,
  *          setTimer?: (fn: () => void, ms: number) => unknown, clearTimer?: (timer: unknown) => void}} opts
  *   Everything but agentDeps is injectable for tests. `coalesceMs` and `coalesceMaxMs` default to the
  *   env values COALESCE_MS (2000) and COALESCE_MAX_MS (5000); an invalid or negative value falls back
  *   to the default, 0 means no waiting. `setTimer` and `clearTimer` default to setTimeout and clearTimeout.
+ *   A turn is written as public (the only kind GET /api/turns serves) only when its sender is listed in
+ *   `mirrorNumbers` (default: the MIRROR_NUMBERS env value). The list is compared as keyed sender hashes;
+ *   `isMirrorSender` replaces that check in tests.
  * @returns {(event: object, receivedAt?: number) => Promise<void>}
  *   The returned function resolves when the batch the event belongs to has been handled and answered.
  *   If that fails, the promise of the batch's first event rejects (the caller logs it once); the
@@ -101,6 +107,8 @@ export function createInboundProcessor({
   handle = handleInbound,
   deliver = deliverReply,
   record = logTurn,
+  mirrorNumbers = process.env.MIRROR_NUMBERS,
+  isMirrorSender = createNumberMatcher(() => agentDeps.db, mirrorNumbers, { hash: agentDeps.hash }),
   ping = pingTelemetry,
   log = console.log,
   now = Date.now,
@@ -191,7 +199,7 @@ export function createInboundProcessor({
     try {
       // If the photos make the send fail, the text goes out alone: the answer is never lost.
       const { mediaSent } = await deliver(msg.chatId, reply.parts);
-      record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
+      record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent, public: reply.mirror !== false && isMirrorSender(msg.sender) });
       log(turnLine({ who, direction: 'out', text: reply.summary, media: mediaSent, ms: now() - firstReceivedAt }));
       // The note is out: start the slow job. (If the note could not be sent, the job is not started.)
       if (reply.followUp?.chatId && typeof reply.followUp.job === 'function') {
@@ -234,7 +242,8 @@ export function createInboundProcessor({
     if (!msg.chatId || !msg.sender) return;
     const who = pseudonym(msg.sender);
     log(turnLine({ who, direction: 'in', text: msg.text, media: msg.media.length }));
-    record({ who, direction: 'in', text: redact(msg.text), media: msg.media.length });
+    // The operator's "admin" (and the link it gets back) stays out of the public feed even from the demo phone.
+    record({ who, direction: 'in', text: redact(msg.text), media: msg.media.length, public: !isAdminCommand(msg.text) && isMirrorSender(msg.sender) });
     ping(msg.sender);
 
     if (msg.isGroup) return; // group chats come later

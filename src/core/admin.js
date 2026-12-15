@@ -310,7 +310,7 @@ export function adminStats(db, { now = Date.now(), hashes = new Set() } = {}) {
   for (const [direction, key] of [['in', 'messages_in'], ['out', 'messages_out']]) {
     fill(
       all(
-        `SELECT ${dayOf('at')} AS d, COUNT(*) AS n FROM turns WHERE direction = ? AND at >= ? AND at < ? GROUP BY d`,
+        `SELECT ${dayOf('at')} AS d, COUNT(*) AS n FROM turns WHERE direction = ? AND public = 0 AND at >= ? AND at < ? GROUP BY d`,
         ...starts,
         direction,
         first,

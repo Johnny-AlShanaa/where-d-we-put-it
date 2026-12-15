@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import { transaction } from '../store.js';
 import { findHomeByCode, getHome, getMember, getMemberBySender, getOwner, moveMemberToHome } from './homes.js';
 import { keyedHash, sameHash } from './secrets.js';
+import { seal } from './crypto.js';
 
 export const HOUR_MS = 60 * 60 * 1000;
 export const JOIN_TTL_MS = 15 * 60 * 1000;
@@ -48,7 +49,7 @@ export function insertRequest(db, { id = crypto.randomUUID(), homeId, senderHash
   db.prepare(
     `INSERT INTO join_requests (id, home_id, sender_hash, chat_id, hint, code_hash, created_at, expires_at, attempts, status, cooldown_until, resolved_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, homeId, senderHash, chatId || null, hint, pinHash(db, id, pin), createdAt, expiresAt ?? createdAt + JOIN_TTL_MS, attempts, status, cooldownUntil, resolvedAt);
+  ).run(id, homeId, senderHash, seal(db, 'join_requests.chat_id', chatId || null), seal(db, 'join_requests.hint', hint), pinHash(db, id, pin), createdAt, expiresAt ?? createdAt + JOIN_TTL_MS, attempts, status, cooldownUntil, resolvedAt);
   return id;
 }
 

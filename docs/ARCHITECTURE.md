@@ -30,7 +30,12 @@ Operator stats (ADMIN_NUMBERS): text "admin" -> agent.js (before the brain) -> o
 
 | File | Owner | What |
 |---|---|---|
-| `src/store.js` | core | SQLite connection (`export const db`), schema for homes, members, items, history, photos, pending, undo |
+| `src/store.js` | core | SQLite connection (`export const db`), schema for homes, members, items, history, photos, pending, undo; `openDb` (key check, migration, `secure_delete`), the turns mirror (`insertTurn`, `publicTurns`) and its 7 day retention |
+| `src/core/crypto.js` | core | `DATA_KEY`: parsing, AES-256-GCM sealing of one field, `ENCRYPTED_COLUMNS`, transparent decryption of statement results (`StatementSync.columns()`), `seal(db, 'table.column', value)` for writers. `docs/PRIVACY.md` |
+| `src/core/protect.js` | core | at open: the stored key check (`DATA_KEY does not match the data`), the one transaction that seals plain values, the compaction (`VACUUM`) after a migration, plain photos to `.enc` |
+| `src/core/photo-files.js` | core | photo files on disk: `writePhotoFile`, `readPhotoBytes` (decrypts in memory), `encryptExistingPhotos`. The only code that opens a photo file |
+| `src/core/numbers.js` | core | a comma separated list of numbers and e-mails (`MIRROR_NUMBERS`) as sender hashes: `parseNumbers`, `hashNumbers`, `createNumberMatcher` |
+| `scripts/new-data-key.mjs` | core | prints a fresh `DATA_KEY`; `--env` adds it to `.env` without printing it |
 | `src/core/homes.js` | core | homes, members, invite codes, moving a member into a home (`moveMemberToHome`, no approval: only trusted code calls it), removing a member, the owner lookup, a member's preferred language |
 | `src/core/joins.js` | core | joining a home with the owner's approval: join requests, the one-time 4-digit code (hashed), attempts, locking, expiry, the guessing and owner-spam limits, approve and deny |
 | `src/core/dashboard.js` | core | the owner's dashboard data: magic link tokens, sessions, the read model (`homeSnapshot`), invites, member language, item delete, photo lookup |
@@ -109,6 +114,8 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
 - `deleteHome` also deletes the home's join requests (and those of its members), dashboard tokens and sessions.
 - `chat_id` is kept so the bot can answer in the same chat later.
 - Ids: `crypto.randomUUID()`.
+- `turns(id INTEGER PK, at INTEGER, who TEXT /* pseudonym */, direction TEXT, text TEXT, media INTEGER, public INTEGER NOT NULL DEFAULT 0)`. `public` is 1 only when the sender is in `MIRROR_NUMBERS` (compared as keyed sender hashes in `src/core/numbers.js`, never stored); the mirror reads `WHERE public = 1`. Rows older than 7 days are deleted at startup and at most once an hour (`purgeOldTurns`, `startTurnRetention`). Adding `public` did not change `user_version` (the column is added by `migrate` when it is missing).
+- Encrypted columns (`DATA_KEY`, `docs/PRIVACY.md`): items.name, description, place, tags, seasonal; item_history.from_place, to_place; members.chat_id, display_name, hint; invites.name, hint; join_requests.chat_id, hint; homes.name; pending.payload; undo_log.inverse, summary; turns.text; and the secret `sender_salt` in `meta`. A value is `enc1:` + base64url(iv | tag | ciphertext), AES-256-GCM, AAD `<table>.<column>` (`meta.value.<name>` for meta). Writers pass the value through `seal(db, 'table.column', value)`; readers get plain text because the statements of a keyed database decrypt result columns that come from these table columns. SQL must not filter, sort or group by an encrypted column (`WHERE name = ?` finds nothing in a keyed database): load the rows and do it in JavaScript, as `places()` does. `homes.invite_code`, ids, times, hashes, `photos.path/mime/size` and `turns.who` stay plain on purpose. `null` and the empty string are never sealed. Without a key nothing is wrapped and nothing changes.
 
 ## Commands handled without the AI (agent.js)
 
@@ -173,7 +180,9 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 - The redacted mirror (`logTurn`, `GET /api/turns`) is separate: it holds redacted text of real turns only (a message that is only a 4-digit join code shows as `[code]`). Notifications and the dashboard link text are never written to it.
 - The admin API logs nothing per request except one line when the token exchange is over its limit. Admin contacts are never printed, a typo in `ADMIN_NUMBERS` is a count in one boot warning.
 - The dashboard API logs nothing per request. Messages it sends to members log the same `[turn] ... len=<n>` line, a failed one `[home] message to a member failed: HTTP <status>`. Tokens, sessions, codes, contacts and message text are never logged.
-- Turns written in a Unicode script listed in `MIRROR_HIDDEN_SCRIPTS` (comma separated script names, empty by default) are kept in the database but not shown in the public mirror. `recentTurns` reads the last 50 turns, skips those, and returns up to 5. An unknown name is ignored with one boot warning.
+- Turns written in a Unicode script listed in `MIRROR_HIDDEN_SCRIPTS` (comma separated script names, empty by default) are kept in the database but not shown in the public mirror. `recentTurns` reads the last 50 public turns, skips those, and returns up to 5. An unknown name is ignored with one boot warning.
+- Only turns with `public = 1` are in the mirror: those of the senders in `MIRROR_NUMBERS` (empty: nothing is shown, and the companion page says the demo phone has not texted lately). `inbound.js` sets the flag from `createNumberMatcher` (option `mirrorNumbers`, or `isMirrorSender` in tests). The turns of everyone else are stored (redacted, and encrypted with a key) for 7 days and never served. An unusable entry of the list is counted in one boot warning, never printed.
+- Startup (`src/server.js`) opens the database before listening: a malformed `DATA_KEY`, a key that does not belong to the data, or encrypted data with no key stops the server (exit 1, `[storage] ...`) and changes nothing. No key in production prints one line: `[config] DATA_KEY is not set: user data is stored unencrypted`. A key, a decrypted value or message text is never logged.
 
 ## Brain contract (src/brain.js)
 
@@ -249,6 +258,7 @@ export async function documentToOutboundPart({ filename, contentType, data })
   // uploads a file we made (the home list PDF), nothing cached -> { type: 'media', attachment_id }
 ```
 
+- `saveInbound` needs the `db` too: with `DATA_KEY` set the file is written encrypted as `<photoId>.<ext>.enc` (AES-256-GCM, key derived with HKDF info `photo-encryption-v1`, AAD the photo id, raw `iv | tag | ciphertext`) and `photos.path` holds that name. Every reader goes through `readPhotoBytes(db, {id, path})` (`src/core/photo-files.js`), which decrypts in memory (the dashboard route, the upload to Linq, the model input, the PDF export) and reads a plain file as it is. No decrypted copy is ever written to disk. At startup with a key, plain photo files are rewritten as `.enc` and the plain file is removed after the database commit.
 - Photos are private: never a public URL. The only way to see one over HTTP is the owner's dashboard session: `GET /api/home/photos/:itemId` (`Cache-Control: private, no-store`, only files under `DATA_DIR/photos/<homeId>/`).
 - media.js may create its own cache table (`photo_uploads`) on the `db` it is given.
 

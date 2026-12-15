@@ -2,6 +2,7 @@
 // so tests can use an in-memory database.
 import crypto from 'node:crypto';
 import { transaction } from '../store.js';
+import { seal } from './crypto.js';
 import { SUPPORTED_LANGS } from '../lang.js';
 
 /** About 100 short, easy English words for invite codes (WORD-NN). */
@@ -85,7 +86,7 @@ export function memberNames(db, homeId) {
 }
 
 export function setMemberName(db, memberId, name) {
-  db.prepare('UPDATE members SET display_name = ? WHERE id = ?').run(name || null, memberId);
+  db.prepare('UPDATE members SET display_name = ? WHERE id = ?').run(seal(db, 'members.display_name', name || null), memberId);
 }
 
 export function setMemberLang(db, memberId, lang) {
@@ -104,12 +105,12 @@ export function setMemberPreferredLang(db, memberId, lang) {
 }
 
 export function setMemberChat(db, memberId, chatId) {
-  db.prepare('UPDATE members SET chat_id = ? WHERE id = ?').run(chatId || null, memberId);
+  db.prepare('UPDATE members SET chat_id = ? WHERE id = ?').run(seal(db, 'members.chat_id', chatId || null), memberId);
 }
 
 /** Remember the short display hint of a member's contact (never the contact itself). */
 export function setMemberHint(db, memberId, hint) {
-  db.prepare('UPDATE members SET hint = ? WHERE id = ?').run(hint || null, memberId);
+  db.prepare('UPDATE members SET hint = ? WHERE id = ?').run(seal(db, 'members.hint', hint || null), memberId);
 }
 
 /** The owner of a home (there is one), or null. */
@@ -132,7 +133,7 @@ export function createHomeFor(db, { senderHash, chatId = null, lang = null, hint
     db.prepare(
       `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, hint, joined_at)
        VALUES (?, ?, ?, ?, NULL, 'owner', ?, ?, ?)`,
-    ).run(memberId, homeId, senderHash, chatId || null, lang, hint || null, now);
+    ).run(memberId, homeId, senderHash, seal(db, 'members.chat_id', chatId || null), lang, seal(db, 'members.hint', hint || null), now);
     return { home: getHome(db, homeId), member: getMember(db, memberId) };
   });
 }

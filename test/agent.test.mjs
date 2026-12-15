@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { access } from 'node:fs/promises';
 import { catalog, getPending, getItem, places, countItems } from '../src/core/items.js';
 import { isGreeting, isNo, isYes } from '../src/agent.js';
-import { makeWorld, textThenMedia, decision, chatIdFor, joinWithApproval } from './helpers.mjs';
+import { makeWorld, textThenMedia, decision, chatIdFor, joinWithApproval, memberRowByChat, itemRowsNamed } from './helpers.mjs';
 
 const A = '+10000000001';
 const B = '+10000000002';
@@ -12,7 +12,7 @@ const C = '+10000000003';
 const countRows = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
 const exists = (p) => access(p).then(() => true, () => false);
 // the default hasher is internal: find the member through the only link we have, the chat id
-const memberByChat = (w, sender) => w.db.prepare('SELECT * FROM members WHERE chat_id = ?').get(chatIdFor(sender));
+const memberByChat = (w, sender) => memberRowByChat(w.db, chatIdFor(sender));
 
 const addAction = (place, names, extra = {}) => ({
   type: 'add_items',
@@ -540,7 +540,7 @@ test('ask with show_photos: one text part first, then the photos (distinct, max 
   assert.ok(textThenMedia(r));
   assert.equal(r.parts.length, 4, 'one text and three photos');
   assert.equal(r.parts[0].type, 'text');
-  const photoIds = w.db.prepare('SELECT photo_id FROM items WHERE name IN (?, ?, ?) ORDER BY name').all('star', 'lights 0', 'lights 1');
+  const photoIds = itemRowsNamed(w.db, 'star', 'lights 0', 'lights 1').sort((a, b) => (a.name < b.name ? -1 : 1));
   assert.deepEqual(
     r.parts.slice(1).map((p) => p.attachment_id).sort(),
     photoIds.map((p) => `att_${p.photo_id}`).sort(),
@@ -1092,7 +1092,7 @@ test('no warm-up without the flag, without use_photo, or while the place is stil
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('safe', ['passport'], { use_photo: true })] });
   await w.send(A, 'in the safe');
   await settle();
-  const carried = w.db.prepare('SELECT photo_id FROM items WHERE name = ?').get('passport').photo_id;
+  const carried = itemRowsNamed(w.db, 'passport')[0].photo_id;
   assert.deepEqual(w.media.outbound, [carried]);
   await w.cleanup();
 });

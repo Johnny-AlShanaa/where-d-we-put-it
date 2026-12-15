@@ -10,7 +10,6 @@
 // Rules for every state-changing request: Content-Type must be application/json (else 415). With the
 // SameSite=Strict cookie and no CORS headers at all, that is the CSRF guard. Errors are
 // {"error": "<code>"}. Tokens, sessions, phone numbers and message text are never logged.
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fixedReply } from './agent.js';
 import { clientIp, createWindowLimiter, demoApiEnabled } from './demo-guard.js';
@@ -32,6 +31,7 @@ import {
   setHomeMemberLang,
 } from './core/dashboard.js';
 import { detectType } from './media.js';
+import { readPhotoBytes } from './core/photo-files.js';
 import { SESSION_RE } from './demo.js';
 
 export const SESSION_COOKIE = 'home_session';
@@ -238,7 +238,7 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
       if (!file.startsWith(root)) return fail(res, 404, 'not_found');
       let data;
       try {
-        data = await readFile(file);
+        data = await readPhotoBytes(db, { id: photo.id, path: file }); // decrypted in memory, never written back to disk
       } catch {
         return fail(res, 404, 'not_found');
       }

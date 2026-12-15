@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyWebhook } from './linq.js';
-import { db, DATA_DIR, firstTimeEvent, recentTurns } from './store.js';
+import { db, DATA_DIR, firstTimeEvent, openDefaultDb, recentTurns, startTurnRetention } from './store.js';
+import { parseNumbers } from './core/numbers.js';
 import { pseudonym } from './privacy.js';
 import { createBrain } from './brain.js';
 import { createInboundProcessor, safeError } from './inbound.js';
@@ -50,6 +51,21 @@ if (IS_PROD && !process.env.LINQ_WEBHOOK_SECRET) {
   console.error('LINQ_WEBHOOK_SECRET is required in production. Refusing to start.');
   process.exit(1);
 }
+
+// Data protection (docs/PRIVACY.md). Open the database now: a malformed DATA_KEY, a key that does not belong to
+// the data, or an encrypted database with no key stops the server here, with a clear message and nothing changed.
+// Without a key everything works as before, and production says so once.
+try {
+  openDefaultDb();
+} catch (err) {
+  console.error(`[storage] ${err?.message || 'the database could not be opened'}`);
+  process.exit(1);
+}
+if (IS_PROD && !process.env.DATA_KEY?.trim()) console.warn('[config] DATA_KEY is not set: user data is stored unencrypted');
+const mirrorList = parseNumbers(process.env.MIRROR_NUMBERS);
+if (mirrorList.ignored > 0) console.warn(`[config] MIRROR_NUMBERS: ${mirrorList.ignored} entr${mirrorList.ignored === 1 ? 'y' : 'ies'} ignored, not a phone number or e-mail`);
+// Turns are a mirror and a debug aid: older than 7 days they are deleted, now and then once an hour.
+startTurnRetention();
 
 // The AI brain. The model id only ever comes from the AI_MODEL env var. If it cannot be created
 // (for example no API key yet) the server still starts and answers with the "please try again" reply.
@@ -240,7 +256,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, { error: 'not found' });
     }
     if (route === 'GET /api/health') {
-      return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - STARTED) / 1000) });
+      return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - STARTED) / 1000), node: process.versions.node }); // node: DATA_KEY needs 22.16 or newer
     }
     if (route === 'GET /api/turns') return json(res, 200, { turns: recentTurns(5) });
     if (route === 'POST /api/brain') {

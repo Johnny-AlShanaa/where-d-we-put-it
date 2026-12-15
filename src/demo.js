@@ -7,6 +7,7 @@
 // written to the public turns mirror and never counted as users: this module imports neither.
 import crypto from 'node:crypto';
 import { openDb, transaction } from './store.js';
+import { seal } from './core/crypto.js';
 import { createHomeFor, deleteHome, getMemberBySender } from './core/homes.js';
 import { contactHint } from './core/invites.js';
 import { insertRequest, JOIN_TTL_MS, LOCK_MS } from './core/joins.js';
@@ -117,10 +118,10 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
     const fake = (name) => hash(`sample:${home.id}:${name}`);
     db.prepare(
       `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at)
-       VALUES (?, ?, ?, NULL, 'Anna', 'member', 'de', 'de', '***42', ?)`,
-    ).run(crypto.randomUUID(), home.id, fake('member'), t - 5 * DAY_MS);
+       VALUES (?, ?, ?, NULL, ?, 'member', 'de', 'de', ?, ?)`,
+    ).run(crypto.randomUUID(), home.id, fake('member'), seal(db, 'members.display_name', 'Anna'), seal(db, 'members.hint', '***42'), t - 5 * DAY_MS);
     db.prepare('INSERT INTO invites (home_id, sender_hash, lang, name, hint, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-      home.id, fake('invite'), 'es', 'Grandpa', '***07', t - 2 * DAY_MS,
+      home.id, fake('invite'), 'es', seal(db, 'invites.name', 'Grandpa'), seal(db, 'invites.hint', '***07'), t - 2 * DAY_MS,
     );
     const request = (name, hint, extra) => insertRequest(db, { homeId: home.id, senderHash: fake(name), hint, pin: '0000', ...extra });
     request('pending', '***31', { createdAt: t, expiresAt: t + JOIN_TTL_MS });

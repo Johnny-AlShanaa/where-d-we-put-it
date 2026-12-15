@@ -9,6 +9,8 @@ import { mkdirSync } from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { hiddenScriptMatcher } from './privacy.js';
+import { attachCrypto, createFieldCrypto, dataKeyFromEnv, installReadDecryption, metaAad, open, parseDataKey, seal } from './core/crypto.js';
+import { protectDatabase, verifyKey } from './core/protect.js';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 
@@ -30,7 +32,8 @@ const SCHEMA = `
     who TEXT NOT NULL,
     direction TEXT NOT NULL CHECK (direction IN ('in', 'out')),
     text TEXT NOT NULL DEFAULT '',
-    media INTEGER NOT NULL DEFAULT 0
+    media INTEGER NOT NULL DEFAULT 0,
+    public INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS meta (
@@ -203,23 +206,61 @@ function migrate(d) {
   if (!columnNames(d, 'members').includes('hint')) {
     d.exec('ALTER TABLE members ADD COLUMN hint TEXT');
   }
+  // Data protection: only turns of the mirror line (MIRROR_NUMBERS) are public. Older rows stay hidden (0).
+  // This column did not bump user_version: the check above is what decides, like the two before it.
+  if (!columnNames(d, 'turns').includes('public')) {
+    d.exec('ALTER TABLE turns ADD COLUMN public INTEGER NOT NULL DEFAULT 0');
+  }
+}
+
+/** The key for openDb: an explicit option (null for none, a DATA_KEY string or 32 bytes), else DATA_KEY from the environment. */
+function keyFor(options) {
+  if (!('dataKey' in options)) return dataKeyFromEnv();
+  const k = options.dataKey;
+  return Buffer.isBuffer(k) ? k : parseDataKey(k);
 }
 
 /**
  * Open (and create or migrate) a database.
+ * With a DATA_KEY (from the environment, or `options.dataKey`) the user data in it is encrypted (src/core/crypto.js):
+ * plain values from an older run are sealed now, new ones are sealed when they are written. A malformed key, a key
+ * that does not belong to the data, or an encrypted database with no key is an error before anything is changed.
  * @param {string} [file] path to the database file, or ':memory:' for tests
+ * @param {{dataKey?: string | Buffer | null}} [options] dataKey: null opens without a key whatever the environment says
  * @returns {DatabaseSync}
  */
-export function openDb(file = path.join(DATA_DIR, 'app.db')) {
+export function openDb(file = path.join(DATA_DIR, 'app.db'), options = {}) {
+  const key = keyFor(options); // a malformed key stops here, before the file is touched
   const inMemory = file === ':memory:';
   if (!inMemory) mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
   const d = new DatabaseSync(file);
-  if (!inMemory) d.exec('PRAGMA journal_mode = WAL;');
-  d.exec(SCHEMA);
-  migrate(d);
-  const { user_version: version } = d.prepare('PRAGMA user_version').get();
-  if (version < SCHEMA_VERSION) d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-  return d;
+  try {
+    if (!inMemory) d.exec('PRAGMA journal_mode = WAL;');
+    if (!inMemory) d.exec('PRAGMA busy_timeout = 3000;'); // the server and the invite tool share the file
+    d.exec('PRAGMA secure_delete = ON;'); // deleted values are overwritten in the file, on every open
+    const ctx = { fc: key ? createFieldCrypto(key) : null, prepare: d.prepare.bind(d) };
+    attachCrypto(d, ctx);
+    verifyKey(ctx);
+    d.exec(SCHEMA);
+    migrate(d);
+    const { user_version: version } = d.prepare('PRAGMA user_version').get();
+    if (version < SCHEMA_VERSION) d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    protectDatabase(d, ctx, { inMemory, tx: transaction });
+    if (ctx.fc) installReadDecryption(d, ctx.fc);
+    return d;
+  } catch (err) {
+    try {
+      d.close();
+    } catch {
+      // already closed
+    }
+    throw err;
+  }
+}
+
+/** Open the default database now, so a bad DATA_KEY is a startup error and not a surprise at the first message. */
+export function openDefaultDb() {
+  return realDefaultDb();
 }
 
 let defaultDb = null;
@@ -258,13 +299,14 @@ export function transaction(d, fn) {
   }
 }
 
-/** A random secret that lives in the database (created on first use). */
+/** A random secret that lives in the database (created on first use). Sealed with the key when there is one. */
 export function getSecret(d, name) {
-  const row = d.prepare('SELECT value FROM meta WHERE key = ?').get(name);
-  if (row) return row.value;
+  const read = () => open(d, metaAad(name), d.prepare('SELECT value FROM meta WHERE key = ?').get(name)?.value);
+  const existing = read();
+  if (existing !== undefined) return existing;
   const value = crypto.randomBytes(32).toString('hex');
-  d.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(name, value);
-  return d.prepare('SELECT value FROM meta WHERE key = ?').get(name).value;
+  d.prepare('INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)').run(name, seal(d, metaAad(name), value));
+  return read();
 }
 
 // ---- event dedupe and the public turns log (default database) ----
@@ -275,8 +317,6 @@ function stmts() {
     const d = realDefaultDb();
     prepared = {
       insertEvent: d.prepare('INSERT OR IGNORE INTO processed_events (event_id, at) VALUES (?, ?)'),
-      insertTurn: d.prepare('INSERT INTO turns (at, who, direction, text, media) VALUES (?, ?, ?, ?, ?)'),
-      lastTurns: d.prepare('SELECT at, who, direction, text, media FROM turns ORDER BY id DESC LIMIT ?'),
     };
   }
   return prepared;
@@ -288,19 +328,70 @@ export function firstTimeEvent(eventId) {
   return stmts().insertEvent.run(eventId, Date.now()).changes === 1;
 }
 
-/** Store one turn. Text must already be redacted, `who` must already be a pseudonym. */
-export function logTurn({ who, direction, text = '', media = 0 }) {
-  stmts().insertTurn.run(Date.now(), who, direction, text, media);
+const turnStatements = new WeakMap();
+function turnStmts(d) {
+  let t = turnStatements.get(d);
+  if (!t) {
+    t = {
+      insert: d.prepare('INSERT INTO turns (at, who, direction, text, media, public) VALUES (?, ?, ?, ?, ?, ?)'),
+      lastPublic: d.prepare('SELECT at, who, direction, text, media FROM turns WHERE public = 1 ORDER BY id DESC LIMIT ?'),
+    };
+    turnStatements.set(d, t);
+  }
+  return t;
 }
 
 /**
- * The newest turns for the public mirror, newest first. Turns written in a script listed in
- * MIRROR_HIDDEN_SCRIPTS are skipped (they stay in the database). More rows than `limit` are read
- * first, so the mirror still shows `limit` turns when enough of the recent ones may be shown.
+ * Store one turn in `d`. Text must already be redacted, `who` must already be a pseudonym. `public` is true only for
+ * a turn of the mirror line (MIRROR_NUMBERS, see src/core/numbers.js): only those are ever served as the mirror.
+ * The text is sealed when the database has a key.
  */
-export function recentTurns(limit = 5) {
-  return stmts()
-    .lastTurns.all(Math.max(MIRROR_SCAN_ROWS, limit * 10))
+export function insertTurn(d, { who, direction, text = '', media = 0, public: isPublic = false, at = Date.now() }) {
+  turnStmts(d).insert.run(at, who, direction, seal(d, 'turns.text', text), media, isPublic ? 1 : 0);
+}
+
+/** Store one turn in the default database. */
+export function logTurn(turn) {
+  insertTurn(realDefaultDb(), turn);
+}
+
+/** Turns are only a mirror and a debugging aid: they are deleted after this long. */
+export const TURN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+export const TURN_PURGE_EVERY_MS = 60 * 60 * 1000;
+
+/** Delete turns older than the retention time. Returns how many rows went. Defaults to the default database. */
+export function purgeOldTurns(d = realDefaultDb(), { now = Date.now(), maxAgeMs = TURN_RETENTION_MS } = {}) {
+  return Number(d.prepare('DELETE FROM turns WHERE at < ?').run(now - maxAgeMs).changes);
+}
+
+/**
+ * Purge once now and then at most once an hour for as long as the process runs. The timer does not keep the
+ * process alive. A failed purge is ignored (the next round tries again); nothing is logged, there is nothing to say.
+ * @returns {{stop: () => void}}
+ */
+export function startTurnRetention({ db: d = realDefaultDb(), everyMs = TURN_PURGE_EVERY_MS, now = Date.now, setTimer = setInterval, clearTimer = clearInterval } = {}) {
+  const run = () => {
+    try {
+      purgeOldTurns(d, { now: now() });
+    } catch {
+      // try again at the next round
+    }
+  };
+  run();
+  const timer = setTimer(run, everyMs);
+  timer?.unref?.();
+  return { stop: () => clearTimer(timer) };
+}
+
+/**
+ * The newest public turns of `d` for the mirror, newest first (a turn is public only when its sender is in
+ * MIRROR_NUMBERS). Turns written in a script listed in MIRROR_HIDDEN_SCRIPTS are skipped (they stay in the
+ * database). More rows than `limit` are read first, so the mirror still shows `limit` turns when enough of the
+ * recent ones may be shown.
+ */
+export function publicTurns(d, limit = 5) {
+  return turnStmts(d)
+    .lastPublic.all(Math.max(MIRROR_SCAN_ROWS, limit * 10))
     .filter((r) => !hiddenFromMirror(r.text))
     .slice(0, limit)
     .map((r) => ({
@@ -310,4 +401,9 @@ export function recentTurns(limit = 5) {
       text: r.text,
       media: r.media,
     }));
+}
+
+/** The mirror of the default database: GET /api/turns. */
+export function recentTurns(limit = 5) {
+  return publicTurns(realDefaultDb(), limit);
 }

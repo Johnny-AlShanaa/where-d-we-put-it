@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { COPY, DASHBOARD_RE, isDashboardCommand } from '../src/agent.js';
 import { createDemoSandbox, DEMO_DASHBOARD } from '../src/demo.js';
 import { SUPPORTED_LANGS } from '../src/lang.js';
-import { chatIdFor, decision, fakeBrain, joinWithApproval, makeWorld } from './helpers.mjs';
+import { chatIdFor, decision, fakeBrain, joinWithApproval, makeWorld, memberRowByChat } from './helpers.mjs';
 
 const A = '+10000000001'; // owner
 const B = '+10000000002'; // member
@@ -14,7 +14,7 @@ const PUBLIC = 'https://home.example';
 
 const text = (reply) => reply.parts[0].value;
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
-const memberOf = (w, sender) => w.db.prepare('SELECT * FROM members WHERE chat_id = ?').get(chatIdFor(sender));
+const memberOf = (w, sender) => memberRowByChat(w.db, chatIdFor(sender));
 const ASKS = (lang = 'en', reply = 'Sorry, I have no dashboard link.') => decision({ lang, reply, actions: [{ type: 'dashboard_link' }] });
 
 async function setup(t) {

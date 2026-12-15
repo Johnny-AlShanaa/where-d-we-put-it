@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixedReply } from './agent.js';
 import { detectType } from './media.js';
+import { readPhotoBytes } from './core/photo-files.js';
 import { getHome, memberNames } from './core/homes.js';
 import { listForExport } from './core/items.js';
 import { SUPPORTED_LANGS } from './lang.js';
@@ -102,9 +103,9 @@ export async function collectHomeList(db, homeId, { dataDir } = {}) {
     if (!file.startsWith(root)) continue; // whatever the database says, only this home's folder
     let data;
     try {
-      data = await readFile(file);
+      data = await readPhotoBytes(db, { id: row.photo_id, path: file }); // decrypted in memory only
     } catch {
-      continue; // the file is gone: the thing is listed without a photo
+      continue; // the file is gone (or cannot be opened): the thing is listed without a photo
     }
     if (!CHROME_IMAGES.has(detectType(data).mime)) continue; // HEIC and other formats Chrome cannot show
     if (files.length >= MAX_PHOTOS || bytes + data.length > MAX_PHOTO_BYTES) {

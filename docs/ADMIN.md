@@ -25,7 +25,7 @@ The numbers in `ADMIN_NUMBERS` are normalized the way every sender is before has
 
 For anyone else `admin` and `stats` are ordinary messages (they go to the AI like any other text). Nothing in the app, its replies, its logs or its routes hints that the feature exists. The two words from an admin never reach the AI and never create a home.
 
-A home whose owner is an admin is a test home: it is left out of every number and only counted (`test_homes_excluded`). An admin who is a plain member of someone else's home does not change that home. Messages (`messages_in`, `messages_out`) are counted from the `turns` table, which does not say which home a message belongs to, so the admin's own messages are in those two numbers.
+A home whose owner is an admin is a test home: it is left out of every number and only counted (`test_homes_excluded`). An admin who is a plain member of someone else's home does not change that home. Messages (`messages_in`, `messages_out`) are counted from the `turns` table, which does not say which home a message belongs to. Messages of the demo phone line (the contacts in `MIRROR_NUMBERS`, see docs/PRIVACY.md) are not counted, so put the operator's own number there too to leave their messages out. A message of exactly `admin` or `stats` and the link sent back are never shown in the public live feed.
 
 ## What it never shows
 

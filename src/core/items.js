@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { transaction } from '../store.js';
 import { memberNames } from './homes.js';
+import { seal } from './crypto.js';
 
 export const PENDING_TTL_MS = 30 * 60 * 1000;
 export const MAX_ITEMS_PER_ADD = 30;
@@ -40,7 +41,7 @@ function cleanItem(raw) {
 function writeHistory(db, { itemId, action, from = null, to = null, memberId, now }) {
   db.prepare(
     'INSERT INTO item_history (item_id, action, from_place, to_place, by_member, at) VALUES (?, ?, ?, ?, ?, ?)',
-  ).run(itemId, action, nul(from), nul(to), nul(memberId), now);
+  ).run(itemId, action, seal(db, 'item_history.from_place', nul(from)), seal(db, 'item_history.to_place', nul(to)), nul(memberId), now);
 }
 
 // ---- photos ----
@@ -134,16 +135,25 @@ export function listForExport(db, homeId, limit = EXPORT_LIMIT) {
     .map((r) => ({ ...r }));
 }
 
-/** Distinct places already used in this home, most recently used first. */
+const asciiFold = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase()); // what SQLite's NOCASE folds
+
+/**
+ * Distinct places already used in this home, most recently used first (letter case ignored, and the spelling
+ * of the most recent use is the one returned). Done here and not in SQL because the place is stored sealed.
+ */
 export function places(db, homeId) {
-  return db
-    .prepare(
-      `SELECT place, MAX(updated_at) AS last FROM items
-       WHERE home_id = ? AND deleted_at IS NULL
-       GROUP BY place COLLATE NOCASE ORDER BY last DESC`,
-    )
-    .all(homeId)
-    .map((r) => r.place);
+  const seen = new Set();
+  const out = [];
+  const rows = db
+    .prepare('SELECT place FROM items WHERE home_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, rowid DESC')
+    .all(homeId);
+  for (const { place } of rows) {
+    const key = asciiFold(String(place));
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(place);
+  }
+  return out;
 }
 
 export function historyFor(db, itemId) {
@@ -177,8 +187,8 @@ export function recordUndo(db, { home, member, ops, summary, now = Date.now() })
     db.prepare('INSERT INTO undo_log (member_id, home_id, inverse, summary, at) VALUES (?, ?, ?, ?, ?)').run(
       idOf(member),
       idOf(home),
-      JSON.stringify(ops),
-      String(summary || '').slice(0, 300),
+      seal(db, 'undo_log.inverse', JSON.stringify(ops)),
+      seal(db, 'undo_log.summary', String(summary || '').slice(0, 300)),
       now,
     );
   });
@@ -217,7 +227,7 @@ function setRestored(db, homeId, itemId, memberId, now) {
 function setPlace(db, homeId, itemId, place, memberId, now) {
   const item = getItem(db, homeId, itemId);
   if (!item) return null;
-  db.prepare('UPDATE items SET place = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(place, now, itemId, homeId);
+  db.prepare('UPDATE items SET place = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(seal(db, 'items.place', place), now, itemId, homeId);
   writeHistory(db, { itemId, action: 'move', from: item.place, to: place, memberId, now });
   return item;
 }
@@ -225,7 +235,7 @@ function setPlace(db, homeId, itemId, place, memberId, now) {
 function setName(db, homeId, itemId, name, memberId, now) {
   const item = getItem(db, homeId, itemId);
   if (!item) return null;
-  db.prepare('UPDATE items SET name = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(name, now, itemId, homeId);
+  db.prepare('UPDATE items SET name = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(seal(db, 'items.name', name), now, itemId, homeId);
   writeHistory(db, { itemId, action: 'rename', from: item.place, to: item.place, memberId, now });
   return item;
 }
@@ -286,7 +296,19 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
     );
     const saved = clean.map((c) => {
       const id = crypto.randomUUID();
-      insert.run(id, homeId, c.name, c.description, where, JSON.stringify(c.tags), c.seasonal, photo, memberId, now, now);
+      insert.run(
+        id,
+        homeId,
+        seal(db, 'items.name', c.name),
+        seal(db, 'items.description', c.description),
+        seal(db, 'items.place', where),
+        seal(db, 'items.tags', JSON.stringify(c.tags)),
+        seal(db, 'items.seasonal', c.seasonal),
+        photo,
+        memberId,
+        now,
+        now,
+      );
       writeHistory(db, { itemId: id, action: 'add', to: where, memberId, now });
       return id;
     });
@@ -365,7 +387,7 @@ export function setPending(db, member, kind, payload = {}, now = Date.now()) {
   db.prepare('INSERT OR REPLACE INTO pending (member_id, kind, payload, created_at) VALUES (?, ?, ?, ?)').run(
     idOf(member),
     kind,
-    JSON.stringify(payload ?? {}),
+    seal(db, 'pending.payload', JSON.stringify(payload ?? {})),
     now,
   );
 }

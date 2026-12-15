@@ -98,14 +98,25 @@ export async function makeWorld(mediaOptions) {
   return { db, brain, media, deps, dataDir, clock, send, photo, cleanup };
 }
 
+// With DATA_KEY (npm run test:encrypted) the chat id, names and places are stored sealed, so SQL cannot filter on
+// them. These helpers read the rows (the database hands them back decrypted) and filter here.
+
+/** The member row whose chat id is `chatId`, or undefined. */
+export const memberRowByChat = (db, chatId) => db.prepare('SELECT * FROM members').all().find((m) => m.chat_id === chatId);
+
+/** The invite code of the home of the member with this chat id. */
+export const homeCodeOfChat = (db, chatId) =>
+  db.prepare('SELECT invite_code FROM homes WHERE id = ?').get(memberRowByChat(db, chatId).home_id).invite_code;
+
+/** The item rows named `name` (every column, newest last). */
+export const itemRowsNamed = (db, ...names) => db.prepare('SELECT * FROM items ORDER BY rowid').all().filter((i) => names.includes(i.name));
+
 /**
  * Put `joiner` into the home of `owner` the way a person does: JOIN <code>, then the one-time code the
  * owner is sent. Returns the joiner's last reply (the "you're in" text). The owner must already have a home.
  */
 export async function joinWithApproval(world, owner, joiner) {
-  const { invite_code: code } = world.db
-    .prepare('SELECT h.invite_code FROM homes h JOIN members m ON m.home_id = h.id WHERE m.chat_id = ?')
-    .get(chatIdFor(owner));
+  const code = homeCodeOfChat(world.db, chatIdFor(owner));
   const asked = await world.send(joiner, `JOIN ${code}`);
   const pin = /\b(\d{4})\b/.exec(asked.notify?.[0]?.parts?.[0]?.value ?? '')?.[1];
   if (!pin) throw new Error('the owner was not sent a one-time code');

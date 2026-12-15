@@ -5,14 +5,14 @@ import crypto from 'node:crypto';
 import { getSecret } from '../src/store.js';
 import { addInvite, listInvites } from '../src/core/invites.js';
 import { setMemberPreferredLang } from '../src/core/homes.js';
-import { makeWorld, decision, chatIdFor } from './helpers.mjs';
+import { makeWorld, decision, chatIdFor, memberRowByChat } from './helpers.mjs';
 
 const OWNER = '+10000000001';
 const GUEST = '+10000000002';
 const THIRD = '+10000000003';
 
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
-const memberBy = (w, sender) => w.db.prepare('SELECT * FROM members WHERE chat_id = ?').get(chatIdFor(sender));
+const memberBy = (w, sender) => memberRowByChat(w.db, chatIdFor(sender));
 const homeOf = (w) => w.db.prepare('SELECT * FROM homes').get();
 
 /** A world where OWNER has a home and GUEST is invited to it in advance. */

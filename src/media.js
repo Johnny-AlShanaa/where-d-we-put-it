@@ -40,11 +40,14 @@
 //         https://docs.linqapp.com/channel/imessage/guides/platform/zero-day-retention/index.md
 //         https://docs.linqapp.com/channel/imessage/guides/webhooks/events/index.md
 //
-// Photos are private: files live under DATA_DIR/photos and we never build a public URL for them.
+// Photos are private: files live under DATA_DIR/photos and we never build a public URL for them. With DATA_KEY
+// (and the `db` that holds it passed in) a new photo is written encrypted, as <name>.enc, and every reader
+// below decrypts in memory: a plain copy is never written to disk (src/core/photo-files.js).
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { uploadAttachment } from './linq.js';
+import { readPhotoBytes, writePhotoFile } from './core/photo-files.js';
 
 export const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024;
 export const DOWNLOAD_TIMEOUT_MS = 15_000;
@@ -180,9 +183,10 @@ async function download(rawUrl, { timeoutMs, maxBytes }) {
  * Non-image files are stored too (isImage false); the caller may remove them with discardSaved.
  * @param {{id?: string, url: string, mime?: string, size?: number, filename?: string}} part from linq.parseInbound
  * @param {{db?: unknown, homeId: string, dataDir: string, timeoutMs?: number, maxBytes?: number}} opts
+ *   db: the database that will hold the photo row. With a key it decides that the file is written encrypted.
  * @returns {Promise<{photoId: string, path: string, mime: string, size: number, isImage: boolean}>}
  */
-export async function saveInbound(part, { homeId, dataDir, timeoutMs = DOWNLOAD_TIMEOUT_MS, maxBytes = MAX_DOWNLOAD_BYTES } = {}) {
+export async function saveInbound(part, { db, homeId, dataDir, timeoutMs = DOWNLOAD_TIMEOUT_MS, maxBytes = MAX_DOWNLOAD_BYTES } = {}) {
   if (!part?.url) throw fail('BAD_URL', 'media part has no url');
   if (!dataDir) throw new Error('saveInbound: dataDir is required');
   if (typeof homeId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(homeId)) throw fail('BAD_HOME', 'saveInbound: invalid homeId');
@@ -195,17 +199,9 @@ export async function saveInbound(part, { homeId, dataDir, timeoutMs = DOWNLOAD_
 
   const photoId = crypto.randomUUID();
   const dir = path.resolve(dataDir, 'photos', homeId);
-  const finalPath = path.join(dir, `${photoId}.${type.ext}`);
-  const tmpPath = `${finalPath}.${crypto.randomUUID()}.tmp`;
   await fs.mkdir(dir, { recursive: true });
-  try {
-    await fs.writeFile(tmpPath, buf, { flag: 'wx', mode: 0o600 });
-    await fs.rename(tmpPath, finalPath);
-  } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => {});
-    throw err;
-  }
-  return { photoId, path: finalPath, mime: type.mime, size: buf.length, isImage: type.isImage };
+  const stored = await writePhotoFile(db, { photoId, plainPath: path.join(dir, `${photoId}.${type.ext}`), bytes: buf });
+  return { photoId, path: stored, mime: type.mime, size: buf.length, isImage: type.isImage };
 }
 
 /** Remove a file written by saveInbound that the caller decided not to keep. */
@@ -219,9 +215,9 @@ function getPhotoRow(db, photoId) {
   return row;
 }
 
-async function readPhotoFile(row) {
+async function readPhotoFile(db, row) {
   try {
-    return await fs.readFile(row.path);
+    return await readPhotoBytes(db, row);
   } catch (err) {
     if (err.code === 'ENOENT') throw fail('NOT_FOUND', `file of photo ${row.id} is missing`, err);
     throw err;
@@ -235,7 +231,7 @@ async function readPhotoFile(row) {
  */
 export async function loadForModel(photoId, { db }) {
   const row = getPhotoRow(db, photoId);
-  const data = await readPhotoFile(row);
+  const data = await readPhotoFile(db, row);
   const sniffed = detectType(data);
   if (sniffed === TYPES.heic || sniffed === TYPES.heif) {
     throw fail('NEEDS_CONVERSION', `photo ${photoId} is ${sniffed.mime}, conversion not implemented`);
@@ -278,11 +274,11 @@ export async function toOutboundPart(photoId, { db, now = Date.now(), ttlMs = UP
   let upload = pending.get(photoId);
   if (!upload) {
     upload = (async () => {
-      const data = await readPhotoFile(row);
+      const data = await readPhotoFile(db, row);
       const sniffed = detectType(data);
       const contentType = sniffed.isImage ? sniffed.mime : row.mime || sniffed.mime;
       const { attachmentId } = await uploadAttachment({
-        filename: `${photoId}${path.extname(row.path)}`,
+        filename: `${photoId}${sniffed.isImage ? `.${sniffed.ext}` : path.extname(row.path.replace(/\.enc$/, ''))}`,
         contentType,
         data,
       });

@@ -940,7 +940,7 @@ function adminReply(deps, { now }) {
   const value = base
     ? `Here is your admin link. It works once, for 15 minutes:\n${link}`
     : `Your admin link is ready, but I don't know this app's web address. Open the app's website followed by this part (it works once, for 15 minutes):\n${link}`;
-  return { parts: [{ type: 'text', value }], summary: '[link]' };
+  return { parts: [{ type: 'text', value }], summary: '[link]', mirror: false };
 }
 
 /**

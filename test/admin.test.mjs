@@ -700,6 +700,16 @@ test('an admin who is only a member of a real home does not make it a test home;
   assert.equal(stats.people.members, 2);
 });
 
+test('messages of the demo phone line (public turns) are not counted as use', () => {
+  const db = openDb(':memory:');
+  const k = kit(db);
+  const now = Date.UTC(2026, 11, 15, 12, 0);
+  k.turn('in', now - 60_000);
+  db.prepare("INSERT INTO turns (at, who, direction, text, media, public) VALUES (?, 'u_0123456789', 'in', '', 0, 1)").run(now - 30_000);
+  const { daily } = adminStats(db, { now });
+  assert.equal(daily.at(-1).messages_in, 1);
+});
+
 test('the day of a row is its Europe/Berlin calendar day, not its UTC day', () => {
   const db = openDb(':memory:');
   const k = kit(db);

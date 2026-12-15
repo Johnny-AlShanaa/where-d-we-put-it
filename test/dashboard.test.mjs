@@ -12,7 +12,7 @@ import { createDemoHomeApi, createHomeApi } from '../src/home-api.js';
 import { createDashboardToken, endSession, exchangeToken, getSession, MAX_OPEN_TOKENS, SESSION_TTL_MS, TOKEN_TTL_MS } from '../src/core/dashboard.js';
 import { addInvite } from '../src/core/invites.js';
 import { parseHiddenLangs } from '../src/lang.js';
-import { chatIdFor, decision, fakeBrain, joinWithApproval, makeWorld } from './helpers.mjs';
+import { chatIdFor, decision, fakeBrain, homeCodeOfChat, itemRowsNamed, joinWithApproval, makeWorld, memberRowByChat } from './helpers.mjs';
 
 const A = '+10000000001'; // owner of the first home
 const B = '+10000000002';
@@ -32,9 +32,8 @@ const ALL_LANGS = [
 
 const text = (reply) => reply.parts[0].value;
 const count = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
-const memberOf = (w, sender) => w.db.prepare('SELECT * FROM members WHERE chat_id = ?').get(chatIdFor(sender));
-const homeCode = (w, owner) =>
-  w.db.prepare('SELECT h.invite_code AS code FROM homes h JOIN members m ON m.home_id = h.id WHERE m.chat_id = ?').get(chatIdFor(owner)).code;
+const memberOf = (w, sender) => memberRowByChat(w.db, chatIdFor(sender));
+const homeCode = (w, owner) => homeCodeOfChat(w.db, chatIdFor(owner));
 const tokenOf = (reply) => /#t=([A-Za-z0-9_-]{43})$/.exec(text(reply))?.[1];
 const addAction = (place, names, extra = {}) => ({ type: 'add_items', place, use_photo: false, items: names.map((name) => ({ name })), ...extra });
 
@@ -311,7 +310,7 @@ test('core: exchangeToken, getSession and endSession, including a member who is 
 test('owner only: a session of someone who is not the owner (any more) gets 403 and changes nothing', async (t) => {
   const ctx = await setup(t);
   const cookie = await login(ctx);
-  ctx.w.db.prepare(`UPDATE members SET role = 'member' WHERE chat_id = ?`).run(chatIdFor(A));
+  ctx.w.db.prepare(`UPDATE members SET role = 'member' WHERE id = ?`).run(memberOf(ctx.w, A).id);
   for (const [method, path, body] of [
     ['GET', '/api/home'],
     ['POST', '/api/home/invites', { contact: '+10000000077', lang: 'de' }],
@@ -529,9 +528,9 @@ test('a hidden language still shows for a home where someone uses it: member lan
   assert.equal(await has(), false);
 
   // the last detected language of a member (a regional code counts too)
-  w.db.prepare(`UPDATE members SET lang = 'ar-SA' WHERE chat_id = ?`).run(chatIdFor(A));
+  w.db.prepare(`UPDATE members SET lang = 'ar-SA' WHERE id = ?`).run(memberOf(w, A).id);
   assert.equal(await has(), true);
-  w.db.prepare(`UPDATE members SET lang = 'en' WHERE chat_id = ?`).run(chatIdFor(A));
+  w.db.prepare(`UPDATE members SET lang = 'en' WHERE id = ?`).run(memberOf(w, A).id);
   assert.equal(await has(), false);
 
   // the default language of a member, set through the API (a hidden code is still accepted)
@@ -555,7 +554,7 @@ test('a hidden language of another home does not leak into this one', async (t) 
   const ctx = await setup(t, { hidden: ['ar'] });
   const { w } = ctx;
   await w.send(D, 'START');
-  w.db.prepare(`UPDATE members SET preferred_lang = 'ar' WHERE chat_id = ?`).run(chatIdFor(D));
+  w.db.prepare(`UPDATE members SET preferred_lang = 'ar' WHERE id = ?`).run(memberOf(w, D).id);
   const cookie = await login(ctx);
   assert.equal((await ctx.call('GET', '/api/home', { cookie })).json.languages.some((l) => l.code === 'ar'), false);
 });
@@ -651,9 +650,9 @@ test('approve uses the language of each person, and a failed message does not un
     },
   });
   const { w } = ctx;
-  w.db.prepare(`UPDATE members SET preferred_lang = 'es' WHERE chat_id = ?`).run(chatIdFor(A));
+  w.db.prepare(`UPDATE members SET preferred_lang = 'es' WHERE id = ?`).run(memberOf(w, A).id);
   await w.send(B, 'START');
-  w.db.prepare(`UPDATE members SET preferred_lang = 'fr' WHERE chat_id = ?`).run(chatIdFor(B));
+  w.db.prepare(`UPDATE members SET preferred_lang = 'fr' WHERE id = ?`).run(memberOf(w, B).id);
   await w.send(B, `JOIN ${homeCode(w, A)}`);
   const cookie = await login(ctx);
   const [request] = (await ctx.call('GET', '/api/home', { cookie })).json.requests;
@@ -809,7 +808,7 @@ test('a photo is served only to a valid session of that home, never cached', asy
   await w.send(D, 'START');
   w.brain.next = decision({ actions: [addAction('attic', ['lamp'], { use_photo: true })] });
   await w.send(D, 'lamp in the attic', w.photo());
-  const lamp = w.db.prepare(`SELECT id FROM items WHERE name = 'lamp'`).get().id;
+  const lamp = itemRowsNamed(w.db, 'lamp')[0].id;
   assert.equal((await ctx.call('GET', `/api/home/photos/${lamp}`, { cookie })).status, 404);
   const cookieD = await login(ctx, D);
   assert.equal((await ctx.call('GET', `/api/home/photos/${lamp}`, { cookie: cookieD })).status, 200);
@@ -847,7 +846,7 @@ test('ids of another home are 404 for every endpoint, and nothing of that home c
   await w.send(B, 'START');
   await w.send(B, `JOIN ${homeCode(w, D)}`);
   const foreign = {
-    item: w.db.prepare(`SELECT id FROM items WHERE name = 'lamp'`).get().id,
+    item: itemRowsNamed(w.db, 'lamp')[0].id,
     member: memberOf(w, E).id,
     owner: memberOf(w, D).id,
     request: w.db.prepare('SELECT id FROM join_requests').get().id,

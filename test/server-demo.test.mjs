@@ -246,6 +246,7 @@ test('web sandbox turns never reach the public mirror or the user counter, and t
     MS_PROJECT_ID: 'proj_test',
     MS_INGEST_KEY: 'key_test',
     MS_USERS_ENDPOINT: `${counter.url}/users`,
+    MIRROR_NUMBERS: '+14155550123', // the control sender is the mirror line, so its turn is public
   });
 
   // control: a real (webhook) message is counted once and is in the mirror, with its text redacted

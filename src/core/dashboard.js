@@ -194,14 +194,14 @@ export function deleteHomeItem(db, { homeId, ownerId, itemId, now = Date.now() }
   return done ? { ok: true } : { ok: false, reason: 'not_found' };
 }
 
-/** The stored photo of an item of this home, or null: `{path, mime}`. */
+/** The stored photo of an item of this home, or null: `{id, path, mime}` (read it with readPhotoBytes from photo-files.js). */
 export function photoOfItem(db, homeId, itemId) {
   if (typeof itemId !== 'string') return null;
   const row = db
     .prepare(
-      `SELECT p.path AS path, p.mime AS mime FROM items i JOIN photos p ON p.id = i.photo_id AND p.home_id = i.home_id
+      `SELECT p.id AS id, p.path AS path, p.mime AS mime FROM items i JOIN photos p ON p.id = i.photo_id AND p.home_id = i.home_id
        WHERE i.id = ? AND i.home_id = ? AND i.deleted_at IS NULL`,
     )
     .get(itemId, homeId);
-  return row ? { path: row.path, mime: row.mime } : null;
+  return row ? { id: row.id, path: row.path, mime: row.mime } : null;
 }

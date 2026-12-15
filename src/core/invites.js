@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { getSecret, transaction } from '../store.js';
 import { SUPPORTED_LANGS } from '../lang.js';
 import { getHome } from './homes.js';
+import { seal } from './crypto.js';
 
 export { SUPPORTED_LANGS };
 
@@ -83,7 +84,7 @@ export function addInvite(db, { homeId, contact, lang, name = null, now = Date.n
     db.prepare('DELETE FROM invites WHERE sender_hash = ?').run(senderHash);
     const result = db
       .prepare('INSERT INTO invites (home_id, sender_hash, lang, name, hint, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(homeId, senderHash, lang, cleanName(name), contactHint(normalized), now);
+      .run(homeId, senderHash, lang, seal(db, 'invites.name', cleanName(name)), seal(db, 'invites.hint', contactHint(normalized)), now);
     return { ok: true, id: Number(result.lastInsertRowid) };
   });
 }
@@ -120,7 +121,17 @@ export function claimInvite(db, senderHash, { chatId = null, lang = null, now = 
     db.prepare(
       `INSERT INTO members (id, home_id, sender_hash, chat_id, display_name, role, lang, preferred_lang, hint, joined_at)
        VALUES (?, ?, ?, ?, ?, 'member', ?, ?, ?, ?)`,
-    ).run(memberId, home.id, senderHash, chatId || null, invite.name, lang, invite.lang, invite.hint || null, now);
+    ).run(
+      memberId,
+      home.id,
+      senderHash,
+      seal(db, 'members.chat_id', chatId || null),
+      seal(db, 'members.display_name', invite.name),
+      lang,
+      invite.lang,
+      seal(db, 'members.hint', invite.hint || null),
+      now,
+    );
     const member = { ...db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) };
     return { home, member, invite: { lang: invite.lang, name: invite.name } };
   });
