@@ -13,6 +13,7 @@
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.mjs\"",
     "test:encrypted": "node --env-file=test/test-data-key.env --disable-warning=ExperimentalWarning --test \"test/*.test.mjs\"",
     "new-data-key": "node scripts/new-data-key.mjs",
+    "check:model": "node --env-file=.env scripts/check-model.mjs",
     "build:labels": "node scripts/build-labels.mjs"
   },
   "dependencies": {

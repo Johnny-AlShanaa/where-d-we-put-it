@@ -189,6 +189,23 @@ test('output schema is strict: every object closed, all sixteen action types pre
   assert.deepEqual(Object.keys(schema.properties), ['lang', 'actions', 'show_photos', 'reply']);
 });
 
+test('output schema stays small enough for the API: actions with the same fields share one shape, the items are defined once', async () => {
+  const client = fakeClient(message(NONE));
+  await brainWith(client).think(INPUT);
+  const schema = client.calls[0].params.output_config.format.schema;
+  const shapes = schema.properties.actions.items.anyOf;
+  // 16 shapes were refused for every message (2026-12-15). A new action needs a shared shape or a real call first:
+  // npm run check:model
+  assert.ok(shapes.length <= 12, `${shapes.length} shapes, the API accepts about 12`);
+  const fields = shapes.map((v) => JSON.stringify(Object.entries(v.properties).filter(([k]) => k !== 'type')));
+  assert.equal(new Set(fields).size, fields.length, 'two shapes with the same fields must be one shape');
+  for (const type of ['add_items', 'need_place']) {
+    const shape = shapes.find((v) => v.properties.type.enum.includes(type));
+    assert.deepEqual(shape.properties.items, { $ref: '#/$defs/items' });
+  }
+  assert.deepEqual(Object.keys(schema.$defs.items.items.properties), ['name', 'description', 'tags', 'seasonal', 'count']);
+});
+
 test('the image goes in as base64 with its own media type, before the text', async () => {
   for (const mime of ['image/png', 'image/jpeg', 'image/webp', 'image/gif']) {
     const data = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00]);

@@ -188,13 +188,16 @@ const ITEM_SCHEMA = {
   required: ['name', 'description', 'tags', 'seasonal', 'count'],
   additionalProperties: false,
 };
-const ITEMS_SCHEMA = { type: 'array', items: ITEM_SCHEMA };
+const ITEMS_SCHEMA = { $ref: '#/$defs/items' }; // defined once, see OUTPUT_FORMAT
 const PHOTO_NUMBER = { anyOf: [{ type: 'integer' }, { type: 'null' }] }; // which photo of the message, or null
 
-function variant(type, properties = {}) {
+// The API compiles this schema into a grammar and refuses EVERY request (400 "compiled grammar is too large") when there
+// are too many different shapes: 16 separate action shapes were refused, 12 pass (measured on 2026-12-15). So actions with
+// the same fields share one shape. Unit tests cannot see the limit: run `npm run check:model` after any change here.
+function variant(types, properties = {}) {
   return {
     type: 'object',
-    properties: { type: { type: 'string', enum: [type] }, ...properties },
+    properties: { type: { type: 'string', enum: [types].flat() }, ...properties },
     required: ['type', ...Object.keys(properties)],
     additionalProperties: false,
   };
@@ -213,17 +216,11 @@ const DECISION_SCHEMA = {
           variant('move_item', { item_id: STRING, new_place: STRING }),
           variant('move_place', { place: STRING, new_place: STRING }),
           variant('rename_item', { item_id: STRING, new_name: STRING }),
-          variant('delete_item', { item_id: STRING }),
+          variant(['delete_item', 'trace_item'], { item_id: STRING }),
           variant('set_holder', { item_id: STRING, holder: { anyOf: [STRING, { type: 'null' }] }, by_me: { type: 'boolean' } }),
           variant('set_count', { item_id: STRING, count: { type: 'integer' } }),
-          variant('trace_item', { item_id: STRING }),
-          variant('undo'),
-          variant('forget_all_request'),
-          variant('dashboard_link'),
-          variant('export_list'),
           variant('set_my_name', { name: STRING }),
-          variant('invite_help'),
-          variant('none'),
+          variant(['undo', 'forget_all_request', 'dashboard_link', 'export_list', 'invite_help', 'none']),
         ],
       },
     },
@@ -235,7 +232,10 @@ const DECISION_SCHEMA = {
 };
 
 // The SDK helper puts the schema into the strict form the API expects (no zod needed).
-const OUTPUT_FORMAT = { type: 'json_schema', schema: jsonSchemaOutputFormat(DECISION_SCHEMA).schema };
+const OUTPUT_FORMAT = {
+  type: 'json_schema',
+  schema: jsonSchemaOutputFormat({ ...DECISION_SCHEMA, $defs: { items: { type: 'array', items: ITEM_SCHEMA } } }).schema,
+};
 
 // ---------------------------------------------------------------------------------------------
 // Building the user turn.
