@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createShutdown } from '../src/shutdown.js';
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -89,4 +90,12 @@ test('a second signal changes nothing', async () => {
   await Promise.all([shutdown.stop(), shutdown.stop()]);
   assert.deepEqual(exits, [0]);
   assert.equal(server.closed, 1);
+});
+
+// Under `npm start` the stop signal ends npm's shell and never reaches the server, so the host runs node directly.
+test('the host starts node directly, with the same command as npm start', () => {
+  const read = (name) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'));
+  const command = read('railpack.json').deploy.startCommand;
+  assert.match(command, /^node /);
+  assert.equal(command, read('package.json').scripts.start);
 });

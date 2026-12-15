@@ -123,6 +123,7 @@ Without the id voice messages are switched off and the bot asks the person to ty
 ```
 src/server.js       routes and wiring
 src/shutdown.js     clean stop on a deploy: accepted messages are finished first
+railpack.json       start command on Railway: node directly, so the stop signal reaches it
 src/linq.js         webhook verification, sending, attachments
 src/inbound.js      one inbound message from start to finish, text-free log lines
 src/agent.js        commands, language, calls the brain, runs actions, builds the reply
