@@ -29,6 +29,7 @@ import { luxorConfigured } from './luxor.js';
 import { sharedTranscriber, voiceSnapshotId } from './luxor-voice.js';
 import { createVoice } from './voice.js';
 import { publicBaseUrl, safeBaseUrl, serveBrand } from './brand.js';
+import { createShutdown } from './shutdown.js';
 import * as media from './media.js';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -251,7 +252,7 @@ async function handleWebhook(req, res) {
 
   if (event.event_type !== 'message.received') return;
   if (!firstTimeEvent(event.event_id)) return;
-  processInbound(event, receivedAt).catch((err) => console.error('[agent] failed:', safeError(err)));
+  shutdown.track(processInbound(event, receivedAt)).catch((err) => console.error('[agent] failed:', safeError(err)));
 }
 
 /**
@@ -333,6 +334,9 @@ function warmUpBrain() {
     (err) => console.warn(`[warmup] error ${err?.code || 'UNKNOWN'} ${Date.now() - started}ms`),
   );
 }
+
+const shutdown = createShutdown({ server });
+process.on('SIGTERM', shutdown.stop);
 
 server.listen(PORT, () => {
   console.log(`Listening on http://localhost:${PORT}  (webhook: POST /webhook)`);
