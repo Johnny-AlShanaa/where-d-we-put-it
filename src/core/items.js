@@ -569,7 +569,7 @@ export function addNote(db, { home, member, itemId, note, undo = null, now = Dat
       parts.push(fact);
       while (parts.length > 1 && parts.join('; ').length > MAX_DESCRIPTION_CHARS) parts.shift();
       setDescribed(db, homeId, itemId, parts.join('; '), now);
-      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_description', item_id: itemId, description: before.description }], `Noted about ${before.name}: ${fact}`);
+      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_description', item_id: itemId, description: before.description }], `Note on ${before.name}: ${fact}`);
     }
     return getItem(db, homeId, itemId);
   });

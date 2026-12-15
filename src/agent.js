@@ -61,6 +61,7 @@ import {
   undoGroup,
   undoLast,
 } from './core/items.js';
+import { asksSomething, rememberQuestion, takeQuestion } from './core/last-question.js';
 
 const MAX_ACTIONS = 20;
 const MAX_PHOTOS_BACK = 3;
@@ -1172,7 +1173,8 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   // 2. Commands that never reach the AI.
   let pending = getPending(db, member.id, now);
-  const questionOpen = pending !== null || hasOpenJoinRequest(db, member, now); // the app waits for this member's answer
+  const question = takeQuestion(member.id, now); // what the bot asked last ("which one?"); it counts for this message only
+  const questionOpen = pending !== null || question !== null || hasOpenJoinRequest(db, member, now); // the app waits for this member's answer
 
   if (pending?.kind === 'confirm_forget') {
     if (isYes(text)) {
@@ -1295,6 +1297,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     input.pending = pendingView(pending.kind, pending.payload, carriedPhotos(pending));
   }
   if (nameOpen && !input.pending) input.pending = { kind: 'ask_name', payload: {} };
+  if (question && !input.pending) input.pending = { kind: 'question', payload: question };
   const last = lastAction(db, member.id, home.id);
   if (last) input.lastAction = last;
   // What is left of the 15 s once the waiting and the photos took theirs (the brain never takes more than its own 10 s).
@@ -1373,7 +1376,9 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   let value = typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '';
   if (!value) value = call(COPY.done, lang);
-  const notices = readable.length > 0 || kept.length === 0 ? problems : problems.filter((p) => !p.kept);
+  // A photo that could be kept but not read is only left out of the notes when it ended up on something.
+  const linked = (p) => p.kept && (outcome.storedPhotos.has(stored.get(p.n)) || getPending(db, member.id, now) !== null);
+  const notices = readable.length > 0 || kept.length === 0 ? problems : problems.filter((p) => !linked(p));
   if (notices.length > 0) value += `\n\n${sayProblems(notices)}`;
   if (extraPhotos > 0) value += `\n\n${call(COPY.extraPhotos, lang, MAX_PHOTOS_PER_MESSAGE)}`;
 
@@ -1387,6 +1392,8 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     }
   }
   const answer = { parts, summary: value };
+  // Nothing was done and the reply asks something: the next message may be the answer to it.
+  if (text && outcome.applied === 0 && asksSomething(decision?.reply)) rememberQuestion(member.id, { said: text, asked: value, before: question }, now);
   // After a save, with no question left open, a member without a name is asked for it (once): see withNameAsk.
   if (outcome.saved && !getPending(db, member.id, now)) {
     const brainLang = baseLang(decision?.lang);

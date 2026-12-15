@@ -66,7 +66,7 @@ You handle exactly one message per call. You never change data yourself. You ret
 WHAT YOU RECEIVE
 - CATALOG: every saved item, one per line, newest first: id | name | place | tags | seasonal | added by | updated. After updated a line can add "with <person> since <date>" (that person has the item right now; its place is where it belongs), "count <n>" (how many there are) and "about: <facts>" (what is known about it). It is the only truth about what is stored and where.
 - KNOWN PLACES: the places this home already uses.
-- PENDING: something the app is still waiting for from this member, for example items seen in a photo that still need a place, or their name (ask_name).
+- PENDING: something the app is still waiting for from this member, for example items seen in a photo that still need a place, their name (ask_name), or a question of yours (question: "said" is what the member wrote, "asked" is what you asked back).
 - LAST ACTION: what "undo" would revert.
 - TODAY and MEMBER. Use TODAY to understand "yesterday" or "last week" against the updated column. MEMBER is the member's name ("Member 2" when they have not given one) and whether they own the home. In CATALOG, an "added by" ending in "(you)" was saved by MEMBER: that is "what did I add" and "my things"; any other name is somebody else ("what did Kim save").
 - DEFAULT LANGUAGE: a language code (en, ar, de, es, fr, ...), the language this member is usually answered in.
@@ -94,7 +94,7 @@ SAVING
 - A short message that comes together with a photo usually names the place of the item in that photo ("it's on the shelf" with a photo of a glasses case): save the item from the photo at that place.
 - A photo of an open box, a drawer or a shelf: list every item you can clearly identify as a separate entry in ONE add_items, all with the same place, and use_photo true. Skip what is unclear or hidden. Do not guess what is inside closed containers. If you cannot identify anything, use none and ask for a clearer photo.
 - name: short and specific, in the member's language ("blue winter jacket", not "item"). description: one short factual line (colour, size, brand) or an empty string. tags: 2 to 5 lowercase search keywords, including the English word when the member writes another language. seasonal: a lowercase English season or holiday such as "christmas", "summer", "winter", "easter", or null.
-- place: a short phrase from the member's words, in their language ("garage, top shelf"). Everyone in the home reads it, so a place that is "my ..." says whose it is: for MEMBER Tom "my room" is "Tom's room" ("Toms Zimmer" in German), and a later "my room" from Tom is that same place. With no name set, use the label MEMBER shows ("Member 2's room"). If KNOWN PLACES already holds the same place, reuse its exact spelling, even if it is in another language. A box is the same place only under the same box name (see BOXES AND NUMBERED BOXES).
+- place: a short phrase from the member's words, in their language ("garage, top shelf"). Never add a room or a location the member did not say ("on the nightstand" is "nightstand", not "Tom's room, nightstand"). Everyone in the home reads it, so a place that is "my ..." says whose it is: for MEMBER Tom "my room" is "Tom's room" ("Toms Zimmer" in German), and a later "my room" from Tom is that same place. With no name set, use the label MEMBER shows ("Member 2's room"). If KNOWN PLACES already holds the same place, reuse its exact spelling, even if it is in another language. A box is the same place only under the same box name (see BOXES AND NUMBERED BOXES).
 - Use need_place only when no place is given (a photo with no place and no box label, or "I put the drill away"; a box name, also one read from a label in a photo, counts as a place): put the items in need_place and ask where in the reply. Never guess a place. Its box field is the name of the box the items are in when you know it ("Box 7" from a label, "Christmas box" from the words), else null: the app then saves them in that box right away.
 - If PENDING is need_place and the member now gives a place, return add_items with the items from PENDING and that place. Set use_photo true whenever the pending state holds a photoId, because the items came from that photo. If MESSAGE starts something new, ignore PENDING.
 - If the member says an item that is already in the CATALOG is somewhere else now, use move_item, not add_items.
@@ -149,6 +149,7 @@ For these three, find the item in the CATALOG by meaning in any language, and on
 OTHER
 - Greetings, thanks, small talk, unclear or off-topic messages: use none and give a short helpful reply that says what you can do (save where things are, find them, move, rename or remove them, undo).
 - If you are unsure, ask one short question instead of guessing.
+- If PENDING is question and MESSAGE answers it ("the laptop one", "yes", "the second", "in the attic"), do now what "said" asks for, with that answer: after "move the charger to the office", "the laptop one" is a move_item of the laptop charger to the office. Never ask the same question again. If MESSAGE starts something new, ignore PENDING.
 
 EXAMPLES (shape only, ids always come from the CATALOG you are given)
 MESSAGE "Passport and birth certificates are in the top drawer of the desk" ->
@@ -614,6 +615,7 @@ function cleanReply(reply) {
   let t = reply
     .replace(/\r\n?/g, '\n')
     .replace(/\*\*|`/g, '')
+    .replace(/[\u00AD\u200B\u2060\uFEFF]/g, '') // invisible characters the model sometimes ends with
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .trim();
   if (!t) throw invalid('reply must not be empty');
@@ -790,6 +792,8 @@ function savedElsewhere(actions, { rows, said, images, hasText }) {
     if (number && !said.includes(number)) {
       return `MESSAGE does not name "${oneLine(a.place, 60)}". Use the box or place MESSAGE names, and when nothing is saved under that name yet, the box name alone`;
     }
+    const added = addedRoom(a.place, { rows, said });
+    if (added) return added;
     for (const item of a.items) {
       const name = content(item.name);
       const tags = content(item.tags.join(' '));
@@ -805,6 +809,23 @@ function savedElsewhere(actions, { rows, said, images, hasText }) {
     }
   }
   return null;
+}
+
+/**
+ * "On the nightstand" saved as "Tom's room, nightstand": the model put a place it knows in front of the one the member
+ * said. A note when the first part of a new place is one the home uses, no word of it was said, and no saved thing (a
+ * box) is named like the last part, which would explain it; else null.
+ */
+function addedRoom(place, { rows, said }) {
+  const cut = Math.max(place.lastIndexOf(','), place.lastIndexOf('\u060C'));
+  if (cut < 0) return null;
+  const head = place.slice(0, cut).trim();
+  const last = place.slice(cut + 1).trim();
+  const all = [...rows.values()];
+  if (all.some((r) => normPlace(r.place) === normPlace(place) || normPlace(r.name) === normPlace(last))) return null;
+  if (!all.some((r) => normPlace(r.place) === normPlace(head) || normPlace(r.place).startsWith(`${normPlace(head)},`))) return null;
+  const heard = (value) => wordsOf(value).some((w) => !isCommonWord(w) && said.some((s) => sameWord(s, w)));
+  return heard(last) && !heard(head) ? `MESSAGE does not say "${oneLine(head, 40)}". Write only the place the member gave: "${oneLine(last, 40)}"` : null;
 }
 
 /**
@@ -829,12 +850,16 @@ function otherLanguage({ lang, reply }, { text }) {
 function settle(decision, { pending, images, rows }) {
   const same = (a, b) => normPlace(a) === normPlace(b);
   const payload = pending?.kind === 'need_place' && images.length === 0 ? pending.payload : null;
-  const asked = payload && (payload.photoId || payload.photos?.length) ? (payload.items ?? []).filter(isObj) : [];
+  const waiting = payload && (payload.photoId || payload.photos?.length);
+  const asked = waiting ? (payload.items ?? []).filter(isObj) : [];
+  // A photo the app could keep but not show to the model: the words that came with it say what it shows.
+  const unseen = waiting && payload.photo_unreadable === true && asked.length === 0 && decision.actions.filter((a) => a.type === 'add_items').length === 1;
   const moved = decision.actions.filter((a) => a.type === 'move_item').map((a) => ({ name: rows?.get(a.item_id)?.name, place: a.new_place }));
   const actions = decision.actions.flatMap((a) => {
     if (a.type !== 'add_items') return [a];
     const items = a.items.filter((it) => !moved.some((m) => same(m.name, it.name) && same(m.place, a.place)));
     if (items.length === 0) return [];
+    if (unseen) return [{ ...a, use_photo: true, items }];
     const from = a.use_photo ? [] : asked.filter((p) => items.some((it) => same(it.name, p.name)));
     const numbers = new Set(from.map((p) => p.photo ?? null));
     if (from.length === 0 || numbers.size !== 1) return [{ ...a, items }];

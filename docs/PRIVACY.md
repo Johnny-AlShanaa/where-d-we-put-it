@@ -18,13 +18,14 @@ This page is for people who use the bot, and for anyone judging it. It says what
 |---|---|---|
 | Item names, descriptions, places, tags, season | SQLite database `DATA_DIR/app.db` | Encrypted field by field (needs `DATA_KEY`) |
 | Place history of an item (from and to) | database | Encrypted |
-| Who has an item right now ("With Maria"), as the member said it or his own name | database | Encrypted (`items.held_by`) |
+| Who has an item right now ("With Maria"), as the member said it or their own name | database | Encrypted (`items.held_by`) |
 | Names of homes, display names of members, hints ("last 2 digits"), chat ids | database | Encrypted |
 | The name a member goes by (said in chat, set by the owner in the dashboard, or given in an invite) | database (`members.display_name`) | Encrypted, like every other personal text. It is checked first: one line, up to 40 characters, no number or address |
 | Names and hints of people invited in advance | database | Encrypted |
 | Join requests: chat id and hint | database | Encrypted |
 | An open question to a member (what the bot asked and is waiting for) | database | Encrypted |
 | The undo step of each member (what to put back, and a one-line summary) | database | Encrypted |
+| The last question the bot asked you, with your message it was about (so a short answer like "the laptop one" makes sense) | memory of the server only | Never written to disk, gone with your next message or after 10 minutes |
 | The text of a message turn (the redacted copy kept for the mirror and debugging) | database | Encrypted, deleted after 7 days |
 | Photos | files in `DATA_DIR/photos/<home>/` | Encrypted, one file each, name ends in `.enc`. A photo up to 10 MB is kept as it arrived (its metadata, such as the place it was taken, stays inside it). A bigger one is kept scaled down to 4096 px, without that metadata, and the original is not kept |
 | Who is who: a member's sender | database | A keyed hash (HMAC-SHA256) only, never the number or e-mail |

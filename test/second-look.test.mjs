@@ -161,7 +161,7 @@ test('a note goes after the description, is kept once, undo takes it away, and a
   const box = save('attic', { name: 'Christmas box', description: 'red lid' });
   assert.equal(addNote(db, { ...ctx, itemId: box.id, note: 'says FRAGILE' }).description, 'red lid; says FRAGILE');
   assert.equal(addNote(db, { ...ctx, itemId: box.id, note: 'Says  fragile' }).description, 'red lid; says FRAGILE', 'the same fact twice');
-  assert.equal(lastAction(db, a.member.id, a.home.id).summary, 'Noted about Christmas box: says FRAGILE');
+  assert.equal(lastAction(db, a.member.id, a.home.id).summary, 'Note on Christmas box: says FRAGILE');
   assert.equal(catalog(db, a.home.id)[0].description, 'red lid; says FRAGILE');
   assert.equal(undoLast(db, ctx).ok, true);
   assert.equal(getItem(db, a.home.id, box.id).description, 'red lid');
@@ -300,4 +300,28 @@ test('when the second look fails, the first answer is used: a doubt never turns 
     const d = await brain.think({ text: 'move the charger to the office', catalog: CHARGERS, places: [], memberName: 'Tom' });
     assert.deepEqual([n, d.actions[0].type], [2, 'move_item'], name);
   }
+});
+
+test('a room the member did not say is not put in front of the place', async () => {
+  const rows = [row('g', 'gym bag', "Tom's room"), row('k', 'box 4', 'cellar')];
+  const right = answer(add('nightstand', thing('glasses')));
+  const r = await ask('the glasses are on the nightstand', answer(add("Tom's room, nightstand", thing('glasses'))), { catalog: rows, second: right });
+  assert.equal(r.asked, 2);
+  assert.match(r.note, /does not say "Tom's room".*only the place the member gave: "nightstand"/);
+  const once = async (text, place) => assert.equal((await ask(text, answer(add(place, thing('glasses'))), { catalog: rows })).asked, 1, place);
+  await once('the glasses are on the nightstand in my room', "Tom's room, nightstand"); // said
+  await once('the glasses are in box 4', 'cellar, box 4'); // where box 4 is, is known
+  await once('the glasses are in the garage on the shelf', 'garage, shelf'); // a new place
+});
+
+test('invisible characters at the end of a reply are removed', () => {
+  assert.equal(validateDecision({ ...ASK, reply: 'Already saved. \u00AD\u200B' }, new Set()).reply, 'Already saved.');
+});
+
+test('a photo the app could keep but not read is linked to the one thing its words save', async () => {
+  const pending = { kind: 'need_place', payload: { items: [], photoId: 'p1', photo_unreadable: true } };
+  const [one] = await settled('the glasses are on the nightstand', answer(add('nightstand', thing('glasses'))), { pending });
+  assert.equal(one.use_photo, true);
+  const both = await settled('the glasses are on the nightstand, the keys in the hall', { ...ASK, reply: 'Saved.', actions: [add('nightstand', thing('glasses')), add('hall', thing('keys'))] }, { pending });
+  assert.deepEqual(both.map((a) => a.use_photo), [false, false], 'two places: which one the photo shows is not clear');
 });

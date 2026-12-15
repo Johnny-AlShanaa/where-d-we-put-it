@@ -164,6 +164,7 @@ const HALLWAY = [
   item('h8', 'Face masks', 'hallway, drawer', ['masks'], null, 'Sara', 9),
   item('h9', 'Phone charger', 'hallway, drawer', ['charger'], null, 'Sara', 9),
 ];
+const WHICH_CHARGER = { kind: 'question', payload: { said: 'move the charger to the office', asked: 'Which charger do you mean? I have a phone charger in the hallway drawer, a laptop charger on the living room desk and a camera charger in the attic.' } };
 const noteOn = (id, re) => (d) => (d.actions.some((a) => a.type === 'add_note' && a.item_id === id && re.test(a.note)) ? [] : [`no note ${re} on ${id}`]);
 
 const BOX_GARAGE = /^garage, christmas box$/;
@@ -707,6 +708,44 @@ const CASES = [
     label: 'SMALL 11 the same thing at the same place again is saved, not questioned away',
     catalog: TRACK_HOME, text: 'the batteries are in the drawer by the stove in the kitchen',
     expect: { types: ['add_items', 'move_item', 'none'], forbid: ['delete_item', 'set_count'], lang: 'en' },
+  },
+  {
+    label: 'SMALL 12 no room is added that nobody said',
+    catalog: [item('r1', 'Gym bag', "Tom's room", ['gym', 'bag'], null, 'Tom', 1), item('r2', 'Tent', 'attic', ['tent'], null, 'Tom', 2)],
+    memberName: 'Tom', memberNamed: true, memberRole: 'owner', text: 'the glasses are on the nightstand',
+    expect: { only: ['add_items'], lang: 'en', added: [/glasses/i], place: /^nightstand$/ },
+  },
+
+  // ---- the short answer to a question the bot asked (src/core/last-question.js) ----
+  {
+    label: 'ASKED 1 "the laptop one" after "which charger?"',
+    catalog: CHARGERS, text: 'the laptop one', pending: WHICH_CHARGER,
+    expect: { only: ['move_item'], lang: 'en', moves: { c2: /office/ } },
+  },
+  {
+    label: 'ASKED 2 "the one in the attic"',
+    catalog: CHARGERS, text: 'the one in the attic', pending: WHICH_CHARGER,
+    expect: { only: ['move_item'], lang: 'en', moves: { c3: /office/ } },
+  },
+  {
+    label: 'ASKED 3 "yes" after "did you mean the laptop charger?"',
+    catalog: CHARGERS, text: 'yes', pending: { kind: 'question', payload: { said: 'move the charger to the office', asked: 'Did you mean the laptop charger in the living room?' } },
+    expect: { only: ['move_item'], moves: { c2: /office/ } },
+  },
+  {
+    label: 'ASKED 4 something new instead of an answer',
+    catalog: CHARGERS, text: 'where is the camera?', pending: WHICH_CHARGER,
+    expect: { only: ['none'], lang: 'en', reply: [/attic/i] },
+  },
+  {
+    label: 'ASKED 5 a number after "how many are there now?"',
+    catalog: TRACK_HOME, text: '3', pending: { kind: 'question', payload: { said: 'I used one light bulb', asked: 'Got it. How many light bulbs are there now?' } },
+    expect: { only: ['set_count'], counts: { t6: 3 } },
+  },
+  {
+    label: 'ASKED 6 DE "die vom Laptop"',
+    catalog: CHARGERS, text: 'das vom Laptop', pending: { kind: 'question', payload: { said: 'Das Ladeger\u00e4t ist jetzt im B\u00fcro', asked: 'Welches Ladeger\u00e4t meinst du: das vom Handy, vom Laptop oder von der Kamera?' } },
+    expect: { only: ['move_item'], lang: 'de', moves: { c2: /b\u00fcro|office/ } },
   },
 ];
 
