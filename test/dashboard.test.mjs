@@ -402,7 +402,7 @@ test('GET /api/home has exactly the agreed keys and field names, times in epoch 
   const res = await ctx.call('GET', '/api/home', { cookie });
   assert.equal(res.status, 200);
   const body = res.json;
-  assert.deepEqual(Object.keys(body).sort(), ['home', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
+  assert.deepEqual(Object.keys(body).sort(), ['export_ready', 'home', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
   assert.deepEqual(body.home, { name: null, invite_code: homeCode(w, A) });
   assert.deepEqual(body.me, { member_id: memberOf(w, A).id, role: 'owner' });
   assert.deepEqual(body.languages, ALL_LANGS);
@@ -920,7 +920,7 @@ test('demo: the same shape as the real one, with sample people and every request
   const d = await setupDemo(t);
   const res = await d.call('GET', '/api/demo/home', d.as(S1));
   assert.equal(res.status, 200);
-  assert.deepEqual(Object.keys(res.json).sort(), ['home', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
+  assert.deepEqual(Object.keys(res.json).sort(), ['export_ready', 'home', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
   assert.deepEqual(res.json.languages, ALL_LANGS);
   assert.equal(res.json.me.role, 'owner');
   assert.equal(res.json.items.length, 8);

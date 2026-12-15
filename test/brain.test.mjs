@@ -127,6 +127,33 @@ test('prompt: any wording that asks for the dashboard or settings is dashboard_l
   assert.doesNotMatch(prompt, /[\u2013\u2014]/, 'no em or en dash');
 });
 
+test('prompt: any wording that asks for the whole list, a PDF or an inventory is export_list, one place is still a search', async () => {
+  const client = fakeClient(message(NONE));
+  await brainWith(client).think(INPUT);
+  const prompt = client.calls[0].params.system[0].text;
+  assert.match(prompt, /^- Home list: any message, in any language, dialect or wording, that asks for the whole list of what is stored, an inventory, a PDF or an export of everything/m);
+  assert.match(prompt, /uses export_list and nothing else/);
+  assert.match(prompt, /"schick mir die Liste"/);
+  assert.match(prompt, /The app makes the PDF and sends it later, so the reply is one short line/);
+  assert.match(prompt, /a question about one place or one item \("what's in the garage\?", "where is the drill\?"\) is still a search/);
+  assert.doesNotMatch(prompt, /[\u2013\u2014]/, 'no em or en dash');
+});
+
+test('export_list has no fields: it is accepted alone, extra fields are dropped, near misses are rejected', () => {
+  const ok = validateDecision({ ...NONE, reply: 'On it.', actions: [{ type: 'export_list' }] }, new Set());
+  assert.deepEqual(ok.actions, [{ type: 'export_list' }]);
+  const junk = validateDecision({ ...NONE, reply: 'On it.', actions: [{ type: 'export_list', url: 'https://evil.example', format: 'html' }] }, new Set());
+  assert.deepEqual(junk.actions, [{ type: 'export_list' }], 'the model cannot smuggle a field into the action');
+  assert.deepEqual(
+    validateDecision({ ...NONE, actions: [{ type: 'none' }, { type: 'export_list' }] }, new Set()).actions,
+    [{ type: 'export_list' }],
+    'none is dropped when the list is asked for',
+  );
+  for (const type of ['export', 'export_lists', 'Export_list', 'list_export', 'pdf', '']) {
+    assert.throws(() => validateDecision({ ...NONE, actions: [{ type }] }, new Set()), { code: 'INVALID_OUTPUT' }, type);
+  }
+});
+
 test('prompt: still one static string with the cache marker, and the rest of the rules are intact', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);
@@ -140,7 +167,7 @@ test('prompt: still one static string with the cache marker, and the rest of the
   }
 });
 
-test('output schema is strict: every object closed, all nine action types present', async () => {
+test('output schema is strict: every object closed, all ten action types present', async () => {
   const client = fakeClient(message(NONE));
   await brainWith(client).think(INPUT);
   const schema = client.calls[0].params.output_config.format.schema;
@@ -157,7 +184,7 @@ test('output schema is strict: every object closed, all nine action types presen
   })(schema);
   assert.deepEqual(
     enums.sort(),
-    ['add_items', 'dashboard_link', 'delete_item', 'forget_all_request', 'move_item', 'need_place', 'none', 'rename_item', 'undo'],
+    ['add_items', 'dashboard_link', 'delete_item', 'export_list', 'forget_all_request', 'move_item', 'need_place', 'none', 'rename_item', 'undo'],
   );
   assert.deepEqual(Object.keys(schema.properties), ['lang', 'actions', 'show_photos', 'reply']);
 });
@@ -282,9 +309,10 @@ test('every action type passes validation', () => {
       { type: 'undo' },
       { type: 'forget_all_request' },
       { type: 'dashboard_link' },
+      { type: 'export_list' },
     ],
   }, known);
-  assert.deepEqual(d.actions.map((a) => a.type), ['add_items', 'need_place', 'move_item', 'rename_item', 'delete_item', 'undo', 'forget_all_request', 'dashboard_link']);
+  assert.deepEqual(d.actions.map((a) => a.type), ['add_items', 'need_place', 'move_item', 'rename_item', 'delete_item', 'undo', 'forget_all_request', 'dashboard_link', 'export_list']);
 });
 
 test('dashboard_link has no fields: it is accepted alone, extra fields are dropped, near misses are rejected', () => {

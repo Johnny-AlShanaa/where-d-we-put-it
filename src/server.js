@@ -13,6 +13,15 @@ import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
 import { createDemoHomeApi, createHomeApi } from './home-api.js';
 import { deliverReply } from './deliver.js';
 import { parseHiddenLangs } from './lang.js';
+import {
+  createDailyBudget,
+  createHomeExporter,
+  DEMO_LISTS_PER_IP_HOUR,
+  DEMO_LISTS_PER_SESSION_HOUR,
+  HOME_LISTS_PER_HOUR,
+  parseDailyCap,
+} from './home-export.js';
+import { luxorConfigured } from './luxor.js';
 import { publicBaseUrl, safeBaseUrl, serveBrand } from './brand.js';
 import * as media from './media.js';
 
@@ -47,18 +56,30 @@ try {
   };
 }
 
+// The home list PDF is rendered in a Luxor sandbox (needs LUXOR_API_KEY; LUXOR_SNAPSHOT_ID makes it fast).
+// One daily budget (LUXOR_DAILY_CAP lists per UTC day) is shared by iMessage, the owner dashboard and the sample home.
+const HOUR_MS = 60 * 60 * 1000;
+const listBudget = createDailyBudget({ cap: parseDailyCap(process.env.LUXOR_DAILY_CAP) });
+const homeExporter = createHomeExporter({ budget: listBudget, limits: { home: { limit: HOME_LISTS_PER_HOUR, windowMs: HOUR_MS } } });
+const demoExporter = createHomeExporter({
+  budget: listBudget,
+  limits: { session: { limit: DEMO_LISTS_PER_SESSION_HOUR, windowMs: HOUR_MS }, ip: { limit: DEMO_LISTS_PER_IP_HOUR, windowMs: HOUR_MS } },
+});
+if (process.env.LUXOR_API_KEY && !luxorConfigured()) console.warn('[config] LUXOR_API_KEY does not look like a Luxor key (it must start with lx_ or tk_), the home list is switched off');
+
 // uploadsEnabled: photos may be uploaded to Linq ahead of time (needs the Linq key).
-const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY) };
+const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter };
 const demoGuard = createDemoGuard();
 const processInbound = createInboundProcessor({ agentDeps });
 // The web sandbox: its own in-memory homes, never mixed with real ones (see src/demo.js).
 const demoSandbox = createDemoSandbox({ brain });
 // The owner's dashboard API. Messages to members (approve, deny) go out through the same sender as replies.
-const homeApi = createHomeApi({ db, send: (chatId, parts) => deliverReply(chatId, parts), dataDir: DATA_DIR });
+const homeApi = createHomeApi({ db, send: (chatId, parts) => deliverReply(chatId, parts), dataDir: DATA_DIR, exporter: homeExporter });
 // Its demo twin for the web sandbox: no login, no messages. Own budget (the dashboard calls no model).
 const demoHomeApi = createDemoHomeApi({
   sandbox: demoSandbox,
   guard: createDemoGuard({ perIp: 120, perSession: 600, daily: 5000 }),
+  exporter: demoExporter,
 });
 
 function readBody(req, limit = 1_000_000) {

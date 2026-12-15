@@ -223,17 +223,121 @@ export const COPY = {
     es: 'Solo el dueño del hogar puede abrir el panel.',
     fr: 'Seul le propriétaire de la maison peut ouvrir le tableau de bord.',
   },
+  // ---- the home list as a PDF (src/home-export.js, rendered in a Luxor sandbox, src/luxor.js) ----
+  listAck: {
+    en: 'Putting your home list together, about 30 seconds.',
+    ar: 'أجهّز قائمة بيتك الآن، يستغرق ذلك حوالي 30 ثانية.',
+    de: 'Ich stelle die Liste deines Zuhauses zusammen, das dauert etwa 30 Sekunden.',
+    es: 'Estoy preparando la lista de tu hogar, tarda unos 30 segundos.',
+    fr: 'Je prépare la liste de ta maison, ça prend environ 30 secondes.',
+  },
+  listEmpty: {
+    en: "There's nothing saved in your home yet, so there's no list to make. Tell me where you put something and I'll start one.",
+    ar: 'لا يوجد شيء محفوظ في بيتك بعد، لذلك لا توجد قائمة. أخبرني أين وضعت شيئاً وسأبدأ واحدة.',
+    de: 'In deinem Zuhause ist noch nichts gespeichert, also gibt es keine Liste. Sag mir, wo du etwas hingelegt hast, dann fange ich eine an.',
+    es: 'Todavía no hay nada guardado en tu hogar, así que no hay lista. Dime dónde pusiste algo y empiezo una.',
+    fr: "Il n'y a encore rien d'enregistré dans ta maison, donc pas de liste. Dis-moi où tu as rangé quelque chose et j'en commence une.",
+  },
+  listUnavailable: {
+    en: "I can't make the list right now, please try again later.",
+    ar: 'لا أستطيع إعداد القائمة الآن، حاول مرة أخرى لاحقاً.',
+    de: 'Ich kann die Liste gerade nicht erstellen, bitte versuche es später noch einmal.',
+    es: 'No puedo preparar la lista ahora mismo, inténtalo de nuevo más tarde.',
+    fr: 'Je ne peux pas préparer la liste pour le moment, réessaie plus tard.',
+  },
+  listLimit: {
+    en: 'I already made a few lists for your home in the last hour. Please ask again a little later.',
+    ar: 'أعددت عدة قوائم لبيتك خلال الساعة الأخيرة. اطلب مرة أخرى بعد قليل.',
+    de: 'Ich habe in der letzten Stunde schon einige Listen für dein Zuhause erstellt. Bitte frag in einer Weile noch einmal.',
+    es: 'Ya preparé varias listas de tu hogar en la última hora. Pídemela otra vez un poco más tarde.',
+    fr: "J'ai déjà préparé plusieurs listes pour ta maison dans la dernière heure. Redemande un peu plus tard.",
+  },
+  listSendFailed: {
+    en: "I made your list but couldn't send the file. Please ask me again in a moment.",
+    ar: 'أعددت قائمتك لكن لم أستطع إرسال الملف. اطلبها مني مرة أخرى بعد قليل.',
+    de: 'Ich habe deine Liste erstellt, konnte die Datei aber nicht senden. Bitte frag gleich noch einmal.',
+    es: 'Preparé tu lista pero no pude enviar el archivo. Pídemela otra vez en un momento.',
+    fr: "J'ai préparé ta liste mais je n'ai pas pu envoyer le fichier. Redemande-la dans un instant.",
+  },
+  // The words inside the PDF itself (src/home-list.js).
+  listHeading: {
+    en: 'Home inventory',
+    ar: 'جرد البيت',
+    de: 'Inventar des Zuhauses',
+    es: 'Inventario del hogar',
+    fr: 'Inventaire de la maison',
+  },
+  listHomeName: {
+    en: 'Our home',
+    ar: 'بيتنا',
+    de: 'Unser Zuhause',
+    es: 'Nuestro hogar',
+    fr: 'Notre maison',
+  },
+  listCounts: {
+    en: (items, places, photos) =>
+      `${items} ${items === 1 ? 'thing' : 'things'} in ${places} ${places === 1 ? 'place' : 'places'}${photos ? `, ${photos} ${photos === 1 ? 'photo' : 'photos'}` : ''}`,
+    ar: (items, places, photos) => `${items} من الأغراض في ${places} من الأماكن${photos ? `، ${photos} من الصور` : ''}`,
+    de: (items, places, photos) =>
+      `${items} ${items === 1 ? 'Eintrag' : 'Einträge'} an ${places} ${places === 1 ? 'Ort' : 'Orten'}${photos ? `, ${photos} ${photos === 1 ? 'Foto' : 'Fotos'}` : ''}`,
+    es: (items, places, photos) =>
+      `${items} ${items === 1 ? 'objeto' : 'objetos'} en ${places} ${places === 1 ? 'lugar' : 'lugares'}${photos ? `, ${photos} ${photos === 1 ? 'foto' : 'fotos'}` : ''}`,
+    fr: (items, places, photos) =>
+      `${items} ${items === 1 ? 'objet' : 'objets'} dans ${places} ${places === 1 ? 'endroit' : 'endroits'}${photos ? `, ${photos} ${photos === 1 ? 'photo' : 'photos'}` : ''}`,
+  },
+  listSavedBy: {
+    en: (name, date) => `Saved by ${name}, ${date}`,
+    ar: (name, date) => `حُفظ بواسطة ${name}، ${date}`,
+    de: (name, date) => `Gespeichert von ${name}, ${date}`,
+    es: (name, date) => `Guardado por ${name}, ${date}`,
+    fr: (name, date) => `Enregistré par ${name}, ${date}`,
+  },
+  listSomeone: {
+    en: 'Someone',
+    ar: 'شخص ما',
+    de: 'Jemand',
+    es: 'Alguien',
+    fr: "Quelqu'un",
+  },
+  listNoPlace: {
+    en: 'No place given',
+    ar: 'بدون مكان محدد',
+    de: 'Kein Ort angegeben',
+    es: 'Sin lugar indicado',
+    fr: 'Aucun endroit indiqué',
+  },
+  listPhotosOmitted: {
+    en: (n) => `${n} ${n === 1 ? 'photo is' : 'photos are'} left out to keep this file small.`,
+    ar: (n) => `تم حذف ${n} من الصور للحفاظ على صغر حجم هذا الملف.`,
+    de: (n) => `${n} ${n === 1 ? 'Foto fehlt' : 'Fotos fehlen'}, damit diese Datei klein bleibt.`,
+    es: (n) => `${n} ${n === 1 ? 'foto se dejó fuera' : 'fotos se dejaron fuera'} para que este archivo sea pequeño.`,
+    fr: (n) => `${n} ${n === 1 ? 'photo est omise' : 'photos sont omises'} pour garder ce fichier léger.`,
+  },
+  listFooter: {
+    en: 'Rendered in an isolated Luxor sandbox',
+    ar: 'تم إنشاء هذا الملف داخل بيئة Luxor معزولة',
+    de: 'In einer isolierten Luxor-Sandbox erstellt',
+    es: 'Generado en un sandbox aislado de Luxor',
+    fr: 'Généré dans un bac à sable Luxor isolé',
+  },
+  listFooterProof: {
+    en: (session, chrome, secs) => `Session ${session}, Chrome ${chrome}, sandbox ready in ${secs} s`,
+    ar: (session, chrome, secs) => `الجلسة ${session}، Chrome ${chrome}، جاهزة خلال ${secs} ثانية`,
+    de: (session, chrome, secs) => `Sitzung ${session}, Chrome ${chrome}, Sandbox bereit nach ${secs} s`,
+    es: (session, chrome, secs) => `Sesión ${session}, Chrome ${chrome}, sandbox listo en ${secs} s`,
+    fr: (session, chrome, secs) => `Session ${session}, Chrome ${chrome}, bac à sable prêt en ${secs} s`,
+  },
   help: {
     en: (code) =>
-      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- The owner of the home can send DASHBOARD to get a link to manage the home.\n- Say "forget everything" to wipe the memory (I'll ask first).`,
+      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- The owner of the home can send DASHBOARD to get a link to manage the home.\n- Ask for "the list of everything" and I'll send you a PDF of your whole home, for the insurance for example.\n- Say "forget everything" to wipe the memory (I'll ask first).`,
     ar: (code) =>
-      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- يمكن لصاحب البيت إرسال DASHBOARD للحصول على رابط لإدارة البيت.\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
+      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- يمكن لصاحب البيت إرسال DASHBOARD للحصول على رابط لإدارة البيت.\n- اطلب "قائمة بكل شيء" وسأرسل لك ملف PDF بكل ما في بيتك، مثلاً للتأمين.\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
     de: (code) =>
-      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Die Person, der das Zuhause gehört, kann DASHBOARD schicken und bekommt einen Link, um das Zuhause zu verwalten.\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
+      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Die Person, der das Zuhause gehört, kann DASHBOARD schicken und bekommt einen Link, um das Zuhause zu verwalten.\n- Bitte um "die Liste von allem" und ich schicke dir ein PDF von deinem ganzen Zuhause, zum Beispiel für die Versicherung.\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
     es: (code) =>
-      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- El dueño del hogar puede enviar DASHBOARD para recibir un enlace con el que gestionar el hogar.\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
+      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- El dueño del hogar puede enviar DASHBOARD para recibir un enlace con el que gestionar el hogar.\n- Pídeme "la lista de todo" y te envío un PDF de todo tu hogar, por ejemplo para el seguro.\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
     fr: (code) =>
-      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
+      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Demande "la liste de tout" et je t'envoie un PDF de toute ta maison, par exemple pour l'assurance.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
   },
   tryAgain: {
     en: "Sorry, I couldn't process that just now. Please try again in a moment.",
@@ -667,6 +771,14 @@ async function converse(msg, deps, { member, text, mediaParts, now }) {
     return dashboardReply(deps, { member, text, lang, now, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
   }
 
+  // 4c. The brain recognised a request for the whole home list (a PDF, an inventory, an export) in free
+  // wording: the answer is a short note now and the PDF later (see exportReply). It stands alone too.
+  if (Array.isArray(decision?.actions) && decision.actions.some((a) => a?.type === 'export_list')) {
+    rememberBrainLang(db, member, decision);
+    const brainLang = baseLang(decision.lang);
+    return exportReply(msg, deps, { home, text, lang, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
+  }
+
   // 5. Run the actions in order, all or nothing.
   const carriedPhotoId = photoId ?? (typeof pending?.payload?.photoId === 'string' ? pending.payload.photoId : null);
   let outcome;
@@ -801,6 +913,38 @@ function dashboardReply(deps, { member, text, lang, now, brainLang }) {
   const copy = base ? COPY.dashboardLink : COPY.dashboardLinkRelative;
   const link = `${base}/home#t=${made.token}`;
   return { parts: [{ type: 'text', value: call(copy, useLang, link) }], summary: call(copy, useLang, '[link]') };
+}
+
+/**
+ * The home list as a PDF. The asker gets a short note at once (the `parts`), and `followUp` is the job that
+ * makes the PDF in a Luxor sandbox and gives back the message to send when it is done: the PDF alone, or
+ * an honest short text when it could not be made. inbound.js runs the job after the note is delivered and
+ * sends its result to the same chat, behind whatever that chat is still sending. No exporter, no chat to
+ * answer later, an empty home or a used up limit: one short text, no job.
+ */
+function exportReply(msg, deps, { home, text, lang, brainLang }) {
+  const useLang = brainLang ?? detectLang(text) ?? lang;
+  const exporter = deps.exporter;
+  if (!exporter || !msg.chatId || typeof deps.media?.documentToOutboundPart !== 'function') {
+    return reply(call(COPY.listUnavailable, useLang));
+  }
+  const started = exporter.start(deps.db, { homeId: home.id, lang: useLang, dataDir: deps.dataDir, keys: { home: home.id } });
+  if (!started.ok) {
+    if (started.reason === 'empty') return reply(call(COPY.listEmpty, useLang));
+    if (started.reason === 'limit' && started.scope === 'home') return reply(call(COPY.listLimit, useLang));
+    return reply(call(COPY.listUnavailable, useLang)); // not configured, or the daily budget of the whole app is used up
+  }
+  const job = async () => {
+    try {
+      const out = await started.run();
+      const part = await deps.media.documentToOutboundPart({ filename: out.filename, contentType: 'application/pdf', data: out.pdf });
+      return { parts: [part], summary: `[home list PDF, ${out.counts.items} items]`, ifSendFails: reply(call(COPY.listSendFailed, useLang)) };
+    } catch (err) {
+      console.error('[agent] home list failed:', err?.code || err?.name || 'Error'); // never the message: it can quote what we sent
+      return reply(call(COPY.listUnavailable, useLang));
+    }
+  };
+  return { ...reply(call(COPY.listAck, useLang)), followUp: { chatId: msg.chatId, job, cancel: () => started.cancel() } };
 }
 
 /** The language the brain answered in becomes the member's last detected language. */

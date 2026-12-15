@@ -5,6 +5,8 @@
 //   /api/demo/home/...  the same shape for the web sandbox's sample home, keyed by the tester's session
 //                       id. Only when DEMO_API=1. Nothing is ever sent to a phone from here.
 //
+// POST .../export makes the home list as a PDF in a Luxor sandbox (src/home-export.js) and answers with the file.
+//
 // Rules for every state-changing request: Content-Type must be application/json (else 415). With the
 // SameSite=Strict cookie and no CORS headers at all, that is the CSRF guard. Errors are
 // {"error": "<code>"}. Tokens, sessions, phone numbers and message text are never logged.
@@ -14,8 +16,8 @@ import { fixedReply } from './agent.js';
 import { clientIp, createWindowLimiter, demoApiEnabled } from './demo-guard.js';
 import { turnLine, safeError } from './inbound.js';
 import { pseudonym } from './privacy.js';
-import { parseHiddenLangs, resolveLang } from './lang.js';
-import { removeMember } from './core/homes.js';
+import { parseHiddenLangs, resolveLang, SUPPORTED_LANGS } from './lang.js';
+import { getMember, removeMember } from './core/homes.js';
 import { approveJoinRequest, denyJoinRequest, settleSampleRequest } from './core/joins.js';
 import {
   addHomeInvite,
@@ -50,6 +52,7 @@ const ROUTES = [
   { method: 'DELETE', pattern: /^\/items\/([^/]+)$/, name: 'itemRemove' },
   { method: 'GET', pattern: /^\/photos\/([^/]+)$/, name: 'photo' },
   { method: 'POST', pattern: /^\/reset$/, name: 'reset', demoOnly: true },
+  { method: 'POST', pattern: /^\/export$/, name: 'export' },
 ];
 
 /** The value of one cookie from a Cookie header, or ''. */
@@ -74,6 +77,22 @@ function respond(res, status, body, headers = {}) {
   res.end(JSON.stringify(body));
 }
 const fail = (res, status, error, extra = {}, headers = {}) => respond(res, status, { error, ...extra }, headers);
+
+/** The PDF itself: a download, never cached, never sniffed. The proof of the sandbox run rides in the headers. */
+function sendPdf(res, { pdf, filename, proof }) {
+  res.writeHead(200, {
+    'Content-Type': 'application/pdf',
+    'Content-Length': pdf.length,
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Luxor-Session': String(proof?.sessionId ?? '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 80),
+    'X-Luxor-Chrome': String(proof?.chromeVersion ?? '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40),
+    'X-Luxor-Render-Ms': String(Math.round(Number(proof?.ms) || 0)),
+  });
+  res.end(pdf);
+}
 
 /** The JSON object in a request body ({} when empty). Rejects with `code` 'too_large' or 'invalid_json'. */
 function readJson(req, limit = MAX_BODY_BYTES) {
@@ -108,7 +127,7 @@ function readJson(req, limit = MAX_BODY_BYTES) {
  * The handler shared by the real and the demo routes. `authenticate` answers the request itself (and
  * returns null) when the caller may not continue, else gives {homeId, memberId}.
  */
-function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authenticate, log, sandbox, limiter, gate }) {
+function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authenticate, log, sandbox, limiter, gate, exporter, exportKeys }) {
   /** Tell one person something in their chat. Never throws; false when it could not be sent. */
   async function tell(chatId, text) {
     if (demo || !chatId || !send) return false;
@@ -122,8 +141,11 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
     }
   }
 
-  const snapshot = (ctx) =>
-    homeSnapshot(db, { homeId: ctx.homeId, memberId: ctx.memberId, now: now(), hiddenLangs: hiddenLangs(), alwaysHide: demo });
+  // export_ready: the dashboard shows the home list button only when the PDF maker is switched on here.
+  const snapshot = (ctx) => ({
+    ...homeSnapshot(db, { homeId: ctx.homeId, memberId: ctx.memberId, now: now(), hiddenLangs: hiddenLangs(), alwaysHide: demo }),
+    export_ready: typeof exporter?.configured === 'function' && Boolean(exporter.configured()),
+  });
 
   const actions = {
     read(ctx, res) {
@@ -239,6 +261,34 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
       const fresh = sandbox.reset(sessionOf(req));
       respond(res, 200, snapshot(fresh));
     },
+
+    /** The home list as a PDF, rendered in a Luxor sandbox. Takes a while (about 30 seconds), then answers with the file. */
+    async export(ctx, res, req, body) {
+      if (!exporter) return fail(res, 503, 'not_configured');
+      if (body.lang !== undefined && !SUPPORTED_LANGS.includes(body.lang)) return fail(res, 400, 'invalid_lang');
+      const lang = body.lang ?? resolveLang('', getMember(db, ctx.memberId));
+      const started = exporter.start(db, { homeId: ctx.homeId, lang, dataDir, keys: exportKeys(ctx, req) });
+      if (!started.ok) {
+        if (started.reason === 'empty') return fail(res, 409, 'nothing_saved');
+        if (started.reason === 'limit') {
+          return fail(res, 429, 'too_many_requests', { scope: started.scope }, { 'Retry-After': String(started.retryAfterSec) });
+        }
+        return fail(res, 503, 'not_configured');
+      }
+      const who = pseudonym(ctx.homeId);
+      try {
+        const out = await started.run();
+        log(`[export] who=${who} ok items=${out.counts.items} photos=${out.counts.photos} bytes=${out.pdf.length} ms=${Math.round(out.proof.ms)}`);
+        sendPdf(res, out);
+      } catch (err) {
+        const code = err?.code || 'RENDER_FAILED';
+        log(`[export] who=${who} failed: ${code}`);
+        if (code === 'BUSY') return fail(res, 503, 'busy', {}, { 'Retry-After': '20' });
+        if (code === 'TIMEOUT') return fail(res, 504, 'render_timeout');
+        if (code === 'NOT_CONFIGURED') return fail(res, 503, 'not_configured');
+        fail(res, 502, 'render_failed');
+      }
+    },
   };
 
   return {
@@ -315,8 +365,10 @@ function sessionOf(req) {
 /**
  * The real dashboard API under /api/home.
  * @param {{db: object, send?: (chatId: string, parts: object[]) => Promise<unknown>, now?: () => number,
- *   dataDir?: string, hiddenLangs?: () => string[], limiter?: {check: Function}, log?: (line: string) => void}} opts
+ *   dataDir?: string, hiddenLangs?: () => string[], limiter?: {check: Function}, log?: (line: string) => void,
+ *   exporter?: {start: Function}}} opts
  *   `send` delivers a message to a chat outside a webhook (server.js passes deliverReply); tests pass a fake.
+ *   `exporter` (src/home-export.js) makes the home list PDF; without it POST /export answers 503.
  */
 export function createHomeApi({
   db,
@@ -326,6 +378,7 @@ export function createHomeApi({
   hiddenLangs = () => parseHiddenLangs(process.env.HIDDEN_LANGS, () => {}),
   limiter = createWindowLimiter({ now }),
   log = console.log,
+  exporter,
 }) {
   const authenticate = (req, res) => {
     const found = getSession(db, cookieValue(req.headers.cookie, SESSION_COOKIE), { now: now() });
@@ -338,13 +391,15 @@ export function createHomeApi({
     fail(res, 401, 'unauthorized', {}, { 'Set-Cookie': sessionCookie('/api/home', '', 0) });
     return null;
   };
-  return buildApi({ prefix: '/api/home', demo: false, db, now, send, dataDir, hiddenLangs, authenticate, log, limiter });
+  const exportKeys = (ctx) => ({ home: ctx.homeId });
+  return buildApi({ prefix: '/api/home', demo: false, db, now, send, dataDir, hiddenLangs, authenticate, log, limiter, exporter, exportKeys });
 }
 
 /**
  * The demo dashboard API under /api/demo/home: the sandbox's sample home, no login, no messages.
  * @param {{sandbox: object, guard: {check: Function}, enabled?: () => boolean, hiddenLangs?: () => string[],
- *   log?: (line: string) => void}} opts
+ *   log?: (line: string) => void, exporter?: {start: Function}}} opts
+ *   `exporter`: the sample home's own limits are the web session and the address (see server.js), and the app-wide daily cap.
  */
 export function createDemoHomeApi({
   sandbox,
@@ -352,6 +407,7 @@ export function createDemoHomeApi({
   enabled = demoApiEnabled,
   hiddenLangs = () => parseHiddenLangs(process.env.HIDDEN_LANGS, () => {}),
   log = console.log,
+  exporter,
 }) {
   const authenticate = (req, res) => {
     const session = sessionOf(req);
@@ -365,8 +421,9 @@ export function createDemoHomeApi({
       fail(res, 429, 'too_many_requests', {}, { 'Retry-After': String(verdict.retryAfterSec) });
       return null;
     }
-    return sandbox.homeFor(session);
+    return { ...sandbox.homeFor(session), session };
   };
+  const exportKeys = (ctx, req) => ({ session: ctx.session, ip: clientIp(req) });
   const gate = (res) => {
     if (enabled()) return true;
     fail(res, 404, 'not found');
@@ -383,5 +440,7 @@ export function createDemoHomeApi({
     log,
     sandbox,
     gate,
+    exporter,
+    exportKeys,
   });
 }

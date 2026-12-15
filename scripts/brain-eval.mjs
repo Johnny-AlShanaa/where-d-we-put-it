@@ -76,6 +76,9 @@ const CASES = [
   { label: 'AR dashboard link (free wording)', text: 'أعطني رابط الداشبورد', expect: { types: ['dashboard_link'], lang: 'ar' } },
   { label: 'EN dashboard link (free wording)', text: 'can you send me the link to manage our home?', expect: { types: ['dashboard_link'], lang: 'en' } },
   { label: 'DE settings (free wording)', text: 'wo sind die Einstellungen?', expect: { types: ['dashboard_link'], lang: 'de' } },
+  { label: 'AR home list PDF (free wording)', text: 'ابعثلي قائمة بكل أغراض البيت ملف PDF للتأمين', expect: { types: ['export_list'], lang: 'ar' } },
+  { label: 'EN home list PDF (free wording)', text: 'can I get a PDF of everything we have stored, for the insurance?', expect: { types: ['export_list'], lang: 'en' } },
+  { label: 'DE home list (free wording)', text: 'schick mir bitte die Liste von allem, was wir eingelagert haben', expect: { types: ['export_list'], lang: 'de' } },
   { label: 'EN small talk', text: "thanks, you're great!", expect: { types: ['none'], lang: 'en' } },
   { label: 'EN not in the catalog', text: 'where is the snowboard?', expect: { types: ['none'], photos: 'none', lang: 'en' } },
 ];

@@ -186,6 +186,12 @@ input::placeholder { color: var(--ink-soft); opacity: 1; }
 .menu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--danger); font-weight: 700; }
 .menu button:hover { background: var(--paper); }
 .foot-note { margin: 24px 2px 0; }
+.export { display: grid; gap: 10px; margin: 0 0 18px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.export h3 { font: 700 1.0625rem/1.5rem var(--font-display); letter-spacing: -0.01em; }
+.export .btn { width: 100%; white-space: normal; text-align: center; }
+.export .meta { overflow-wrap: anywhere; }
+.export .meta:empty { display: none; }
+.export .err { margin-top: 0; }
 
 /* confirm sheet, photo viewer, toasts */
 dialog { color: var(--ink); }
@@ -225,6 +231,9 @@ dialog { color: var(--ink); }
   .sheet { max-width: 440px; margin: auto; border-radius: 22px; }
   .sheet-in { padding: 26px 24px 24px; }
   .sheet-btns { grid-template-columns: 1fr 1fr; }
+  .export { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 18px; }
+  .export .btn { width: auto; }
+  .export .meta.line, .export .err { grid-column: 1 / -1; }
   .toasts { justify-items: end; padding: 20px; }
   .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 }
@@ -373,6 +382,15 @@ dialog { color: var(--ink); }
           <label class="sr" for="q">Search things</label>
           <input id="q" type="search" placeholder="Search by name or place" autocomplete="off" autocapitalize="none" dir="auto" enterkeyhint="search">
         </div>
+        <div class="export" id="export-box" hidden>
+          <div>
+            <h3>Home list as a PDF</h3>
+            <p class="meta">Everything saved, grouped by place, with photos. It is made in an isolated Luxor sandbox and takes about 30 seconds.</p>
+          </div>
+          <button type="button" class="btn go" id="export-btn">Download the home list (PDF)</button>
+          <p class="meta line" id="export-status" aria-live="polite"></p>
+          <p class="err" id="export-err" role="alert"></p>
+        </div>
         <p class="meta" id="thing-count" aria-live="polite"></p>
         <div id="thing-list"></div>
         <p class="meta foot-note">To wipe everything, text <code>forget everything</code> to the bot.</p>
@@ -442,14 +460,16 @@ dialog { color: var(--ink); }
   let skew = 0; // server clock minus this device's clock, so countdowns are right on a wrong clock
   const now = () => Date.now() + skew;
 
-  async function call(method, path, body) {
+  async function call(method, path, body, opts) {
+    const o = opts || {};
     const headers = {};
     if (method !== 'GET') headers['Content-Type'] = 'application/json';
     if (MODE === 'demo') headers['X-Demo-Session'] = demoSession;
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 20000);
+    const timer = setTimeout(() => ctl.abort(), o.timeout || 20000);
     let res;
     let data = null;
+    let file = null;
     try {
       res = await fetch(BASE + path, {
         method,
@@ -459,7 +479,8 @@ dialog { color: var(--ink); }
         cache: 'no-store',
         signal: ctl.signal,
       });
-      data = await res.json().catch(() => null);
+      if (o.file && res.ok && /^application\/pdf/.test(res.headers.get('content-type') || '')) file = await res.blob();
+      else data = await res.json().catch(() => null);
     } catch (e) {
       throw Object.assign(new Error('network'), { network: true });
     } finally {
@@ -470,6 +491,7 @@ dialog { color: var(--ink); }
       const off = at + 500 - Date.now();
       skew = Math.abs(off) > 10000 ? off : 0;
     }
+    if (file) return { blob: file, headers: res.headers };
     if (res.ok && data) return data;
     throw Object.assign(new Error('api'), {
       status: res.ok ? 502 : res.status,
@@ -492,6 +514,7 @@ dialog { color: var(--ink); }
     setLang: (id, lang) => call('PATCH', '/members/' + enc(id), { preferred_lang: lang }),
     removeMember: (id) => call('DELETE', '/members/' + enc(id)),
     removeItem: (id) => call('DELETE', '/items/' + enc(id)),
+    exportPdf: () => call('POST', '/export', {}, { file: true, timeout: 170000 }),
     photo: (id) => BASE + '/photos/' + enc(id) + (MODE === 'demo' ? '?session=' + enc(demoSession) : ''),
   };
 
@@ -562,6 +585,8 @@ dialog { color: var(--ink); }
   let working = false;
   let menu = null;
   let adding = false;
+  let exporting = false;
+  let exportUrl = null; // the finished PDF, kept in this tab only until the page is left or the home is wiped
 
   // ---- toasts ----
   function toast(text, kind, retry) {
@@ -589,6 +614,7 @@ dialog { color: var(--ink); }
     $('q').value = '';
     formErrors();
     $('toasts').replaceChildren();
+    resetExport();
     render();
   }
   function gate(name, retry, err) {
@@ -787,6 +813,7 @@ dialog { color: var(--ink); }
     renderInvites();
     renderLangs();
     renderThings();
+    $('export-box').hidden = !(d && d.export_ready === true);
   }
 
   // -- requests --
@@ -1135,6 +1162,66 @@ dialog { color: var(--ink); }
     }
   });
 
+  // -- home list as a PDF: the server renders it in a Luxor sandbox, this only asks and saves --
+  const EXPORT_SAY = {
+    nothing_saved: 'Nothing is saved yet, so there is no list to make.',
+    busy: 'The sandboxes are busy right now. Try again in a minute.',
+    render_timeout: 'The sandbox took too long. Please try again.',
+    render_failed: 'The sandbox could not make the PDF. Please try again.',
+    not_configured: 'The PDF maker is not switched on on this server.',
+    mock: 'This preview has no server, so it cannot make the PDF. Open the sample home instead.',
+    invalid_lang: 'That language cannot be used here.',
+  };
+  function exportSay(e) {
+    if (e.network) return 'The server did not answer in time. Check your connection and try again.';
+    if (e.status === 429) return e.data && e.data.scope === 'day' ? 'Today\'s limit for home lists is used up. Try again tomorrow.' : 'That was enough lists for now. Try again in ' + waitText(e.wait) + '.';
+    return EXPORT_SAY[e.code] || 'Something went wrong. Please try again.';
+  }
+  function resetExport() {
+    if (exportUrl) URL.revokeObjectURL(exportUrl);
+    exportUrl = null;
+    $('export-status').replaceChildren();
+    $('export-err').textContent = '';
+  }
+  function exportName(headers) {
+    const named = /filename="([\w.-]{1,80})"/.exec(headers.get('content-disposition') || '');
+    return named ? named[1] : 'home-list.pdf';
+  }
+  $('export-btn').addEventListener('click', async (ev) => {
+    if (exporting) return;
+    const b = ev.currentTarget;
+    const status = $('export-status');
+    exporting = true;
+    resetExport();
+    busy(b, true);
+    const t0 = Date.now();
+    const tick = () => { status.textContent = 'Making your list in an isolated Luxor sandbox, ' + Math.round((Date.now() - t0) / 1000) + ' s. Please keep this page open.'; };
+    tick();
+    const timer = setInterval(tick, 1000);
+    try {
+      const out = await api.exportPdf();
+      const name = exportName(out.headers);
+      exportUrl = URL.createObjectURL(out.blob);
+      const bits = [['x-luxor-session', 'sandbox session '], ['x-luxor-chrome', 'Chrome ']].map(([key, label]) => (out.headers.get(key) ? label + out.headers.get(key) : ''));
+      const secs = Number(out.headers.get('x-luxor-render-ms')) / 1000;
+      if (secs > 0) bits.push(secs.toFixed(1) + ' s');
+      status.replaceChildren('The list is ready. ', h('a', { href: exportUrl, download: name }, 'Download the PDF'),
+        bits.some(Boolean) ? h('span', null, ' (rendered in a Luxor sandbox: ', h('bdi', null, bits.filter(Boolean).join(', ')), ')') : null);
+      const auto = h('a', { href: exportUrl, download: name });
+      document.body.append(auto); // starts the download; the link above stays for a browser that blocks it
+      auto.click();
+      auto.remove();
+    } catch (err) {
+      status.replaceChildren();
+      if (err.status === 401 || err.status === 403 || (MODE === 'demo' && err.status === 404 && err.code === 'not found')) fail(err);
+      else $('export-err').textContent = exportSay(err);
+    } finally {
+      clearInterval(timer);
+      exporting = false;
+      busy(b, false);
+    }
+  });
+
   // ---- top bar, tabs, search, copy ----
   const TABS = ['requests', 'people', 'things'];
   const tabBar = document.querySelector('.tabs');
@@ -1351,6 +1438,7 @@ dialog { color: var(--ink); }
         if (fails-- > 0) throw Object.assign(new Error('network'), { network: true });
         const copy = JSON.parse(JSON.stringify(db));
         copy.requests.forEach((r) => (r.status = state(r)));
+        copy.export_ready = true; // show the button in the offline preview, it answers with the 'mock' message
         return copy;
       }),
       addInvite: ({ contact, lang, name }) => later(() => {
@@ -1379,6 +1467,7 @@ dialog { color: var(--ink); }
         return drop('members', key);
       }),
       removeItem: (key) => later(() => drop('items', key)),
+      exportPdf: () => later(() => { throw bad(503, 'mock'); }),
       photo: () => null,
     };
   }

@@ -43,10 +43,15 @@ There is no way to log in with a password, and no way to extend a session: the o
 | 404 | `not_found` | unknown route, or an id that is not in this home |
 | 405 | `method_not_allowed` | known path, wrong method |
 | 409 | `not_pending` | approve or deny of a join request that is not pending; the answer also has `"status"` |
+| 409 | `nothing_saved` | `POST /api/home/export` of a home with no things |
 | 413 | `body_too_large` | body over 20,000 bytes |
 | 415 | `unsupported_media_type` | a state-changing request without `Content-Type: application/json` |
-| 429 | `too_many_requests` | rate limit; the `Retry-After` header has the seconds |
+| 429 | `too_many_requests` | rate limit; the `Retry-After` header has the seconds. On `export` the answer also has `"scope"`: `home`, `session`, `ip` or `day` |
 | 500 | `server_error` | unexpected failure |
+| 502 | `render_failed` | `export`: the Luxor sandbox could not make the PDF |
+| 503 | `not_configured` | `export`: the server has no Luxor key |
+| 503 | `busy` | `export`: all sandbox places are taken; `Retry-After: 20` |
+| 504 | `render_timeout` | `export`: the sandbox took too long |
 
 ## 3. Routes
 
@@ -63,6 +68,7 @@ There is no way to log in with a password, and no way to extend a session: the o
 | DELETE | `/api/home/members/:id` | remove a member |
 | DELETE | `/api/home/items/:id` | delete an item |
 | GET | `/api/home/photos/:id` | the photo of an item (`:id` is the item id) |
+| POST | `/api/home/export` | the home list as a PDF, made in a Luxor sandbox (section 6) |
 
 Demo twin (section 8), only when the server runs with `DEMO_API=1`:
 
@@ -78,6 +84,7 @@ Demo twin (section 8), only when the server runs with `DEMO_API=1`:
 | DELETE | `/api/demo/home/items/:id` |
 | GET | `/api/demo/home/photos/:id` (always 404, the sandbox has no photos) |
 | POST | `/api/demo/home/reset` |
+| POST | `/api/demo/home/export` (2 an hour per session) |
 
 ## 4. Session
 
@@ -133,7 +140,8 @@ Needs the session cookie. Answer `200`, exactly these top-level keys:
   "items": [
     { "id": "e710...", "name": "Cordless drill", "place": "basement, red toolbox", "description": "with two batteries",
       "has_photo": false, "saved_by": "Anna", "updated_at": 1800000400000 }
-  ]
+  ],
+  "export_ready": true
 }
 ```
 
@@ -145,6 +153,7 @@ Field notes:
 - `invites`: open invites, oldest first. `name` can be `null`. `lang` is the default language of that person.
 - `requests`: join requests created in the last 24 hours, newest first. `status` is one of `pending`, `approved`, `expired`, `locked`, `denied`. A request past its `expires_at` is already `expired` here, even before anyone touched it. The 4-digit code is never sent. Only `pending` rows can be approved or denied.
 - `items`: newest change first, at most 500, deleted ones excluded. `has_photo` tells whether `GET /api/home/photos/<item id>` has an image. `saved_by` is a member's `display_name`, or `"Someone"` when that member was removed.
+- `export_ready`: `true` when this server can make the home list PDF (it has a Luxor key). When `false`, hide the export button.
 - `languages`: the codes the language pickers may offer, with English labels, in a fixed order. Use it for the invite language and the member default language pickers, and to turn a `lang` or `preferred_lang` code into a label. The server may leave a code out (the setting `HIDDEN_LANGS`). A code that is left out of `languages` can still appear in `members[].lang`, `members[].preferred_lang` and `invites[].lang`: it is only left out when nobody in this home uses it, so a picker always has an entry for every code on screen. If a code is somehow not in the list, show the raw code.
 
 ## 6. Changes
@@ -223,6 +232,14 @@ Deletes an item for everybody (the bot no longer finds it). Answer `200 {"ok": t
 
 `:id` is the item id. Answers the image bytes with the right `Content-Type` and `Cache-Control: private, no-store`. Without a valid session of this home it is `401` or `404`. Use it as `<img src="/api/home/photos/<item id>">` (the cookie is sent for an image on the same origin). An item with `has_photo: false`, or one of another home, is `404`.
 
+### POST /api/home/export
+
+Makes the PDF of everything the home saved (grouped by place, with photos, who saved it and when) and answers **the PDF itself**, not JSON. Takes 10 to 40 seconds, so the page shows progress and waits (give it up to about 3 minutes). Body `{}`, or `{"lang": "de"}` to choose the language of the words in the file (one of the five codes; default: the owner's default language, then the last one used, then English; an unknown code is `400 invalid_lang`).
+
+Success: `200`, `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="home-list-YYYY-MM-DD.pdf"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and three proof headers from the sandbox run: `X-Luxor-Session` (the sandbox session id), `X-Luxor-Chrome` (the Chrome version it reported), `X-Luxor-Render-Ms` (milliseconds for the whole run). The same session id and Chrome version are printed in the footer of the PDF.
+
+Errors are JSON as usual: `409 nothing_saved` (empty home, nothing is counted), `429 too_many_requests` with `scope` and `Retry-After` (3 lists an hour per home; `day` means the daily cap of the whole app, `LUXOR_DAILY_CAP`, is used up), `503 not_configured` (no `LUXOR_API_KEY`), `503 busy` (`Retry-After: 20`), `504 render_timeout`, `502 render_failed`. There is never a made-up file: when the sandbox cannot make the PDF the answer is one of these errors. Show your own plain text for each. The demo twin has the same answers with its own limits (section 8).
+
 ## 7. States the UI must show
 
 1. **Loading**, then the dashboard.
@@ -249,6 +266,7 @@ Only when the server runs with `DEMO_API=1`; otherwise every `/api/demo/home...`
 - The home is made on first use and holds 8 sample items (no photos), the visitor as owner, one sample member (`Anna`, German), one invite, and three sample join requests: one `pending`, one `expired`, one `locked`. Nobody is behind them. Approve and deny only change the state (`notified` is `{"requester": false, "owner": false}`); a `pending` sample request that ran out is renewed on the next read, so the state can always be shown. `POST /api/demo/home/reset` throws the home away and builds it again; it answers with the same body as `GET /api/demo/home`.
 - Nothing is ever sent to a phone. Homes disappear 24 hours after they were made.
 - `languages[]` always leaves out the codes of `HIDDEN_LANGS`, even when a sample member uses one. The validation of invites and member languages is unchanged: any of the five codes is still accepted.
+- The export button (`POST /api/demo/home/export`) runs a real Luxor sandbox for the sample home's items. Its own limits: 2 lists an hour per session, 6 an hour per address, and the shared daily cap. The sample home has no photos.
 - The demo is rate limited like `/api/brain` but with its own budget, because it calls no model: 120 requests per address per 10 minutes, 600 per session per UTC day, 5000 per UTC day for everyone. Over the limit: `429 too_many_requests` with `Retry-After`.
 
 ## 9. Server settings that matter here
@@ -258,6 +276,7 @@ Only when the server runs with `DEMO_API=1`; otherwise every `/api/demo/home...`
 | `PUBLIC_URL` | the address in the link the owner is texted (`<PUBLIC_URL>/home#t=...`). Without it the bot sends only the relative part and says so |
 | `HIDDEN_LANGS` | comma separated codes (for example `ar`) left out of `languages[]` unless someone in that home already uses the code. Empty shows all five |
 | `DEMO_API=1` | turns on `/api/demo/home...` (and `/api/brain`) |
+| `LUXOR_API_KEY` | lets `export` make PDFs in a Luxor sandbox. Without it `export` is `503 not_configured`. `LUXOR_SNAPSHOT_ID` makes it fast, `LUXOR_DAILY_CAP` limits it (`docs/LUXOR.md`) |
 
 ## 10. Security notes for the page
 

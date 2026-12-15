@@ -115,6 +115,25 @@ export function catalog(db, homeId, limit = CATALOG_LIMIT) {
     }));
 }
 
+export const EXPORT_LIMIT = 1000;
+
+/**
+ * Everything saved in a home, for the PDF list: name, description, place, who saved it and when (a member
+ * id and the first save time), and the stored photo if there is one (its file path and type). Newest
+ * change first, at most EXPORT_LIMIT. Phone numbers and hashes are not part of it.
+ */
+export function listForExport(db, homeId, limit = EXPORT_LIMIT) {
+  return db
+    .prepare(
+      `SELECT i.id, i.name, i.description, i.place, i.added_by, i.created_at, i.updated_at,
+              i.photo_id, p.path AS photo_path, p.mime AS photo_mime
+       FROM items i LEFT JOIN photos p ON p.id = i.photo_id AND p.home_id = i.home_id
+       WHERE i.home_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC, i.rowid DESC LIMIT ?`,
+    )
+    .all(homeId, limit)
+    .map((r) => ({ ...r }));
+}
+
 /** Distinct places already used in this home, most recently used first. */
 export function places(db, homeId) {
   return db

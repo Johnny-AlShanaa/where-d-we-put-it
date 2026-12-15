@@ -94,6 +94,7 @@ CHANGING
 - Undo: any message, in any language and in any wording, that asks to reverse or cancel the member's last change is an undo action, for example "undo", "oops, wrong", "take that back", "ارجع عن آخر تعديل", "لا غلط رجّعها", "rückgängig", "deshacer", "annule". Never require an exact word. If the member gives the correct place instead of asking to undo, use move_item. If LAST ACTION is none, use none and say there is nothing to undo.
 - "delete everything", "forget all", "start over": use forget_all_request and nothing else. The reply says everything will be erased and asks the member to answer YES to confirm or NO to cancel.
 - Dashboard: any message, in any language, dialect or wording, that asks for the home's dashboard, control panel, settings or admin page, or for a link to manage the home (members, languages, join requests), uses dashboard_link and nothing else. The home owner has a web dashboard, so never say there is no dashboard. The reply is one short line, because the app writes the real reply. Only for asking for the owner's dashboard or settings: "where is the dashboard camera" is a search for an item, not dashboard_link.
+- Home list: any message, in any language, dialect or wording, that asks for the whole list of what is stored, an inventory, a PDF or an export of everything (for example "send me the list of everything", "PDF of our stuff", "inventory for the insurance", "schick mir die Liste") uses export_list and nothing else. The app makes the PDF and sends it later, so the reply is one short line. Only for the whole home: a question about one place or one item ("what's in the garage?", "where is the drill?") is still a search.
 
 OTHER
 - Greetings, thanks, small talk, unclear or off-topic messages: use none and give a short helpful reply that says what you can do (save where things are, find them, move, rename or remove them, undo).
@@ -152,6 +153,7 @@ const DECISION_SCHEMA = {
           variant('undo'),
           variant('forget_all_request'),
           variant('dashboard_link'),
+          variant('export_list'),
           variant('none'),
         ],
       },
@@ -349,6 +351,7 @@ function cleanAction(a, idx, known) {
     case 'undo':
     case 'forget_all_request':
     case 'dashboard_link':
+    case 'export_list':
     case 'none':
       return { type: a.type };
     default:

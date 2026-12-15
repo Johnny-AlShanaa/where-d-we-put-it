@@ -297,3 +297,14 @@ export async function toOutboundPart(photoId, { db, now = Date.now(), ttlMs = UP
   }
   return { type: 'media', attachment_id: await upload };
 }
+
+/**
+ * Upload a file we made ourselves (the home list PDF) to Linq and turn it into a media part. Unlike photos,
+ * nothing is cached: a list is made once and sent once.
+ * @param {{filename: string, contentType: string, data: Buffer|Uint8Array}} file
+ * @returns {Promise<{type: 'media', attachment_id: string}>}
+ */
+export async function documentToOutboundPart({ filename, contentType, data }) {
+  const { attachmentId } = await uploadAttachment({ filename, contentType, data });
+  return { type: 'media', attachment_id: attachmentId };
+}

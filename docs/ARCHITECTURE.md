@@ -7,9 +7,10 @@ This file is the contract the modules are built against. Change it first, then t
 ```
 Linq webhook -> src/server.js (verify signature, dedupe event, answer 200 fast)
              -> src/agent.js handleInbound(msg, deps)    (async, after the 200)
-             -> returns { parts, summary, notify? }
+             -> returns { parts, summary, notify?, followUp? }
              -> src/linq.js sendToChat(chatId, parts)           (the reply)
              -> then each notify entry to its own chat           (for example: the owner is told someone asks to join)
+             -> then the followUp job, when there is one         (the home list PDF, made in a Luxor sandbox, sent when it is ready)
 
 Owner dashboard (no webhook): browser -> src/server.js -> src/home-api.js (cookie session) -> src/core/dashboard.js, src/core/joins.js
                               approve / deny -> src/deliver.js deliverReply(chatId, parts) through an injectable sender
@@ -17,8 +18,9 @@ Owner dashboard (no webhook): browser -> src/server.js -> src/home-api.js (cooki
 
 - A photo with a caption arrives as two `message.received` events about a second apart, in either order. `inbound.js` buffers the parts per chat and sender and merges them into one message (text joined with a line break, photos concatenated, ids from the first part) once no part has come for `COALESCE_MS` (default 2000), or `COALESCE_MAX_MS` (default 5000) after the first part at the latest; 0 turns the waiting off. One chat is handled one turn at a time (the next batch waits until the previous reply is sent, so replies keep their order); chats do not wait for each other. A group chat is never buffered.
 - `reply.notify` is a list of `{chatId, parts, summary}`: messages for other chats, sent after the main reply by `inbound.js`. Each one waits behind whatever its own chat is still sending (replies keep their order) but is never part of the sender's queue, so two chats can notify each other without waiting in a circle. A notification that fails is logged by status only (`[notify] who=<pseudonym> failed: HTTP <status>`) and never loses the main reply; if the main reply fails, the notifications are still sent. Notifications are not written to the public turns mirror (they can hold a one-time code), and their `summary` hides the code. A normal one logs the same line as a reply: `[turn] who=<pseudonym of the chat> dir=out len=<n> media=0 ms=<n>`.
+- `reply.followUp` is `{chatId, job, cancel}` for work that takes too long for the 15 second rule (only the home list PDF, about 30 s). `inbound.js` sends the main reply (a short note) first, then starts `job()` outside the chat's queue, so the chat keeps answering other messages. `job` resolves to `{parts, summary, ifSendFails?}`: the message to send when it is done (the PDF as one media part, or one honest text when it could not be made). That message waits its turn behind whatever the chat is still sending, so replies keep their order. If sending it fails, `ifSendFails` (a short text) is sent instead. If the main reply could not be sent, the job is not started and `cancel()` gives back what it reserved (a list slot). Log lines: `[turn] ... dir=out ... media=1` for the PDF, `[followup] who=<pseudonym> job failed|send failed: <reason>`, never a file name, an id or a document. The follow-up message is not written to the public turns mirror.
 - Linq waits 10 s for the 200 and delivers at least once: server.js already dedupes by event id.
-- The whole reply must reach the user in under 15 s. Brain timeout: 10 s.
+- The whole reply must reach the user in under 15 s. Brain timeout: 10 s. (The home list PDF is the one exception: its note is immediate, the PDF follows by `reply.followUp`.)
 - Linq rule: no two text parts in a row. Agent replies are one text part, then 0 to 3 media parts.
 - A send with media right after an upload can fail with Linq error 2007 (attachment not ready): `sendToChat` waits 2.5 s and retries, at most 2 times. Errors carry `status` and the parsed `body`.
 - `deps.uploadsEnabled` (server.js sets it when `LINQ_API_KEY` is set): photos saved on items are uploaded in the background so the later reply with the photo is fast.
@@ -45,8 +47,12 @@ Owner dashboard (no webhook): browser -> src/server.js -> src/home-api.js (cooki
 | `src/deliver.js` | core | sends a reply; if it fails with photos, sends the text part alone once |
 | `src/demo-guard.js` | core | `DEMO_API` switch and in-memory rate limits (20 per IP per 10 min, 30 per web session per UTC day, 300 per UTC day); `createWindowLimiter` (n per key per window) for the dashboard token exchange (10 per IP per 10 min) |
 | `src/brain.js` | brain | AI model calls (Anthropic SDK), prompt, structured output |
-| `src/media.js` | media | photos in (download, store) and out (Linq attachment upload) |
+| `src/media.js` | media | photos in (download, store) and out (Linq attachment upload), and `documentToOutboundPart` for the home list PDF |
 | `src/linq.js` | media | may add `uploadAttachment`; keep existing exports unchanged |
+| `src/luxor.js` | luxor | the Luxor Sandbox client (`@luxorai/sandbox`): `renderPdfInSandbox`, one fresh VM per list, headless Chrome to PDF, the session always closed, 2 VMs at a time, typed errors. Injectable client for tests. Contract and setup: `docs/LUXOR.md` |
+| `src/home-list.js` | luxor | `collectHomeList` (a home's things and photos, from this home's folder only) and `buildListHtml` (the A4 document, every text escaped, five languages) |
+| `src/home-export.js` | luxor | the exporter shared by iMessage and the two web buttons: key, empty home, per home / per session / per address limits, the daily cap (`LUXOR_DAILY_CAP`), refunds |
+| `scripts/luxor-setup.mjs` | luxor | one-time: install Chrome in a sandbox, snapshot it, print the snapshot id for `LUXOR_SNAPSHOT_ID` |
 
 Each module is tested with `node:test` and no network: fake brain, mocked `fetch`, in-memory SQLite.
 
@@ -195,6 +201,7 @@ Action =
   | { type: 'undo' }
   | { type: 'forget_all_request' }                       // agent asks for YES/NO
   | { type: 'dashboard_link' }                           // no fields: agent answers like the DASHBOARD command word
+  | { type: 'export_list' }                              // no fields: agent sends a note now and the home list PDF later
   | { type: 'none' }
 ```
 
@@ -207,8 +214,13 @@ Action =
 - One language per reply: items and places saved in another language are named naturally in the reply language (what is stored does not change).
 - Any message that asks to reverse the member's last change, in any language and wording, is an `undo` action.
 - Any message that asks for the owner's dashboard, control panel, settings or a link to manage the home, in any language and wording, is a `dashboard_link` action. The agent runs it alone: it gives the owner the one-time link (anyone else gets the owner-only reply) and never sends the brain's own reply text. The single command word (`DASHBOARD_RE`, which also takes "dash board" and the Arabic spellings of the word) still skips the brain.
+- Any message that asks for the whole list of what is stored (a PDF, an inventory, an export of everything), in any language and wording, is an `export_list` action. The agent runs it alone and never sends the brain's own reply text: it answers with a short note ("Putting your home list together, about 30 seconds."), then `reply.followUp` makes the PDF in a Luxor sandbox (`docs/LUXOR.md`) and sends it to the same chat. An empty home gets "nothing saved yet", a used up limit or a missing key gets one honest short line, never a file. A question about one place or one item stays a search.
 - On timeout or error, `think` throws; agent.js sends a short "try again" reply.
 - Model id comes only from the env var `AI_MODEL`. It is never written in the code or in committed files.
+
+## Home list (src/luxor.js, src/home-list.js, src/home-export.js)
+
+The one feature that runs a real workload outside this server: the PDF of everything a home saved is made by headless Chrome inside a fresh, isolated Luxor sandbox. Three ways in, one path: the `export_list` action over iMessage, `POST /api/home/export` (owner dashboard) and `POST /api/demo/home/export` (sample home). All call the exporter in `src/home-export.js`, which checks the Luxor key, an empty home and the limits (3 lists an hour per home; 2 an hour per sample session and 6 per address; `LUXOR_DAILY_CAP` per UTC day for everything), then collects the data (`src/home-list.js`) and calls `renderPdfInSandbox`. No key, a failing sandbox or a used up limit is an honest error, never a made-up file. The key is read from the environment in `src/luxor.js` only and is never logged. What runs in the VM, setup, limits and how to verify a run: `docs/LUXOR.md`.
 
 ## Media contract (src/media.js)
 
@@ -223,6 +235,8 @@ export async function loadForModel(photoId, { db })
 export async function toOutboundPart(photoId, { db })
   // uploads the file to Linq once (POST /v3/attachments, see Linq docs), caches the attachment id
   // until it expires -> { type: 'media', attachment_id }
+export async function documentToOutboundPart({ filename, contentType, data })
+  // uploads a file we made (the home list PDF), nothing cached -> { type: 'media', attachment_id }
 ```
 
 - Photos are private: never a public URL. The only way to see one over HTTP is the owner's dashboard session: `GET /api/home/photos/:itemId` (`Cache-Control: private, no-store`, only files under `DATA_DIR/photos/<homeId>/`).
@@ -230,7 +244,7 @@ export async function toOutboundPart(photoId, { db })
 
 ## Rules for every change
 
-- Node 22, ESM, no TypeScript, no build step. Only extra dependency allowed: `@anthropic-ai/sdk`.
+- Node 22, ESM, no TypeScript, no build step. Only extra dependencies allowed: `@anthropic-ai/sdk` and `@luxorai/sandbox` (the Luxor SDK, imported only in `src/luxor.js`, and only when `LUXOR_API_KEY` is set).
 - No em or en dash characters in any file.
 - No secrets, phone numbers or real personal data in code, tests or logs.
 - `npm test` passes before a change is handed over.

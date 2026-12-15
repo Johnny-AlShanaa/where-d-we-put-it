@@ -28,6 +28,8 @@ export const DEMO_NO_JOIN =
   "Joining a home needs the owner's approval: the owner gets a one-time code on their own phone and gives it to you. That works over iMessage, with a second phone. This web sandbox is a single home, so just ask me about it.";
 export const DEMO_DASHBOARD =
   'The owner dashboard opens from a one-time link that is texted to the home owner. For this sample home, open it without a phone at /home?demo=1';
+export const DEMO_EXPORT =
+  'Over iMessage I send the whole home list as a PDF, made in an isolated Luxor sandbox. For this sample home, open the sample dashboard at /home?demo=1 and press the Download button in the Things section.';
 
 /** About eight realistic items, no photos, across places and languages. daysAgo spreads the dates. */
 export const SEED = [
@@ -79,12 +81,16 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
   const salt = crypto.randomBytes(16);
   const hash = (sender) => crypto.createHmac('sha256', salt).update(String(sender)).digest('hex');
   // The sandbox never makes a dashboard token: when the brain reads a message as a request for the dashboard
-  // (the free wording of the command word), the visitor gets the same note as for the word itself.
+  // (the free wording of the command word), the visitor gets the same note as for the word itself. The
+  // home list PDF is not made from the chat box either (there is no chat to send it to later): the visitor
+  // is pointed to the button of the sample dashboard, which has its own limits.
   const sandboxBrain = {
     think: async (input) => {
       const decision = await brain.think(input);
-      if (!decision?.actions?.some?.((a) => a?.type === 'dashboard_link')) return decision;
-      return { ...decision, actions: [{ type: 'none' }], show_photos: [], reply: DEMO_DASHBOARD };
+      const types = decision?.actions?.map?.((a) => a?.type) ?? [];
+      if (types.includes('dashboard_link')) return { ...decision, actions: [{ type: 'none' }], show_photos: [], reply: DEMO_DASHBOARD };
+      if (types.includes('export_list')) return { ...decision, actions: [{ type: 'none' }], show_photos: [], reply: DEMO_EXPORT };
+      return decision;
     },
   };
   const deps = { db, brain: sandboxBrain, media: NO_PHOTOS, hash, now, uploadsEnabled: false };

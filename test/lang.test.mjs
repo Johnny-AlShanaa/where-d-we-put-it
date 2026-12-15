@@ -111,6 +111,10 @@ const OTHER_ARGS = {
   joinWrongCode: [2],
   dashboardLink: ['https://example.com/home#t=abc'],
   dashboardLinkRelative: ['/home#t=abc'],
+  listCounts: [12, 4, 3],
+  listSavedBy: ['Anna', '12 Dec 2026'],
+  listPhotosOmitted: [3],
+  listFooterProof: ['abc123', '131.0.0.0', '4.2'],
 };
 
 test('every fixed reply exists in en, ar, de, es and fr, and keeps the JOIN command word', () => {

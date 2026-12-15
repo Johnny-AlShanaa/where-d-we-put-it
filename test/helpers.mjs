@@ -22,12 +22,14 @@ export function fakeBrain() {
 }
 
 /** A media double that writes a tiny file under dataDir/photos/<homeId>/ like the real module will. */
-export function fakeMedia({ convert = false, failSave = false, failOutbound = false, nonImage = false } = {}) {
+export function fakeMedia({ convert = false, failSave = false, failOutbound = false, nonImage = false, failDocument = false } = {}) {
   const media = {
     convert,
     failSave,
     failOutbound,
     nonImage,
+    failDocument,
+    documents: [],
     saved: [],
     discarded: [],
     outbound: [],
@@ -53,6 +55,11 @@ export function fakeMedia({ convert = false, failSave = false, failOutbound = fa
       if (media.failOutbound) throw new Error('upload failed');
       media.outbound.push(photoId);
       return { type: 'media', attachment_id: `att_${photoId}` };
+    },
+    async documentToOutboundPart({ filename, contentType, data }) {
+      if (media.failDocument) throw new Error('upload failed');
+      media.documents.push({ filename, contentType, data });
+      return { type: 'media', attachment_id: `att_doc_${media.documents.length}` };
     },
   };
   return media;

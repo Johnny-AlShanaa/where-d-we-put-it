@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { saveInbound, loadForModel, toOutboundPart, detectType, discardSaved, UPLOAD_TTL_MS } from '../src/media.js';
+import { saveInbound, loadForModel, toOutboundPart, documentToOutboundPart, detectType, discardSaved, UPLOAD_TTL_MS } from '../src/media.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CDN_URL = 'https://cdn.linqapp.com/attachments/partners/p1/a1/photo.jpg';
@@ -347,3 +347,27 @@ test('the returned part never contains a url of our own', async () => {
   assert.deepEqual(Object.keys(part).sort(), ['attachment_id', 'type']);
   assert.equal(part.url, undefined);
 });
+test('documentToOutboundPart uploads the home list PDF with its own name and content type, and caches nothing', async () => {
+  const pdf = Buffer.from('%PDF-1.4\n%a list\n%%EOF\n');
+  linqUploadMock({ ids: ['att-pdf-1', 'att-pdf-2'] });
+  const part = await documentToOutboundPart({ filename: 'home-list-2026-12-15.pdf', contentType: 'application/pdf', data: pdf });
+  assert.deepEqual(part, { type: 'media', attachment_id: 'att-pdf-1' });
+  const [create, put] = calls;
+  assert.deepEqual(JSON.parse(create.init.body), { filename: 'home-list-2026-12-15.pdf', content_type: 'application/pdf', size_bytes: pdf.length });
+  assert.equal(headerOf(put.init, 'content-type'), 'application/pdf');
+  assert.deepEqual(Buffer.from(put.init.body), pdf);
+  assert.equal(headerOf(put.init, 'authorization'), null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'photo_uploads'").get().n, 0, 'no cache table is touched or made for a document');
+  // asked again: a new upload, a new attachment (a list is made once and sent once)
+  assert.deepEqual(await documentToOutboundPart({ filename: 'a.pdf', contentType: 'application/pdf', data: pdf }), { type: 'media', attachment_id: 'att-pdf-2' });
+});
+
+test('documentToOutboundPart refuses an empty file and reports a failed upload', async () => {
+  linqUploadMock();
+  await assert.rejects(documentToOutboundPart({ filename: 'a.pdf', contentType: 'application/pdf', data: new Uint8Array(0) }), /non-empty/);
+  await assert.rejects(documentToOutboundPart({ filename: 'a.pdf', contentType: 'application/pdf', data: 'text' }), /non-empty/);
+  assert.equal(calls.length, 0, 'nothing was sent');
+  linqUploadMock({ failPut: true });
+  await assert.rejects(documentToOutboundPart({ filename: 'a.pdf', contentType: 'application/pdf', data: Buffer.from('%PDF-1.4 x') }), /403/);
+});
+

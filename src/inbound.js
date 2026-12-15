@@ -17,6 +17,13 @@
 // are never part of the sender's own queue, so two chats can notify each other without waiting in a
 // circle. A notification that fails is logged (status only) and never touches the main reply. They are
 // not written to the public turns mirror: they can hold a one-time code.
+//
+// A reply may also carry `followUp`: {chatId, job, cancel?}, a slow job (the home list PDF, made in a Luxor sandbox)
+// whose result is sent to the same chat later. The job starts once the reply is delivered and is not part
+// of the chat's queue while it runs (the chat keeps answering other messages). When it ends, its result
+// waits its turn behind whatever that chat is still sending, like a notification. The result is a message
+// {parts, summary, ifSendFails?}: if sending it fails, `ifSendFails` (a short text) is sent instead.
+// When the note could not be sent the job never starts and `cancel()` is called instead.
 import { parseInbound } from './linq.js';
 import { logTurn } from './store.js';
 import { pseudonym, redact } from './privacy.js';
@@ -138,6 +145,41 @@ export function createInboundProcessor({
     });
   }
 
+  /**
+   * Run a follow-up job and send what it gives back. Never throws and never blocks the chat while the job runs.
+   * Log lines hold the pseudonym, lengths and timing only.
+   */
+  function startFollowUp(followUp) {
+    const target = pseudonym(followUp.chatId);
+    return (async () => {
+      const started = now();
+      let result;
+      try {
+        result = await followUp.job();
+      } catch (err) {
+        log(`[followup] who=${target} job failed: ${safeError(err)}`);
+        return;
+      }
+      if (!Array.isArray(result?.parts) || result.parts.length === 0) return;
+      await chain(followUp.chatId, async () => {
+        try {
+          const { mediaSent } = await deliver(followUp.chatId, result.parts);
+          log(turnLine({ who: target, direction: 'out', text: result.summary, media: mediaSent, ms: now() - started }));
+        } catch (err) {
+          log(`[followup] who=${target} send failed: ${safeError(err)}`);
+          const note = result.ifSendFails;
+          if (!Array.isArray(note?.parts) || note.parts.length === 0) return;
+          try {
+            await deliver(followUp.chatId, note.parts);
+            log(turnLine({ who: target, direction: 'out', text: note.summary, media: 0, ms: now() - started }));
+          } catch (err2) {
+            log(`[followup] who=${target} note failed: ${safeError(err2)}`);
+          }
+        }
+      });
+    })();
+  }
+
   /** Handle one merged batch: the agent, then the send, then the outbound log lines. Returns the notifications started. */
   async function runBatch(msg, firstReceivedAt) {
     const who = pseudonym(msg.sender);
@@ -145,12 +187,19 @@ export function createInboundProcessor({
     if (!reply) return [];
     const notes = (Array.isArray(reply.notify) ? reply.notify : []).filter((n) => n?.chatId && Array.isArray(n.parts) && n.parts.length > 0);
     const notifications = [];
+    let followUpStarted = false;
     try {
       // If the photos make the send fail, the text goes out alone: the answer is never lost.
       const { mediaSent } = await deliver(msg.chatId, reply.parts);
       record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent });
       log(turnLine({ who, direction: 'out', text: reply.summary, media: mediaSent, ms: now() - firstReceivedAt }));
+      // The note is out: start the slow job. (If the note could not be sent, the job is not started.)
+      if (reply.followUp?.chatId && typeof reply.followUp.job === 'function') {
+        followUpStarted = true;
+        notifications.push(startFollowUp(reply.followUp));
+      }
     } finally {
+      if (reply.followUp && !followUpStarted) reply.followUp.cancel?.(); // gives back what the job had reserved
       // Whatever happened to the main reply, the other people are still told (the request exists).
       for (const note of notes) notifications.push(sendNotification(note));
     }

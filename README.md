@@ -25,6 +25,7 @@ Built for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 | "oops, undo that" (any wording, any language) | Undoes your last change |
 | `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code, gives it to you, and you text it back. Then the whole family shares one memory |
 | `dashboard` (the owner only) | Sends a one-time link to the owner's dashboard (members, invites, join requests, items) |
+| "send me the list of everything", "PDF of our stuff", "inventory for the insurance", "schick mir die Liste" (any member, any language) | Answers with a short note at once, then sends a PDF of everything saved: grouped by place, each thing with its photo, who saved it and when. The PDF is made by headless Chrome inside an isolated Luxor sandbox (see `docs/LUXOR.md`) |
 | "forget everything" | Asks yes or no first, then wipes the home |
 
 The first message can be anything: a greeting, a photo or a question. The bot creates the home, answers, and tells you the code to share with the rest of the family.
@@ -44,6 +45,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 - One model call per message, structured output checked against a schema, one retry on invalid output, hard timeout. Typical reply time is 2 to 4 seconds end to end.
 - A photo is read once, when it is saved. Later questions search the saved text, so answers stay fast and cheap.
 - Photos are uploaded to Linq ahead of time, so a reply with a photo does not wait for an upload.
+- The home list PDF is the one slow job (about 30 seconds). The bot answers at once, then a background job makes the PDF in a fresh Luxor sandbox and sends it to the same chat when it is done. The chat stays usable meanwhile. Each home can ask for 3 lists an hour, and the whole app has a daily cap (`LUXOR_DAILY_CAP`).
 
 ## Privacy
 
@@ -52,6 +54,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 - `GET /api/turns` shows the last 5 turns with phone numbers and emails redacted.
 - Server logs hold no message text: only a pseudonym, lengths, photo count and timing.
 - The web tester runs in its own in-memory database and never touches real homes.
+- The home list is rendered inside a throwaway Luxor sandbox that is closed after every list. It receives only the list's text and photos, never phone numbers, hashes or the invite code, and it has no network for the page. The Luxor key stays on the server (`LUXOR_API_KEY`).
 - A typed home code never joins anyone by itself: the owner approves each newcomer with a one-time code that is stored only as a hash.
 
 ## Endpoints
@@ -65,7 +68,8 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | `POST /api/brain` | Web tester for people without an iPhone. Body `{"text": "...", "session": "..."}`, answer `{"reply": "...", "photos": []}`. Off unless `DEMO_API=1`, and rate limited |
 | `POST /webhook` | Signed Linq events |
 | `/api/home/*` | The owner's dashboard API (magic link, session cookie, members, invites, join requests, items, photos). See `docs/DASHBOARD_API.md` |
-| `/api/demo/home/*` | The same for the web tester's sample home, with no login and no messages. Off unless `DEMO_API=1` |
+| `POST /api/home/export` | The home list as a PDF (`application/pdf`, attachment), rendered in a Luxor sandbox. The "Download the home list (PDF)" button of the dashboard. Needs `LUXOR_API_KEY`; 3 an hour per home |
+| `/api/demo/home/*` | The same for the web tester's sample home, with no login and no messages. Off unless `DEMO_API=1`. Its export button (`POST /api/demo/home/export`) allows 2 lists an hour per session |
 
 ## Run it locally
 
@@ -91,6 +95,14 @@ npm test
 
 `scripts/brain-eval.mjs` runs a set of sample messages against the real model and prints each decision with its latency.
 
+The home list needs a Luxor key. Put `LUXOR_API_KEY` in `.env`, then make the Chrome snapshot once (a few minutes) and put the id it prints into `LUXOR_SNAPSHOT_ID`:
+
+```
+node --env-file=.env scripts/luxor-setup.mjs
+```
+
+Without a key the list is switched off and says so. Details, limits and how to check a run: `docs/LUXOR.md`.
+
 ## Layout
 
 ```
@@ -100,7 +112,11 @@ src/inbound.js      one inbound message from start to finish, text-free log line
 src/agent.js        commands, language, calls the brain, runs actions, builds the reply
 src/brain.js        the model call, prompt and decision validation
 src/core/           homes, members, invite codes, items, places, history, undo
-src/media.js        photo download, type check, storage, Linq upload cache
+src/media.js        photo download, type check, storage, Linq upload cache, file upload for the PDF
+src/luxor.js        the Luxor Sandbox client: one fresh VM per list, Chrome to PDF, always closed
+src/home-list.js    the home list as an A4 HTML document (escaped, five languages)
+src/home-export.js  checks and limits for a list (key, empty home, per home and daily caps)
+scripts/luxor-setup.mjs  one-time Chrome snapshot for the sandbox
 src/store.js        SQLite schema (node:sqlite)
 src/privacy.js      redaction and pseudonyms
 src/telemetry.js    hashed user count for the hackathon
@@ -109,6 +125,7 @@ src/demo-guard.js   web tester switch and rate limits
 src/brand.js        /brand/ static files and the public base URL
 public/index.html   companion page
 docs/ARCHITECTURE.md  module contract and data model
+docs/LUXOR.md       what runs in the sandbox, setup, limits, how to verify a run
 ```
 
-The only dependency is the Anthropic SDK. No framework, no build step.
+The only dependencies are the Anthropic SDK and the Luxor Sandbox SDK (`@luxorai/sandbox`). No framework, no build step.
