@@ -286,3 +286,18 @@ test('moved to a place and saved there as new in one answer is one thing', async
   const only = await settled('the Christmas lights are in the Christmas box in the garage', { ...ASK, reply: 'Saved.', actions: [add(to, thing('christmas lights')), { type: 'move_item', item_id: 'l1', new_place: to }] });
   assert.deepEqual(only.map((a) => a.type), ['move_item']);
 });
+
+test('when the second look fails, the first answer is used: a doubt never turns an answer into an error', async () => {
+  const first = move('c1', 'office');
+  for (const [name, second] of Object.entries({
+    'the service is down': () => { throw Object.assign(new Error('overloaded'), { code: 'ECONNRESET' }); },
+    'it answers nonsense': () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'not json' }], usage: {} }),
+    'it never answers': () => new Promise(() => {}),
+  })) {
+    let n = 0;
+    const client = { messages: { create: async () => (++n === 1 ? { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(first) }], usage: {} } : second()) } };
+    const brain = createBrain({ apiKey: 'k', model: 'm', client, log: () => {}, sleep: async () => {}, timeoutMs: name === 'it never answers' ? 1700 : 10000 });
+    const d = await brain.think({ text: 'move the charger to the office', catalog: CHARGERS, places: [], memberName: 'Tom' });
+    assert.deepEqual([n, d.actions[0].type], [2, 'move_item'], name);
+  }
+});

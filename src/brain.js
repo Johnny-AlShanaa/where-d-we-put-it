@@ -1028,7 +1028,7 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
       const prepared = prepare(input);
       let retryNote = null;
       let corrected = false; // one second chance for an answer that breaks the rules
-      let questioned = false; // and one for an answer that is valid but looks wrong (secondLook)
+      let questioned = null; // and one for an answer that is valid but looks wrong (secondLook): that answer, kept
       let retried = false; // and one for a call that failed for a reason that can pass (overloaded, dropped, hung)
       for (let attempt = 1; ; attempt++) {
         const remaining = started + limitMs - Date.now();
@@ -1044,6 +1044,7 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
           msg = await callApi(api, buildParams(prepared, thinkingParam, retryNote), limit);
         } catch (err) {
           tally.cause = err?.status ? String(err.status) : err?.code === 'TIMEOUT' ? 'timeout' : 'network';
+          if (questioned) return questioned; // the second look failed or took too long: the first answer was valid
           const pause = retried ? null : retryWaitFor(err);
           if (pause === null || started + limitMs - Date.now() - pause <= MIN_RETRY_MS) throw err;
           retried = true;
@@ -1060,9 +1061,10 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
           const decision = settle(parseMessage(msg, prepared), prepared);
           const doubt = questioned ? null : secondLook(decision, prepared);
           if (!doubt || started + limitMs - Date.now() <= MIN_RETRY_MS) return decision;
-          questioned = true;
+          questioned = decision;
           retryNote = doubt;
         } catch (err) {
+          if (questioned) return questioned;
           const canRetry = err.code === 'INVALID_OUTPUT' && !corrected && started + limitMs - Date.now() > MIN_RETRY_MS;
           if (!canRetry) throw err;
           corrected = true;
