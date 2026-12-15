@@ -12,10 +12,15 @@
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.mjs\"",
     "test:encrypted": "node --env-file=test/test-data-key.env --disable-warning=ExperimentalWarning --test \"test/*.test.mjs\"",
-    "new-data-key": "node scripts/new-data-key.mjs"
+    "new-data-key": "node scripts/new-data-key.mjs",
+    "build:labels": "node scripts/build-labels.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
     "@luxorai/sandbox": "^1.12.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "preact": "^11.3.0"
   }
 }

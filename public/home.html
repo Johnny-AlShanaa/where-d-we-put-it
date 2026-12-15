@@ -412,6 +412,7 @@ dialog { color: var(--ink); }
           <p class="meta line" id="export-status" aria-live="polite"></p>
           <p class="err" id="export-err" role="alert"></p>
         </div>
+        <p class="meta"><a id="labels-link" href="/labels#my-boxes">Print labels for your boxes</a></p>
         <p class="meta" id="thing-count" aria-live="polite"></p>
         <div id="thing-list"></div>
         <p class="meta foot-note">To wipe everything, text <code>forget everything</code> to the bot.</p>
@@ -1446,6 +1447,7 @@ dialog { color: var(--ink); }
     }
     if (MODE !== 'real') {
       $('banner').hidden = false;
+      if (MODE === 'demo') $('labels-link').href = '/labels?demo=1#my-boxes';
       $('banner-text').textContent = MODE === 'demo'
         ? 'Sample home. Changes here are not real and reset within a day.'
         : 'Preview with built-in sample data. Nothing leaves this page.';

@@ -193,6 +193,35 @@ async function adminPage(res) {
   res.end(html);
 }
 
+/**
+ * public/box.html: what the QR code on a box label opens. The same page for every box: the name is in the # part, so
+ * it stays on the phone; the page writes the question and opens Messages.
+ */
+async function boxPage(res) {
+  await pageWithNumber(res, 'box.html');
+}
+
+/**
+ * public/labels.html: the label maker (built from web/labels/). Anyone can print numbered labels; "My boxes" asks
+ * GET /api/home with the login the visitor already has.
+ */
+async function labelsPage(res) {
+  await pageWithNumber(res, 'labels.html');
+}
+
+async function pageWithNumber(res, file) {
+  const number = (process.env.LINQ_NUMBER || '').replace(/[^\d+]/g, '');
+  const html = (await readFile(path.join(PUBLIC_DIR, file), 'utf8')).replaceAll('{{LINQ_NUMBER}}', number);
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-cache', // the number can change, the printed labels cannot
+    'Referrer-Policy': 'no-referrer',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(html);
+}
+
 async function handleWebhook(req, res) {
   const receivedAt = Date.now();
   const raw = await readBody(req);
@@ -277,6 +306,8 @@ const server = http.createServer(async (req, res) => {
     if (await adminApi.handle(req, res, url)) return;
     // The dashboard page the magic link opens (the token is in the # part and never reaches this server).
     if (route === 'GET /home') return await homePage(res);
+    if (route === 'GET /box') return await boxPage(res);
+    if (route === 'GET /labels') return await labelsPage(res);
     // The operator's page (the token is in the # part too). With the feature off it is a plain 404 like any other path.
     if (route === 'GET /admin' && adminApi.enabled()) return await adminPage(res);
 

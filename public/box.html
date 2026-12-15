@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F5F2EA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1A1F" media="(prefers-color-scheme: dark)">
+<title>What's in this box? | Where'd We Put It?</title>
+<link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/brand/avatar-512.png">
+<link rel="preload" href="/brand/fonts/BricolageGrotesque-Bold-subset.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+/* Colours and fonts: the same values as /brand/tokens.css. */
+@font-face { font-family: "Bricolage Grotesque"; font-weight: 700; font-display: swap; src: url(/brand/fonts/BricolageGrotesque-Bold-subset.woff2) format("woff2"); }
+:root {
+  color-scheme: light;
+  --paper: #F5F2EA; --surface: #FFFDF8; --ink: #14232B; --ink-soft: #4C5B62; --line: #DCD5C6;
+  --tag: #F2B134; --tag-edge: #C98A12; --on-tag: #14232B; --spruce: #0B5754;
+  --font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+  --shadow: 0 1px 2px rgba(20, 35, 43, 0.05), 0 10px 28px -14px rgba(20, 35, 43, 0.22);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #0F1A1F; --surface: #18272E; --ink: #F2EEE3; --ink-soft: #A8B5B9; --line: #2C3D45; --tag-edge: #0A1216; --spruce: #86D0C6;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 30px -14px rgba(0, 0, 0, 0.6);
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; font: 1rem/1.5 var(--font-body); background: var(--paper); color: var(--ink); }
+main { width: 100%; max-width: 420px; }
+.tag { position: relative; background: var(--surface); border: 1px solid var(--line); border-top: 10px solid var(--tag); border-radius: 20px; padding: 44px 24px 24px; box-shadow: var(--shadow); text-align: center; }
+.tag::before { content: ""; position: absolute; top: 12px; left: 50%; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--paper); border: 2px solid var(--line); }
+h1 { margin: 0; font: 700 2.75rem/1.1 var(--font-display); letter-spacing: -0.02em; overflow-wrap: anywhere; text-wrap: balance; }
+h1.long { font-size: 1.75rem; }
+p { margin: 0; text-wrap: pretty; }
+.lead { margin-top: 10px; color: var(--ink-soft); }
+.ask { display: flex; align-items: center; justify-content: center; min-height: 56px; margin-top: 24px; padding: 12px 20px; border-radius: 14px; background: var(--tag); color: var(--on-tag); box-shadow: inset 0 0 0 1px var(--tag-edge); font: 700 1.125rem/1.3 var(--font-display); text-decoration: none; }
+.ask:active { transform: translateY(1px); }
+.fill { margin-top: 20px; padding-top: 20px; border-top: 1px dashed var(--line); color: var(--ink-soft); font-size: 0.9375rem; text-align: start; }
+.fill strong { color: var(--ink); }
+.foot { margin-top: 18px; text-align: center; color: var(--ink-soft); font-size: 0.875rem; }
+.foot a { color: var(--spruce); display: inline-block; padding: 12px 8px; }
+.num { white-space: nowrap; color: var(--ink); }
+:focus-visible { outline: 3px solid var(--spruce); outline-offset: 3px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="tag">
+    <h1 id="name" dir="auto">This box</h1>
+    <p class="lead">Ask what's inside. The answer comes back in Messages.</p>
+    <a class="ask" id="ask" href="sms:{{LINQ_NUMBER}}?&amp;body=What%27s%20in%20this%20box%3F">Ask what's inside</a>
+    <p class="fill"><strong>New box?</strong> Take one photo of the open box with this label in the picture, and text it to <span class="num" dir="ltr">{{LINQ_NUMBER}}</span>.</p>
+  </div>
+  <p class="foot">Only the people of this home get an answer.<br><a href="/">What is Where'd We Put It?</a></p>
+</main>
+<script>
+// The box name comes after the # (a label made by us), so it never reaches the server; ?n= is read too.
+(function () {
+  var raw = new URLSearchParams(location.hash.slice(1)).get('n') || new URLSearchParams(location.search).get('n') || '';
+  var name = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  name = Array.from(name).slice(0, 60).join('').trim();
+  if (!name) return;
+  var title = document.getElementById('name');
+  title.textContent = name;
+  if (name.length > 14) title.className = 'long';
+  document.title = name + " | Where'd We Put It?";
+  var ask = document.getElementById('ask');
+  ask.href = ask.getAttribute('href').split('?')[0] + '?&body=' + encodeURIComponent("What's in " + name + '?');
+})();
+</script>
+</body>
+</html>
