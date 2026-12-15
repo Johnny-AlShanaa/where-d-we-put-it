@@ -78,7 +78,7 @@ Operator stats (ADMIN_NUMBERS): text "admin" -> agent.js (before the brain) -> o
 | `scripts/luxor-setup.mjs` | luxor | one-time: install Chrome in a sandbox, snapshot it, print the snapshot id for `LUXOR_SNAPSHOT_ID` |
 | `src/voice.js` | voice | the voice step in front of the agent: `createVoice` gives `prefetch(msg)` and `handle(msg, next)`; the download (same rules as photos), the limits (per sender and per app per day, audio parts per message), the fixed lines in five languages, the "type YES" rule for "forget everything", the `[voice]` log lines. Injectable transcriber, download and clock for tests |
 | `src/luxor-voice.js` | voice | the speech to text call in a fresh Luxor sandbox: `createVoiceTranscriber` (one VM per voice message from `LUXOR_VOICE_SNAPSHOT_ID`, no outbound network, always closed, 3 VMs at a time, typed errors) and the judgement of the model's numbers (`isDoubtful`, `judgeFile`) that turns silence and noise into "nothing heard" |
-| `src/voice-transcribe.py` | voice | runs inside the VM only: faster-whisper with the voice activity filter, prints one json line with the sentences and their confidence numbers |
+| `src/voice-transcribe.py` | voice | runs inside the VM only: faster-whisper with the voice activity filter, picks the language the words are written in, prints one json line with the sentences and their confidence numbers |
 | `scripts/luxor-voice-setup.mjs` | voice | one-time: build the voice snapshot (pinned packages in `scripts/voice-requirements.txt`, the model), prove it by transcribing `scripts/voice-check.m4a` in a new sandbox, print only the snapshot id for `LUXOR_VOICE_SNAPSHOT_ID` |
 
 Each module is tested with `node:test` and no network: fake brain, mocked `fetch`, in-memory SQLite.

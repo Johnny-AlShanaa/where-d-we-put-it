@@ -7,7 +7,9 @@
 // and the VM is closed in a `finally`, on success, on every error and on every timeout. A VM that could not be
 // closed still ends by itself at its own time limit.
 //
-// The model is open (faster-whisper, int8, 4 CPU threads, beam 1). It makes up sentences on silence or noise, so
+// The model is open (faster-whisper, int8, 4 CPU threads). Which language it writes is decided in the script: its own
+// guess when it is sure, else the best of the languages the bot speaks (two seconds of English with an accent were
+// heard as Persian, and the words were nonsense). It makes up sentences on silence or noise, so
 // three things guard that: the voice activity filter inside the script cuts silence and plain noise first, then
 // Whisper's own numbers for every sentence (no-speech probability, average log probability, compression ratio)
 // are checked HERE (judgeFile, tested with canned numbers), and a short list of phrases that are known inventions
@@ -19,6 +21,7 @@
 // and never text.
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { baseLang, SUPPORTED_LANGS } from './lang.js';
 import { createGate, createSdkClient, LuxorError, luxorConfigured, withTimeout } from './luxor.js';
 
 export const VOICE_HOME = '/home/tenki/voice';
@@ -126,6 +129,7 @@ export function judgeFile(file) {
     tooLong: false,
     text: joined,
     language: typeof file?.language === 'string' ? file.language.slice(0, 8) : null,
+    heardAs: typeof file?.heardAs === 'string' ? file.heardAs.slice(0, 8) : null,
     audioSeconds: duration,
     kept: kept.length,
     dropped: segments.length - kept.length,
@@ -190,16 +194,18 @@ export function createVoiceTranscriber({
 
   /**
    * Turn one audio file into text in a fresh VM.
-   * @param {{audio: Uint8Array, timeoutMs?: number}} job
+   * @param {{audio: Uint8Array, timeoutMs?: number, lang?: string | null}} job
+   *   lang: the language this person is usually answered in. A hint for unclear speech, never a limit.
    * @returns {Promise<{text: string, language: string | null, audioSeconds: number, kept: number, dropped: number,
    *   proof: {sessionId: string, readyMs: number, ms: number, runMs: number, loadMs: number}}>}
    *   text is '' when nothing was heard (silence, noise, only doubtful sentences).
    * @throws {LuxorError} NOT_CONFIGURED (no key or no snapshot), BUSY (all places taken), TIMEOUT,
    *   TOO_LONG (more than MAX_AUDIO_SECONDS of audio), FAILED
    */
-  async function transcribe({ audio, timeoutMs } = {}) {
+  async function transcribe({ audio, timeoutMs, lang } = {}) {
     if (!configured()) throw new LuxorError('NOT_CONFIGURED', 'LUXOR_API_KEY or LUXOR_VOICE_SNAPSHOT_ID is not set');
     if (!(audio instanceof Uint8Array) || audio.length === 0) throw new LuxorError('FAILED', 'transcribe needs the audio bytes', { step: 'input' });
+    const home = SUPPORTED_LANGS.includes(baseLang(lang)) ? baseLang(lang) : 'en';
     const budget = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_VOICE_TIMEOUT_MS;
 
     await gate.acquire();
@@ -237,7 +243,7 @@ export function createVoiceTranscriber({
 
         step = 'transcribe';
         const result = await session.exec('bash', {
-          args: ['-c', `cd ${VOICE_JOB_DIR} && HF_HUB_OFFLINE=1 ${VOICE_PYTHON} transcribe.py ${VOICE_MODEL_DIR} ${MAX_AUDIO_SECONDS} audio.bin`],
+          args: ['-c', `cd ${VOICE_JOB_DIR} && HF_HUB_OFFLINE=1 ${VOICE_PYTHON} transcribe.py ${VOICE_MODEL_DIR} ${MAX_AUDIO_SECONDS} ${SUPPORTED_LANGS.join(',')} ${home} audio.bin`],
           timeoutMs: left(),
         });
         if (result.status === 'TIMED_OUT') throw new LuxorError('TIMEOUT', 'the transcription ran out of time in the sandbox', { step });
@@ -257,7 +263,7 @@ export function createVoiceTranscriber({
           log(`[luxor] voice too long session=${sessionId} audio=${verdict.audioSeconds}s total=${ms}ms`);
           throw new LuxorError('TOO_LONG', 'the audio is longer than the limit', { step });
         }
-        log(`[luxor] voice ok session=${sessionId} ready=${readyMs}ms load=${proof.loadMs}ms run=${proof.runMs}ms total=${ms}ms audio=${verdict.audioSeconds}s len=${verdict.text.length} kept=${verdict.kept} dropped=${verdict.dropped}`);
+        log(`[luxor] voice ok session=${sessionId} ready=${readyMs}ms load=${proof.loadMs}ms run=${proof.runMs}ms total=${ms}ms audio=${verdict.audioSeconds}s len=${verdict.text.length} kept=${verdict.kept} dropped=${verdict.dropped} lang=${verdict.language ?? '-'} heard=${verdict.heardAs ?? '-'}/${num(file.languageProb, 0)}`);
         return { text: verdict.text, language: verdict.language, audioSeconds: verdict.audioSeconds, kept: verdict.kept, dropped: verdict.dropped, proof };
       } catch (err) {
         const known = err instanceof LuxorError;

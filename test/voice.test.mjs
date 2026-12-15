@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { COPY } from '../src/agent.js';
+import { createHomeFor, setMemberPreferredLang } from '../src/core/homes.js';
 import { LuxorError } from '../src/luxor.js';
 import { SUPPORTED_LANGS } from '../src/lang.js';
 import { openDb } from '../src/store.js';
@@ -89,6 +90,20 @@ test('a voice message only: the agent gets the transcript as the text and no aud
   assert.deepEqual([...s.transcriber.calls[0].audio], [...m4aBytes()]);
   assert.equal(s.transcriber.calls[0].timeoutMs, VOICE_JOB_TIMEOUT_MS);
   assert.ok(VOICE_JOB_TIMEOUT_MS <= 15_000, 'the whole answer has to fit in 15 s together with the 2 s wait and the model');
+});
+
+test('the transcriber gets the language this person is usually answered in, English for someone new', async () => {
+  const fresh = setup();
+  await fresh.voice.handle(msg(), fresh.next);
+  assert.equal(fresh.transcriber.calls[0].lang, 'en');
+
+  const s = setup({ hash: (sender) => `h:${sender}` });
+  const { member } = createHomeFor(s.db, { senderHash: `h:${SENDER}`, lang: 'de' });
+  await s.voice.handle(msg(), s.next);
+  assert.equal(s.transcriber.calls[0].lang, 'de', 'the language they last wrote in');
+  assert.equal(setMemberPreferredLang(s.db, member.id, 'fr').ok, true);
+  await s.voice.handle(msg({ media: [voicePart('a2')] }), s.next);
+  assert.equal(s.transcriber.calls[1].lang, 'fr', 'the language the owner set comes first');
 });
 
 test('typed text and a voice message in the same batch are joined (typed first); a photo stays', async () => {

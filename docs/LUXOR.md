@@ -81,9 +81,21 @@ An iPhone voice memo reaches us as an audio attachment (Linq delivers it as M4A,
 2. `src/voice.js` checks that voice is on (key and snapshot), that the audio is not over 10 MB (the cap photos have) and that the limits below are not used up. If not, nothing is started and the person gets one line (see "What the user sees").
 3. The audio is downloaded with the same function as photos (`download` in `src/media.js`): https only, the 10 MB cap, the Linq key only for `cdn.linqapp.com` after a 401 or 403, an own limit of 8 seconds. It stays in memory: it is never written to our disk or database. A look at its first bytes must say "audio" (M4A, CAF, WAV, MP3, OGG, FLAC, AMR, AIFF, WebM); a picture or a PDF that was sent as audio never reaches a VM.
 4. `src/luxor-voice.js` creates a sandbox from the voice snapshot (name `voice-<8 hex>`, tags `wheres-it` and `voice`, **no outbound network at all** (`allowOutbound: false`), a time limit two minutes past its own budget so a VM that cannot be closed still ends by itself). It writes `audio.bin` and `src/voice-transcribe.py` into `/home/tenki/voice-job`, runs the script, reads one json line and closes the VM in a `finally`: on success, on every error and on every timeout.
-5. The script (Python, inside the VM only) runs faster-whisper "small" with int8, 4 CPU threads, beam 1, one decoding pass (no retries that invent text), no carrying of earlier text, and the voice activity filter. It prints the sentences with Whisper's own confidence numbers, and refuses audio over 60 seconds before it transcribes it.
+5. The script (Python, inside the VM only) runs faster-whisper "small" with int8, 4 CPU threads, one decoding pass (no retries that invent text), no carrying of earlier text, and the voice activity filter. A clip of up to 20 seconds is searched with beam 5 (better words, about a third of a second more), a longer one with beam 1. It picks the language (see "Which language" below), prints the sentences with Whisper's own confidence numbers, and refuses audio over 60 seconds before it transcribes it.
 6. Back on our server `judgeFile` drops every doubtful sentence (below). What is left, joined, is the transcript. Nothing left means "nothing heard".
 7. When the batch is handled, `voice.handle` gives the agent the transcript as the message text: typed text first, then the words, photos kept, audio parts removed. Everything after that is the normal flow, so the reply language, the commands and the model call are the same as for typed text.
+
+## Which language
+
+Whisper first guesses one of 99 languages. On a two second voice message with an accent that guess is often wrong: a real "Where is my passport?" from an iPhone was heard as Persian (0.71, English 0.16), the words came out as nonsense in Arabic letters with log probability -1.05, and the filter below dropped them, so the person read "I couldn't make out any words". Written as English, the same clip gives the exact sentence with -0.20. So `pick_language` in `src/voice-transcribe.py` decides:
+
+| The guess | What is written |
+|---|---|
+| A language the bot speaks (en, ar, de, es, fr), 0.7 or more | That language |
+| Any other language, 0.9 or more | That language |
+| Everything else | The most likely of the five languages, where the one this person is usually answered in counts three times |
+
+If neither the language (under 0.9) nor the words (log probability under -0.6) are sure in a clip of up to 20 seconds, it is written once more in the person's usual language and the surer text wins. The usual language is only a hint: a clear German sentence in an English home stays German. The log line has `lang=` (written) and `heard=` (the first guess and its probability). `test/voice-language.test.mjs` runs this code with the numbers of the real clip.
 
 ## Silence and noise
 

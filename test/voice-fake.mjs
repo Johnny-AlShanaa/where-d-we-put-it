@@ -8,7 +8,7 @@ const enc = (s) => new TextEncoder().encode(s);
 export const segment = (text, extra = {}) => ({ text, avgLogprob: -0.2, noSpeechProb: 0.01, compressionRatio: 1.1, start: 0, end: 2, ...extra });
 
 /** One file as the script reports it. */
-export const fileResult = (segments, extra = {}) => ({ tooLong: false, duration: 4.0, language: 'en', languageProb: 0.99, segments, ms: 2300, ...extra });
+export const fileResult = (segments, extra = {}) => ({ tooLong: false, duration: 4.0, language: 'en', heardAs: 'en', languageProb: 0.99, segments, ms: 2300, ...extra });
 
 /** The script's stdout: one json line. */
 export const scriptJson = (files, extra = {}) => enc(JSON.stringify({ ok: true, importMs: 90, loadMs: 700, files, ...extra }) + '\n');

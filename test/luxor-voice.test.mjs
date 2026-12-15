@@ -68,7 +68,7 @@ test('a transcription from the voice snapshot: one session, the script and the a
   const { command, args, timeoutMs } = client.exec[0];
   assert.equal(command, 'bash');
   assert.equal(args[0], '-c');
-  assert.equal(args[1], `cd ${VOICE_JOB_DIR} && HF_HUB_OFFLINE=1 ${VOICE_PYTHON} transcribe.py ${VOICE_MODEL_DIR} ${MAX_AUDIO_SECONDS} audio.bin`);
+  assert.equal(args[1], `cd ${VOICE_JOB_DIR} && HF_HUB_OFFLINE=1 ${VOICE_PYTHON} transcribe.py ${VOICE_MODEL_DIR} ${MAX_AUDIO_SECONDS} en,ar,de,es,fr en audio.bin`);
   assert.ok(timeoutMs > 0 && timeoutMs <= DEFAULT_VOICE_TIMEOUT_MS);
 
   // closed, and the place is free again
@@ -77,17 +77,26 @@ test('a transcription from the voice snapshot: one session, the script and the a
 
   // the one log line holds ids and numbers, never the audio and never the text
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /^\[luxor\] voice ok session=sbx_test_1 ready=\d+ms load=790ms run=2300ms total=\d+ms audio=4\.1s len=\d+ kept=2 dropped=0$/);
+  assert.match(lines[0], /^\[luxor\] voice ok session=sbx_test_1 ready=\d+ms load=790ms run=2300ms total=\d+ms audio=4\.1s len=\d+ kept=2 dropped=0 lang=en heard=en\/0\.99$/);
   assert.doesNotMatch(lines.join('\n'), /scissors|kitchen/);
+});
+
+test('the person\'s language goes to the script as a hint: only a language the bot speaks, anything else is English', async () => {
+  for (const [lang, sent] of [['de', 'de'], ['AR', 'ar'], ['fr-CA', 'fr'], ['it', 'en'], [null, 'en'], [undefined, 'en'], ['de; rm -rf /', 'en'], [7, 'en']]) {
+    const client = fakeVoiceLuxor();
+    const { t } = transcriber(client);
+    await t.transcribe({ audio: AUDIO, lang });
+    assert.ok(client.exec[0].args[1].endsWith(` ${MAX_AUDIO_SECONDS} en,ar,de,es,fr ${sent} audio.bin`), `${lang} -> ${client.exec[0].args[1]}`);
+  }
 });
 
 test('the voice VM is the speech model at the size the snapshot was taken with: 4 cores and 4 GB', () => {
   assert.deepEqual({ ...VOICE_RESOURCES }, { cpuCores: 4, memoryMb: 4096, diskSizeGb: 10 });
 });
 
-test('the script settings that matter are in the script: voice filter, one pass, 4 threads, int8, beam 1', () => {
+test('the script settings that matter are in the script: voice filter, one pass, 4 threads, int8, a wide search for short clips only', () => {
   const script = transcribeScript();
-  for (const needle of ['vad_filter=True', 'temperature=0.0', 'condition_on_previous_text=False', 'cpu_threads=4', 'compute_type="int8"', 'beam_size=1', 'local_files_only=True']) {
+  for (const needle of ['vad_filter=True', 'temperature=0.0', 'condition_on_previous_text=False', 'cpu_threads=4', 'compute_type="int8"', 'beam_size=5 if short else 1', 'local_files_only=True']) {
     assert.ok(script.includes(needle), needle);
   }
   assert.doesNotMatch(script, /[\u2013\u2014]/, 'no em or en dash');

@@ -215,7 +215,7 @@ export function createVoice({
       return finish(failure('failed'));
     }
     try {
-      const out = await transcriber.transcribe({ audio, timeoutMs: jobTimeoutMs });
+      const out = await transcriber.transcribe({ audio, timeoutMs: jobTimeoutMs, lang: resolveLang('', memberState(msg).member) });
       const extra = ` audio=${out.audioSeconds}s len=${out.text.length} ready=${out.proof?.readyMs}ms run=${out.proof?.runMs}ms`;
       if (!out.text) return finish({ ok: true, text: '' }, extra);
       return finish({ ok: true, text: out.text }, extra);
