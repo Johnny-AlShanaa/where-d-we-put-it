@@ -346,7 +346,7 @@ test('the page: tester, live mirror, how it works, privacy line, three chips, la
   for (const need of ['Try it here', 'Sample home, not your real one', 'Live from iMessage', 'The last 6 messages', 'How it works', "Where are the Christmas lights?", 'I lent the drill to Sam', 'Box 7 is in the garage, it has a tent', '¿Dónde están los pasaportes?']) {
     assert.ok(html.includes(need), need);
   }
-  assert.ok(html.includes("fetch('/api/brain'") && html.includes("fetch('/api/turns'"));
+  assert.ok(html.includes("fetch('/api/brain'") && html.includes("fetch('/api/turns?limit=6'"));
   assert.ok(html.includes('setInterval(poll, 5000)'), 'the mirror refreshes every 5 seconds');
   assert.ok(html.includes('localStorage'), 'the session id is kept in localStorage');
   assert.match(html, /<label class="sr" for="msg">/);

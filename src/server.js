@@ -304,7 +304,7 @@ const server = http.createServer(async (req, res) => {
     if (route === 'GET /api/health') {
       return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - STARTED) / 1000), node: process.versions.node }); // node: DATA_KEY needs 22.16 or newer
     }
-    if (route === 'GET /api/turns') return json(res, 200, { turns: recentTurns() });
+    if (route === 'GET /api/turns') return json(res, 200, { turns: recentTurns(url.searchParams.get('limit')) });
     if (route === 'POST /api/brain') {
       // Reaches the real model, so it is off unless DEMO_API=1, and rate limited when on.
       if (!demoApiEnabled()) return json(res, 404, { error: 'not found' });

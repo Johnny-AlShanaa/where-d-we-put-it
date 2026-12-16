@@ -16,8 +16,10 @@ export const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 
 // How many of the newest turns the public mirror looks through to find the ones it may show.
 const MIRROR_SCAN_ROWS = 50;
-// Three questions with their answers; the page says the same number.
-const MIRROR_TURNS = 6;
+// GET /api/turns gives 5 turns, the number the challenge asks for. Our page asks for 6 (`?limit=6`): three questions with
+// their answers. Nobody gets more than that.
+const MIRROR_TURNS = 5;
+const MIRROR_TURNS_MAX = 6;
 // Turns written in these Unicode scripts (MIRROR_HIDDEN_SCRIPTS, comma separated) stay stored but are not mirrored.
 const hiddenFromMirror = hiddenScriptMatcher(process.env.MIRROR_HIDDEN_SCRIPTS);
 
@@ -457,7 +459,8 @@ export function publicTurns(d, limit = MIRROR_TURNS) {
     }));
 }
 
-/** The mirror of the default database: GET /api/turns. */
-export function recentTurns(limit = MIRROR_TURNS) {
-  return publicTurns(realDefaultDb(), limit);
+/** The mirror of the default database: GET /api/turns, `asked` is its `limit` (1 to 6, anything else means 5). */
+export function recentTurns(asked) {
+  const limit = Number(asked);
+  return publicTurns(realDefaultDb(), Number.isInteger(limit) && limit >= 1 && limit <= MIRROR_TURNS_MAX ? limit : MIRROR_TURNS);
 }

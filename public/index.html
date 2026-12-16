@@ -620,7 +620,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
   function poll() {
     if (document.hidden) return;
-    fetch('/api/turns', { cache: 'no-store' })
+    fetch('/api/turns?limit=6', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((d) => {
         turns = Array.isArray(d && d.turns) ? d.turns.slice(0, 5) : [];
