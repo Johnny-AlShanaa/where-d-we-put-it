@@ -15,7 +15,7 @@ import { brandFilePath, publicBaseUrl, safeBaseUrl, serveBrand } from '../src/br
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'src', 'server.js');
 const BRAND = path.join(ROOT, 'public', 'brand');
-const CARD = '/brand/social-card-1200x630.png';
+const CARD = '/brand/social-card-home-1200x630.png';
 
 // ---- helpers ----
 
@@ -200,7 +200,8 @@ test('GET /brand/... serves svg, png, woff2, css and txt with the right type and
     ['/brand/favicon.svg', 'image/svg+xml', 'favicon.svg'],
     ['/brand/icons/search.svg', 'image/svg+xml', 'icons/search.svg'],
     ['/brand/avatar-512.png', 'image/png', 'avatar-512.png'],
-    [CARD, 'image/png', 'social-card-1200x630.png'],
+    [CARD, 'image/png', 'social-card-home-1200x630.png'],
+    ['/brand/social-card-1200x630.png', 'image/png', 'social-card-1200x630.png'], // links shared before still show it
     ['/brand/fonts/BricolageGrotesque-Bold-subset.woff2', 'font/woff2', 'fonts/BricolageGrotesque-Bold-subset.woff2'],
     ['/brand/tokens.css', 'text/css; charset=utf-8', 'tokens.css'],
     ['/brand/fonts/OFL-BricolageGrotesque.txt', 'text/plain; charset=utf-8', 'fonts/OFL-BricolageGrotesque.txt'],
@@ -286,6 +287,15 @@ test('GET /brand/... answers 404 for traversal in every form, directories, odd t
 });
 
 // ---- the real server: the page ----
+
+test('a link to the home map has the share picture with a full address too', async (t) => {
+  const { port } = await startServer(t, { LINQ_NUMBER: '+14155550100' });
+  const html = await (await fetch(`http://127.0.0.1:${port}/map?demo=1`)).text();
+  assert.equal(metaContent(html, 'property', 'og:image'), `http://127.0.0.1:${port}${CARD}`);
+  assert.match(metaContent(html, 'property', 'og:title'), /Where'd We Put It\?/);
+  assert.equal(metaContent(html, 'name', 'twitter:card'), 'summary_large_image');
+  assert.doesNotMatch(html, /\{\{[A-Z_]+\}\}/, 'every placeholder is filled in');
+});
 
 test('the page has the favicon, apple-touch-icon, theme colours, Open Graph and Twitter tags, and the logo with alt text', async (t) => {
   const { port } = await startServer(t, { LINQ_NUMBER: '+14155550100' });
