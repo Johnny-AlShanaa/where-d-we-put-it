@@ -38,10 +38,10 @@ test('the word runs the undo in code: no brain call, a fixed reply that says wha
   const calls = () => w.brain.calls.length;
   const cases = [
     ['undo', /^Undone: Saved tent in attic\.$/],
-    ['Mach das bitte rückgängig', /^Rückgängig gemacht: Saved tent in attic\.$/],
-    ['deshacer', /^Deshecho: Saved tent in attic\.$/],
-    ["annule s'il te plaît", /^Annulé : Saved tent in attic\.$/],
-    ['تراجع', /^تم التراجع: Saved tent in attic\.$/],
+    ['Mach das bitte rückgängig', /^Letzte Änderung rückgängig gemacht: tent\.$/],
+    ['deshacer', /^Deshice el último cambio: tent\.$/],
+    ["annule s'il te plaît", /^Dernier changement annulé : tent\.$/],
+    ['تراجع', /^تم التراجع عن آخر تغيير: tent\.$/],
   ];
   for (const [word, expected] of cases) {
     await save('attic', 'tent');

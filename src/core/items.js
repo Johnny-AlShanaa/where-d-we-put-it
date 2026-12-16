@@ -299,7 +299,7 @@ const holderOp = (item) => ({ op: 'set_holder', item_id: item.id, holder: item.h
 
 /**
  * Revert the member's last action. The inverse ops run newest first.
- * @returns {{ok: true, summary: string} | {ok: false}}
+ * @returns {{ok: true, summary: string, names: string} | {ok: false}} names: the things it was about, in no language
  */
 export function undoLast(db, { home, member, now = Date.now() }) {
   const homeId = idOf(home);
@@ -316,6 +316,7 @@ export function undoLast(db, { home, member, now = Date.now() }) {
       return { ok: false };
     }
     let applied = 0;
+    const names = new Set();
     for (const op of [...ops].reverse()) {
       let done = null;
       if (op.op === 'remove') done = setDeleted(db, homeId, op.item_id, memberId, now);
@@ -328,8 +329,10 @@ export function undoLast(db, { home, member, now = Date.now() }) {
       else if (op.op === 'set_photo') done = setPictured(db, homeId, op.item_id, op.photo_id && getPhoto(db, homeId, op.photo_id) ? op.photo_id : null, now);
       else if (op.op === 'touch') done = getItem(db, homeId, op.item_id); // saved again as it was: nothing to put back
       if (done) applied++;
+      if (done?.name) names.add(done.name);
     }
-    return applied > 0 ? { ok: true, summary: row.summary } : { ok: false };
+    const told = [...names].reverse();
+    return applied > 0 ? { ok: true, summary: row.summary, names: told.slice(0, 5).join(', ') + (told.length > 5 ? ` +${told.length - 5}` : '') } : { ok: false };
   });
 }
 

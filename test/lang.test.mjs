@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SUPPORTED_LANGS, baseLang, detectLang, resolveLang } from '../src/lang.js';
+import { MORE_LANGUAGES } from '../src/core/more-languages.js';
 import { COPY } from '../src/agent.js';
 import { INVITE_WORDS } from '../src/core/homes.js';
 
@@ -129,10 +130,21 @@ const OTHER_ARGS = {
   trailMovedUnnamed: ['12 Nov', 'basement'],
   listPhotosOmitted: [3],
   listFooterProof: ['abc123', '131.0.0.0', '4.2'],
-  undone: ['Moved tent from attic to garage'],
+  undone: ['Moved tent from attic to garage', 'tent'],
   extraPhotos: [6],
   photosUnreadable: [[2, 5]],
 };
+
+test('the lines added to an answer of the model are in more languages, complete and with the JOIN code', () => {
+  const more = Object.keys(MORE_LANGUAGES.nameAsk);
+  assert.ok(more.length >= 12 && more.every((l) => !SUPPORTED_LANGS.includes(l)));
+  assert.deepEqual(Object.keys(MORE_LANGUAGES.welcomeLine), more);
+  for (const lang of more) {
+    assert.match(COPY.welcomeLine[lang]('TEA-31'), /JOIN TEA-31$/, lang);
+    assert.ok(COPY.nameAsk[lang].length > 20, lang);
+    assert.doesNotMatch(COPY.welcomeLine[lang]('TEA-31') + COPY.nameAsk[lang], /[\u2013\u2014]/, lang);
+  }
+});
 
 test('every fixed reply exists in en, ar, de, es and fr, and keeps the JOIN command word', () => {
   assert.deepEqual(SUPPORTED_LANGS, ['en', 'ar', 'de', 'es', 'fr']);
@@ -148,7 +160,8 @@ test('every fixed reply exists in en, ar, de, es and fr, and keeps the JOIN comm
         assert.match(text, /JOIN TEA-31/, `${name}.${lang} shows the join command with the code`);
       }
     }
-    assert.deepEqual(Object.keys(entry).sort(), [...SUPPORTED_LANGS].sort(), `${name} has no extra languages`);
+    const extra = Object.keys(MORE_LANGUAGES[name] ?? {});
+    assert.deepEqual(Object.keys(entry).sort(), [...SUPPORTED_LANGS, ...extra].sort(), `${name} has no extra languages`);
   }
   assert.match(COPY.badCode.de, /JOIN MAPLE-42/);
   assert.match(COPY.badCode.fr, /JOIN MAPLE-42/);

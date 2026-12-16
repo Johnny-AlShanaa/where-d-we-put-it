@@ -37,6 +37,7 @@ import { createDashboardToken } from './core/dashboard.js';
 import { adminHashes, createAdminToken, isAdminCommand } from './core/admin.js';
 import { safeBaseUrl } from './brand.js';
 import { baseLang, detectLang, resolveLang, shortDate, SUPPORTED_LANGS } from './lang.js';
+import { MORE_LANGUAGES } from './core/more-languages.js';
 import {
   addItems,
   addNote,
@@ -176,7 +177,8 @@ const photoNotice = (lang) => (entries, only = false) =>
     .join(' ');
 
 // ---- fixed replies (English, Arabic, German, Spanish, French) ----
-// Every entry has all five languages, with the same meaning. The command word stays "JOIN" in all of them.
+// Every entry has all five languages, with the same meaning. The command word stays "JOIN" in all of them. The lines that
+// are added to an answer of the model are in more languages, see src/core/more-languages.js.
 
 export const COPY = {
   welcome: {
@@ -207,6 +209,7 @@ export const COPY = {
       `¡Listo! He creado la memoria compartida de tu hogar. Los demás de tu hogar pueden unirse escribiéndome: JOIN ${code}`,
     fr: (code) =>
       `Bienvenue ! J'ai créé la mémoire partagée de ta maison. Les autres personnes de ta maison peuvent la rejoindre en m'écrivant : JOIN ${code}`,
+    ...MORE_LANGUAGES.welcomeLine,
   },
   invitedWelcome: {
     en: (code) =>
@@ -336,6 +339,7 @@ export const COPY = {
     de: 'Übrigens, wie soll ich dich nennen? Antworte einfach mit deinem Namen oder ignoriere das.',
     es: 'Por cierto, ¿cómo te llamo? Respóndeme solo con tu nombre, o ignora esto.',
     fr: 'Au fait, comment dois-je t\'appeler ? Réponds simplement avec ton prénom, ou ignore ceci.',
+    ...MORE_LANGUAGES.nameAsk,
   },
   inviteHelpOwner: {
     en: (code) =>
@@ -630,12 +634,13 @@ export const COPY = {
     es: 'No hay nada que deshacer.',
     fr: "Il n'y a rien à annuler.",
   },
+  // The record of a change ("Moved tent from attic to garage") is in English, so the others name the things only.
   undone: {
     en: (what) => `Undone: ${what}.`,
-    ar: (what) => `تم التراجع: ${what}.`,
-    de: (what) => `Rückgängig gemacht: ${what}.`,
-    es: (what) => `Deshecho: ${what}.`,
-    fr: (what) => `Annulé : ${what}.`,
+    ar: (_, names) => `تم التراجع عن آخر تغيير: ${names}.`,
+    de: (_, names) => `Letzte Änderung rückgängig gemacht: ${names}.`,
+    es: (_, names) => `Deshice el último cambio: ${names}.`,
+    fr: (_, names) => `Dernier changement annulé : ${names}.`,
   },
   notFound: {
     en: "I couldn't find that item. Please say it again with the item's name.",
@@ -1163,7 +1168,7 @@ async function processMessage(msg, deps) {
   const started = onboard(db, { msg, senderHash, hint: contactHint(key), text, hasMedia: mediaParts.length > 0, now });
   if (started.reply) return started.reply;
   const answer = await converse(msg, deps, { member: started.member, text, mediaParts, now, firstContact: true });
-  return withNameAsk(deps, withWelcomeLine(answer, started.home.invite_code, resolveLang(text, started.member), COPY.welcomeLine), started.member, now);
+  return withNameAsk(deps, withWelcomeLine(answer, started.home.invite_code, answeredLang(db, started.member, text), COPY.welcomeLine), started.member, now);
 }
 
 /**
@@ -1269,7 +1274,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const undoLang = mediaParts.length === 0 ? undoCommandLang(text) : null;
   if (undoLang) {
     const undone = undoLast(db, { home: home.id, member: member.id, now });
-    return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200)) : call(COPY.nothingToUndo, undoLang));
+    return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200), undone.names) : call(COPY.nothingToUndo, undoLang));
   }
 
   // "ok", "thanks", a thumbs up: nothing to do and nothing to say, and no model call. Only when nothing is waiting
@@ -1452,7 +1457,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // After a save, with no question left open, a member without a name is asked for it (once): see withNameAsk.
   if (outcome.saved && !getPending(db, member.id, now)) {
     const brainLang = baseLang(decision?.lang);
-    answer.wantsName = SUPPORTED_LANGS.includes(brainLang) ? brainLang : lang;
+    answer.wantsName = brainLang ?? lang;
   }
   return answer;
 }
@@ -1686,6 +1691,7 @@ function appendNameAsk({ db, askNames }, answer, member, lang, now) {
   const fresh = getMember(db, member.id);
   const first = answer?.parts?.[0];
   if (!fresh || !canAskName(fresh) || first?.type !== 'text') return answer;
+  if (!COPY.nameAsk[lang]) return answer; // an English question under a Greek answer: better not asked, and not marked as asked
   markNameAsked(db, fresh.id, now);
   const value = `${first.value}\n\n${call(COPY.nameAsk, lang)}`;
   return { ...answer, parts: [{ ...first, value }, ...answer.parts.slice(1)], summary: value };
@@ -1696,6 +1702,13 @@ function withNameAsk(deps, answer, member, now) {
   if (!answer || !answer.wantsName) return answer;
   const { wantsName, ...rest } = answer;
   return appendNameAsk(deps, rest, member, wantsName, now);
+}
+
+/** The language of the line that is added to the first answer: the one the brain just answered in, when it is none of the five. */
+function answeredLang(db, member, text) {
+  const fresh = getMember(db, member.id) ?? member;
+  const spoken = baseLang(fresh.lang);
+  return spoken && !SUPPORTED_LANGS.includes(spoken) ? spoken : resolveLang(text, fresh);
 }
 
 /** Add the one-line welcome (with the JOIN code) after the answer, in the same text part. */

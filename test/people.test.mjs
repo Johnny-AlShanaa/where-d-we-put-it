@@ -261,6 +261,21 @@ test('the question lasts for one message and 30 minutes: a later "Tom" is an ord
   await late.cleanup();
 });
 
+test('the name question and the welcome come in the language of the answer; in a language they do not exist in, the question is left out', async () => {
+  const w = await makeWorld(undefined, { askNames: true });
+  const first = await say(w, A, '\u6ed1\u96ea\u624b\u5957\u5728\u62bd\u5c49\u91cc', decision({ lang: 'zh', reply: 'ok', actions: [add('drawer', 'gloves')] }));
+  const code = homeCode(w, A);
+  assert.equal(text(first), `ok\n\n${COPY.welcomeLine.zh(code)}\n\n${COPY.nameAsk.zh}`);
+  await w.cleanup();
+
+  const greek = await makeWorld(undefined, { askNames: true });
+  const el = await say(greek, A, '\u03a4\u03b1 \u03b3\u03ac\u03bd\u03c4\u03b9\u03b1', decision({ lang: 'el', reply: 'ok', actions: [add('drawer', 'gloves')] }));
+  assert.equal(text(el), `ok\n\n${COPY.welcomeLine.en(homeCode(greek, A))}`, 'the code has to be told, the question can wait');
+  const later = await say(greek, A, 'keys in the bowl', decision({ lang: 'en', reply: 'Saved.', actions: [add('bowl', 'keys')] }));
+  assert.equal(text(later), `Saved.\n\n${COPY.nameAsk.en}`, 'not asked yet, so it still comes');
+  await greek.cleanup();
+});
+
 test('an open need_place or confirm_forget is never replaced or hidden by the name question', async () => {
   const w = await household([], { askNames: true });
   const asked = await say(w, A, 'a box of scissors', decision({ reply: 'Where is it?', actions: [{ type: 'need_place', items: [{ name: 'scissors' }] }] }));

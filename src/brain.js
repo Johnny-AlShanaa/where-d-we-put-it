@@ -10,7 +10,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
-import { isShoppingList, namesFoodPlace } from './core/food.js';
+import { foodPlaceCaption, isShoppingList, namesFoodPlace } from './core/food.js';
 import { cleanPersonName, MAX_NAME_CHARS } from './core/names.js';
 import { baseLang, detectLang, isCommonWord, SUPPORTED_LANGS } from './lang.js';
 
@@ -392,20 +392,22 @@ function prepare(input) {
     .trim()
     .slice(0, MAX_TEXT_IN);
 
-  const catalog = withoutMissingFood(input.catalog, images, text);
+  const ownPlace = places.some((p) => normPlace(p) === normPlace(text)); // "bridge" is no typing mistake in a home that has one
+  const caption = images.length > 0 && !(ownPlace && !namesFoodPlace(text)) ? foodPlaceCaption(text) : null;
+  const photoOfFood = images.length > 0 && (caption !== null || namesFoodPlace(text));
+  const catalog = withoutMissingFood(input.catalog, images, photoOfFood || !text);
   const cat = catalogSection(catalog);
-  const photoOfFood = images.length > 0 && namesFoodPlace(text);
   const userText = [
     `TODAY: ${new Date().toISOString().slice(0, 10)}`,
     `MEMBER: ${memberLine(input)}`,
-    `DEFAULT LANGUAGE: ${langCode(input.defaultLang)}`,
+    `DEFAULT LANGUAGE: ${langCode(input.defaultLang)}${arabicWording(input, text)}`,
     `KNOWN PLACES: ${places.length ? places.join('; ') : '(none yet)'}`,
     `PENDING: ${pending}`,
     `LAST ACTION: ${last}`,
     cat.text,
     photosLine(images, unreadable, labelled) + (images.length > 0 && !text ? NO_WORDS_NOTE : ''),
     ...aboutMe(input, text),
-    ...(photoOfFood ? foodPhotoNote(catalog) : [...kitchenNote(input, text), ...ranOutNote(text)]),
+    ...(photoOfFood ? foodPhotoNote(catalog, text, caption) : [...kitchenNote(input, text), ...ranOutNote(text)]),
     'MESSAGE:',
     `<message>\n${text || '(no text)'}\n</message>`,
   ].join('\n');
@@ -414,7 +416,7 @@ function prepare(input) {
   const said = wordsOf([text, last, pending].join(' '));
   const rows = new Map((Array.isArray(input.catalog) ? input.catalog : []).filter(isObj).map((r) => [r.id, r]));
   const names = new Map([...rows].map(([id, r]) => [id, r.name]));
-  return { images, labelled, userText, shownIds: cat.shownIds, photoNums, places, photoOnly: images.length > 0 && !text, hasText: !!text, said, names, rows, text, last, pending: input.pending ?? null };
+  return { images, labelled, userText, shownIds: cat.shownIds, photoNums, places, photoOnly: images.length > 0 && !text, hasText: !!text, photoOfFood, said, names, rows, text, last, pending: input.pending ?? null };
 }
 
 const POSSESSIVE = /(?<!\p{L})(?:my|mine|mein\p{L}{0,2}|mis?|mon|ma|mes)(?!\p{L})|\p{Script=Arabic}\u064a(?!\p{L})|\u062a\u0628\u0639\u064a|\u0639\u0646\u062f\u064a/iu;
@@ -508,7 +510,7 @@ const RAN_OUT_WORDS = new RegExp(
     String.raw`(?<!\p{L})(?:out of|(?:ran|run|running|all) out|used up|gone|finished|empty|no more)(?!\p{L})`,
     String.raw`(?<!\p{L})(?:leer|aufgebraucht|ausgegangen|keine?n? (?:\p{L}+ )?mehr)(?!\p{L})`,
     String.raw`(?<!\p{L})(?:se (?:nos )?(?:acab|termin)\p{L}*|agotad\p{L}*|no queda\p{L}*)(?!\p{L})|(?<!\p{L})(?:plus de|fini\p{L}*|termin\u00e9\p{L}*|vide)(?!\p{L})`,
-    String.raw`(?<!\p{L})\u062e\u0644\u0635`,
+    String.raw`(?<!\p{L})\u0648?(?:\u062e\u0644\u0651?\u0635|\u0646\u0641[\u062f\u0630]|\u0627\u0646\u062a\u0647)`, // "and" is written onto the word
   ].join('|'),
   'iu',
 );
@@ -523,14 +525,30 @@ function ranOutNote(text) {
 }
 
 /**
+ * Arabic has many dialects, and the model answered one family in two that nobody there speaks. The fixed texts of the app
+ * are in simple standard Arabic, so the replies are too. It stands in the language line on purpose: as a line of its own
+ * next to the message it changed what was done as well (a thing that is moved was saved twice, 19 of 20).
+ */
+function arabicWording(input, text) {
+  const lang = detectLang(text) ?? (text ? null : langCode(input.defaultLang));
+  return lang === 'ar' ? ' (Arabic replies: simple Modern Standard Arabic, no dialect)' : '';
+}
+
+/**
  * A photo sent with "fridge": the model asked which shelf or which part instead of saving (3 of 5 real photos). And a
  * second photo of the same fridge saved "Heinz ketchup" next to "ketchup": so plain names, and the ones already there.
  */
-function foodPhotoNote(catalog) {
+function foodPhotoNote(catalog, text, caption) {
   const food = (Array.isArray(catalog) ? catalog : []).filter((r) => isObj(r) && namesFoodPlace(r.place) && r.count !== 0);
   const known = [...new Set(food.map((r) => oneLine(r.name, 60)))].slice(0, MAX_FOOD_NAMES).join(', ');
+  // One word alone was not taken for the place (one Arabic word for fridge is also a teapot): asked again 3 of 3 times.
+  const named = !caption
+    ? 'the fridge, freezer or pantry named in MESSAGE'
+    : caption.typo
+      ? `MESSAGE looks like "${caption.typo}" with a typing mistake. A photo without food: forget this line and the next. A photo of food: "${caption.typo}" is where it is, and that`
+      : `MESSAGE ("${oneLine(text, 40)}") is the name of the place where the things in the photo are: their fridge, freezer or pantry. That`;
   return [
-    'PLACE OF THE FOOD: the fridge, freezer or pantry named in MESSAGE is the whole place. Save with add_items at once, every food you recognise as its own item. Never need_place, and never ask which shelf, door, part or room.',
+    `PLACE OF THE FOOD: ${named} is the whole place. Save with add_items at once, every food you recognise as its own item. Never need_place, and never ask which shelf, door, part or room. The reply names the things that were saved, from every photo, and asks nothing.`,
     'FOOD NAMES, only for food in the photo: the plain kind of food ("ketchup", "hot sauce", "milk"), each kind once, the brand only in description.' +
       (known ? ` Already saved as food: ${known}. Whatever you see that is one of these gets exactly that name, also when it is another brand or size.` : ''),
   ];
@@ -541,8 +559,8 @@ function foodPhotoNote(catalog) {
  * the model saw the new ketchup and still answered "none left" (13 of 15); asked to look for it, it also "saw" salmon
  * that is not in the photo (9 of 15). So it names what it sees, and addItems() works out what is back or bought.
  */
-function withoutMissingFood(catalog, images, text) {
-  if (images.length === 0 || !Array.isArray(catalog) || (text && !namesFoodPlace(text))) return catalog;
+function withoutMissingFood(catalog, images, mayBeFood) {
+  if (images.length === 0 || !Array.isArray(catalog) || !mayBeFood) return catalog;
   return catalog.filter((r) => !isObj(r) || !(isShoppingList(r.place) || (r.count === 0 && namesFoodPlace(r.place))));
 }
 
@@ -1058,6 +1076,26 @@ function otherLanguage({ lang, reply }, { text }) {
   return `MESSAGE is written in "${asked}", your reply is not. Give the same decision with lang "${asked}" and the whole reply in that language, unless MESSAGE itself asks for another language`;
 }
 
+/** The fridge was named and the model still asks for the place: returns a note for the second try, or null. */
+function askedForTheFridge({ actions, reply }, { photoOfFood, photoOnly, text }) {
+  if (!actions.some((a) => a.type === 'need_place')) return null;
+  const save = 'save all of it there with add_items (one place for every photo, no drawer or shelf), and the reply names what was saved and asks nothing';
+  if (photoOfFood && !actions.some((a) => a.type === 'add_items')) return `MESSAGE ("${oneLine(text, 60)}") already names the place: the fridge, freezer or pantry in the photo. If the photo shows food, ${save}`;
+  if (photoOnly && namesFoodPlace(reply)) return `your reply names the fridge or freezer in the photo, so the place is known: ${save}`;
+  return null;
+}
+
+/** "Saved everything you showed me in the fridge" does not tell what can be asked for later: the names go under it. */
+function namedInReply(reply, actions, images) {
+  const adds = images.length === 0 ? [] : actions.filter((a) => a.type === 'add_items' && namesFoodPlace(a.place));
+  const names = [...new Set(adds.flatMap((a) => a.items.map((it) => it.name)))];
+  if (names.length < 3) return reply;
+  const said = reply.toLowerCase();
+  const told = names.filter((name) => (name.toLowerCase().match(/\p{L}{3,}/gu) ?? [name.toLowerCase()]).some((word) => said.includes(word)));
+  return told.length * 2 >= names.length ? reply : `${reply}\n${names.slice(0, MAX_NAMES_TOLD).join(', ')}${names.length > MAX_NAMES_TOLD ? ` +${names.length - MAX_NAMES_TOLD}` : ''}`;
+}
+const MAX_NAMES_TOLD = 15;
+
 /**
  * Three slips that need no second try, because the app knows better than the model:
  *  - the answer to "where is this?" saves the things of a photo without pointing at the photo: it would be lost;
@@ -1085,7 +1123,7 @@ function settle(decision, { pending, images, rows }) {
     const [photo] = numbers;
     return [{ ...a, use_photo: true, ...(photo === null ? {} : { photo }), items }];
   });
-  return { ...decision, actions };
+  return { ...decision, actions, reply: namedInReply(decision.reply, actions, images) };
 }
 
 // "What can we cook?" in the five languages: the question for ideas, not for the recipe of a dish they name.
@@ -1142,6 +1180,7 @@ function notInTheLarder(decision, { text, rows }) {
 const secondLook = (decision, prepared) =>
   unaskedMove(decision.actions, prepared) ??
   leftBehind(decision.actions, prepared) ??
+  askedForTheFridge(decision, prepared) ??
   savedElsewhere(decision.actions, prepared) ??
   soundsAlike(decision.actions, prepared) ??
   unclearThing(decision.actions, prepared) ??

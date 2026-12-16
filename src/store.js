@@ -430,13 +430,15 @@ export function startTurnRetention({ db: d = realDefaultDb(), everyMs = TURN_PUR
 /**
  * The newest public turns of `d` for the mirror, newest first (a turn is public only when its sender is in
  * MIRROR_NUMBERS). Turns written in a script listed in MIRROR_HIDDEN_SCRIPTS are skipped (they stay in the
- * database). More rows than `limit` are read first, so the mirror still shows `limit` turns when enough of the
+ * database), and so is a photo or a voice message without words whose answer is skipped: alone it looks like a message
+ * nobody answered. More rows than `limit` are read first, so the mirror still shows `limit` turns when enough of the
  * recent ones may be shown.
  */
 export function publicTurns(d, limit = 5) {
-  return turnStmts(d)
-    .lastPublic.all(Math.max(MIRROR_SCAN_ROWS, limit * 10))
-    .filter((r) => !hiddenFromMirror(r.text))
+  const rows = turnStmts(d).lastPublic.all(Math.max(MIRROR_SCAN_ROWS, limit * 10));
+  const answerHidden = (r, i) => r.direction === 'in' && !r.text && rows[i - 1]?.direction === 'out' && rows[i - 1].who === r.who && hiddenFromMirror(rows[i - 1].text);
+  return rows
+    .filter((r, i) => !hiddenFromMirror(r.text) && !answerHidden(r, i))
     .slice(0, limit)
     .map((r) => ({
       at: new Date(r.at).toISOString(),

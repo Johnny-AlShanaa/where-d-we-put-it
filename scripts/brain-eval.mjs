@@ -181,6 +181,9 @@ const AR_BOX_GARAGE = /^((ال)?(كراج|جراج)|garage), (صندوق (ال|�
 //   usePhoto: use_photo of every add_items    maxActions: most actions allowed
 //   movePlaces: [{ place, to }] the move_place actions must be exactly these (place compared whole, to like place)
 //   reply / replyNot: regexes the reply must / must not match     replyAny: at least one must match     custom(decision): extra problems
+// Words only the Gulf or Egypt uses (want, how, now, this, what): a family that writes Levantine or standard Arabic gets none.
+const ARABIC_DIALECT = new RegExp(String.raw`(?<!\p{L})(?:\u062a\u0628\u064a\p{L}*|\u062a\u0628\u063a\u0649|\u0623\u0628\u063a\u0649|\u0634\u0644\u0648\u0646|\u062f\u0644\u0648\u0642\u062a\u064a|\u062f\u064a|\u0639\u0627\u064a\u0632|\u0625\u064a\u0647)(?!\p{L})`, 'u');
+
 // A home with food: eggs and milk are used up, the rest is there. KITCHEN_LIST also has a shopping list.
 const KITCHEN = [
   item('k1', 'Eggs', 'kitchen, fridge', ['eggs', 'food'], null, 'Sara', 2, { count: 0 }),
@@ -1025,6 +1028,8 @@ function check(decision, expect = {}) {
   if (expect.only && !types.every((t) => expect.only.includes(t))) problems.push(`only ${expect.only.join('/')} allowed, got ${[...new Set(types)].join('/')}`);
   for (const t of expect.forbid ?? []) if (types.includes(t)) problems.push(`${t} must not be used`);
   if (expect.lang && decision.lang !== expect.lang) problems.push(`lang ${decision.lang}, expected ${expect.lang}`);
+  const dialect = decision.lang === 'ar' ? ARABIC_DIALECT.exec(decision.reply) : null;
+  if (dialect) problems.push(`reply has a dialect word: ${dialect[0]}`);
   if (Array.isArray(expect.photos) && !expect.photos.every((id) => decision.show_photos.includes(id))) {
     problems.push(`show_photos should include ${expect.photos.join(',')}`);
   }

@@ -123,7 +123,7 @@ test('setHolder with no holder says it is back: the mark goes, the place stays, 
   assert.deepEqual(Object.keys(catalogLine(w.db, w.ctx.home, tent.id)).includes('held_by'), false);
 
   const undone = undoLast(w.db, { ...w.ctx, now: T2 });
-  assert.deepEqual(undone, { ok: true, summary: 'Marked Camping tent as back at attic' });
+  assert.deepEqual(undone, { ok: true, summary: 'Marked Camping tent as back at attic', names: 'Camping tent' });
   const row = getItem(w.db, w.ctx.home, tent.id);
   assert.equal(row.held_by, 'Tom');
   assert.equal(row.held_since, T1, 'it is with Tom since the day he took it, not since the undo');

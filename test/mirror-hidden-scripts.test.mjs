@@ -287,6 +287,20 @@ test('a Latin message between hidden ones is shown, and so is a photo with no te
   assert.deepEqual(Object.keys(turns[0]).sort(), ['at', 'direction', 'media', 'text', 'who']);
 });
 
+test('a photo without words goes with its answer: hidden answer, hidden photo', async (t) => {
+  const server = await startWithTurns(
+    t,
+    [
+      ['in', '', 1],
+      ['out', 'Saved in the fridge: eggs and milk.'],
+      ['in', '', 1],
+      ['out', AR_ANSWER],
+    ],
+    ARABIC,
+  );
+  assert.deepEqual((await server.turns()).map((x) => [x.direction, x.text, x.media]), [['out', 'Saved in the fridge: eggs and milk.', 0], ['in', '', 1]]);
+});
+
 test('with a long hidden history the mirror still shows 5 turns, the newest 5 that may be shown, in order', async (t) => {
   const rows = [];
   for (let i = 1; i <= 12; i++) {

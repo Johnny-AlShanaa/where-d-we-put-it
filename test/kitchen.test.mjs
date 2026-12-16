@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import Anthropic from '@anthropic-ai/sdk';
 import { createBrain } from '../src/brain.js';
 import { COPY } from '../src/agent.js';
-import { foodKey, isShoppingList, namesFoodPlace } from '../src/core/food.js';
+import { foodKey, foodPlaceCaption, isShoppingList, namesFoodPlace } from '../src/core/food.js';
 
 const row = (id, name, place, extra = {}) => ({ id, name, description: '', place, tags: [], seasonal: null, added_by_name: 'Sara', updated_at: Date.parse('2026-12-10T10:00:00Z'), ...extra });
 const FOOD = [row('f1', 'Eggs', 'kitchen, fridge', { count: 0 }), row('f2', 'Cheese', 'kitchen, fridge'), row('p1', 'Rice', 'kitchen, pantry', { count: 2 })];
@@ -144,6 +144,84 @@ test('places for food, shopping lists and the plural of a food', () => {
   assert.equal(isShoppingList('shopping bag'), false);
   for (const [a, b] of [['Eggs', 'egg'], ['strawberries', 'Strawberry'], ['tomatoes', 'tomato'], ['radishes', 'radish'], ['Milk ', 'milk']]) assert.equal(foodKey(a), foodKey(b), a);
   for (const [a, b] of [['milk', 'almond milk'], ['mustard', 'ketchup'], ['glass', 'gla']]) assert.notEqual(foodKey(a), foodKey(b), a);
+});
+
+const BARRAD = '\u0628\u0631\u0627\u062f'; // fridge, in Arabic
+const BARRAZ = '\u0628\u0631\u0627\u0630'; // the same with the wrong last letter
+
+test('the short text of a photo: a food place, also with one letter wrong, missing, too many or swapped', () => {
+  for (const t of ['fridge', 'our fridge', 'the fridge!', 'K\u00fchlschrank', BARRAD, `\u0627\u0644${BARRAD}`]) assert.deepEqual(foodPlaceCaption(t), { typo: null }, t);
+  for (const [t, typo] of [['frige', 'fridge'], ['firdge', 'fridge'], ['fridgee', 'fridge'], ['Fridhe', 'fridge'], ['my frezer', 'freezer'], ['K\u00fclschrank', 'k\u00fchlschrank'], [BARRAZ, BARRAD], [`\u0627\u0644${BARRAZ}`, BARRAD]]) assert.deepEqual(foodPlaceCaption(t), { typo }, t);
+  for (const t of ['', null, 'garage', 'box 7', 'bride', 'where is the fridge key now', 'christmas lights', '\u0628\u0627\u0628']) assert.equal(foodPlaceCaption(t), null, String(t));
+});
+
+test('one word with a photo is said to be the place, a typing mistake only when the photo shows food', async () => {
+  const ask = askBrain();
+  const image = { image: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg' } };
+  assert.match((await ask(BARRAD, FOOD, image)).said, new RegExp(`MESSAGE \\("${BARRAD}"\\) is the name of the place`));
+  const slip = (await ask(BARRAZ, FOOD, image)).said;
+  assert.match(slip, new RegExp(`looks like "${BARRAD}" with a typing mistake. A photo without food: forget this`));
+  assert.doesNotMatch(slip, /Eggs/, 'read like every photo of the fridge: without what is used up');
+  assert.doesNotMatch((await ask('bridge', FOOD, { ...image, places: ['bridge'] })).said, /typing mistake/, 'a place of this home is no mistake');
+  assert.doesNotMatch((await ask('frige')).said, /typing mistake/, 'only with a photo');
+});
+
+test('the fridge was named and the model still asks where: one second try, and the reply then names the things', async () => {
+  const sent = [];
+  const item = (name) => ({ name, description: null, tags: [], seasonal: null, count: null });
+  const answers = [
+    { lang: 'en', reply: 'I see eggs. Where are they?', actions: [{ type: 'need_place', box: null, location: null, items: [item('eggs')] }], show_photos: [] },
+    { lang: 'en', reply: 'Saved in the fridge: eggs.', actions: [{ type: 'add_items', place: 'fridge', use_photo: true, items: [item('eggs')] }], show_photos: [] },
+  ];
+  const client = { messages: { create: async (params) => (sent.push(params), { id: 'm', type: 'message', role: 'assistant', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(answers[sent.length - 1]) }], usage: { input_tokens: 1, output_tokens: 1 } }) } };
+  const brain = createBrain({ apiKey: 'k', model: 'm', client, log: () => {} });
+  const d = await brain.think({ text: 'fridge', catalog: [], places: [], memberName: 'Sara', memberNamed: true, memberRole: 'owner', image: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg' } });
+  assert.equal(sent.length, 2);
+  assert.match(JSON.stringify(sent[1].messages), /already names the place/);
+  assert.equal(d.actions[0].type, 'add_items');
+});
+
+/** A brain whose model gives these answers one after the other, and what it was sent. */
+function scripted(...answers) {
+  const sent = [];
+  const client = { messages: { create: async (params) => (sent.push(params), { id: 'm', type: 'message', role: 'assistant', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ lang: 'en', show_photos: [], ...answers[sent.length - 1] }) }], usage: { input_tokens: 1, output_tokens: 1 } }) } };
+  const brain = createBrain({ apiKey: 'k', model: 'm', client, log: () => {} });
+  const image = { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg' };
+  return { sent, think: (text) => brain.think({ text, catalog: [], places: [], memberName: 'Sara', memberNamed: true, memberRole: 'owner', image }) };
+}
+const things = (...names) => names.map((name) => ({ name, description: null, tags: [], seasonal: null, count: null }));
+
+test('a photo without words: when the reply itself says it is the fridge, the place is known; any other question stays', async () => {
+  const save = { reply: 'Saved in the fridge: eggs.', actions: [{ type: 'add_items', place: 'fridge', use_photo: true, items: things('eggs') }] };
+  const ask = (reply) => ({ reply, actions: [{ type: 'need_place', box: null, location: null, items: things('eggs') }] });
+  const a = scripted(ask('I see eggs in your fridge. Where is the drawer?'), save);
+  assert.equal((await a.think('')).actions[0].type, 'add_items');
+  assert.match(JSON.stringify(a.sent[1].messages), /the place is known/);
+  const b = scripted(ask('I see a drill. Where is it?'), save);
+  assert.equal((await b.think('')).actions[0].type, 'need_place');
+  assert.equal(b.sent.length, 1);
+});
+
+test('a reply that does not name what was saved from the fridge gets the names under it', async () => {
+  const add = (reply, place = 'fridge') => ({ reply, actions: [{ type: 'add_items', place, use_photo: true, items: things('green apples', 'tomatoes', 'bananas', 'flatbread') }] });
+  assert.equal((await scripted(add('Saved everything in the fridge.')).think('fridge')).reply, 'Saved everything in the fridge.\ngreen apples, tomatoes, bananas, flatbread');
+  const named = 'Saved in the fridge: apples, tomatoes, bananas and bread.';
+  assert.equal((await scripted(add(named)).think('fridge')).reply, named);
+  assert.equal((await scripted(add('Saved everything.', 'garage')).think('garage')).reply, 'Saved everything.', 'only food: a box of tools is another matter');
+});
+
+test('ran out is understood with the Arabic "and" written onto the word', async () => {
+  const ask = askBrain();
+  for (const t of ['\u062e\u0644\u0635 \u0627\u0644\u062d\u0644\u064a\u0628', '\u0648\u062e\u0644\u0635\u062a \u0627\u0644\u0628\u0646\u062f\u0648\u0631\u0629']) assert.match((await ask(t)).said, /RAN OUT/, t);
+});
+
+test('an Arabic message is answered in standard Arabic, said in the language line; nothing is said for other languages', async () => {
+  const ask = askBrain();
+  assert.match((await ask(`\u0648\u064a\u0646 \u0627\u0644${BARRAD}`)).said, /^DEFAULT LANGUAGE: \w+ \(Arabic replies: simple Modern Standard Arabic/m);
+  for (const t of ['where is the drill?', 'Wo ist die Schere?', '\u6ed1\u96ea\u624b\u5957\u5728\u54ea']) assert.doesNotMatch((await ask(t)).said, /Modern Standard Arabic, no dialect/, t);
+  const image = { image: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg' } };
+  assert.match((await ask('', FOOD, { ...image, defaultLang: 'ar' })).said, /Modern Standard Arabic, no dialect/, 'a photo without words from somebody who writes Arabic');
+  assert.doesNotMatch((await ask('where is the drill?', FOOD, { defaultLang: 'ar' })).said, /Modern Standard Arabic, no dialect/);
 });
 
 test('a photo sent with the fridge or the pantry as its place is saved at once; without a photo nothing is said', async () => {
