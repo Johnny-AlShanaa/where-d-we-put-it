@@ -61,6 +61,55 @@ export function createDailyBudget({ cap = DEFAULT_DAILY_CAP, now = Date.now } = 
 }
 
 /**
+ * The limits of one kind of job: a window per caller key ("home", "session", "ip") and the daily budget of the whole
+ * app. `reserve(keys)` checks every limit that has a key in `keys`, then counts the job on all of them (nothing is
+ * counted when one says no); `give()` hands it back. The home list and the picture of the house each have their own.
+ * @param {{budget?: ReturnType<typeof createDailyBudget>, limits?: Record<string, {limit: number, windowMs?: number}>,
+ *   now?: () => number}} [opts]
+ * @returns {{reserve: (keys?: Record<string, string>) =>
+ *   {ok: false, scope: string, retryAfterSec: number} | {ok: true, give: () => void}}}
+ */
+export function createReserver({ budget = createDailyBudget(), limits = { home: { limit: HOME_LISTS_PER_HOUR, windowMs: HOUR_MS } }, now = Date.now } = {}) {
+  const hits = new Map(); // "scope:key" -> times (ms) of accepted jobs
+
+  const slotKey = (scope, key) => `${scope}:${String(key).slice(0, 80)}`;
+  const recent = (id, windowMs, t) => (hits.get(id) ?? []).filter((x) => t - x < windowMs);
+
+  return {
+    reserve(keys) {
+      const t = now();
+      const ids = [];
+      for (const [scope, rule] of Object.entries(limits)) {
+        const key = keys?.[scope];
+        if (key === undefined || key === null || key === '') continue;
+        const id = slotKey(scope, key);
+        const windowMs = rule.windowMs ?? HOUR_MS;
+        const times = recent(id, windowMs, t);
+        if (times.length >= rule.limit) {
+          return { ok: false, scope, retryAfterSec: Math.max(1, Math.ceil((times[0] + windowMs - t) / 1000)) };
+        }
+        ids.push([id, windowMs]);
+      }
+      const day = budget.take();
+      if (!day.ok) return { ok: false, scope: 'day', retryAfterSec: day.retryAfterSec };
+      for (const [id, windowMs] of ids) hits.set(id, [...recent(id, windowMs, t), t]);
+      if (hits.size > 2000) for (const [id, times] of hits) if (times.every((x) => t - x >= HOUR_MS)) hits.delete(id);
+      return {
+        ok: true,
+        give() {
+          for (const [id] of ids) {
+            const times = hits.get(id) ?? [];
+            times.pop();
+            hits.set(id, times);
+          }
+          budget.give();
+        },
+      };
+    },
+  };
+}
+
+/**
  * @param {{render?: Function, configured?: () => boolean, budget?: ReturnType<typeof createDailyBudget>,
  *   limits?: Record<string, {limit: number, windowMs?: number}>, now?: () => number}} [opts]
  *   limits: one entry per kind of caller key ("home", "session", "ip"); start() is given the keys of
@@ -73,42 +122,7 @@ export function createHomeExporter({
   limits = { home: { limit: HOME_LISTS_PER_HOUR, windowMs: HOUR_MS } },
   now = Date.now,
 } = {}) {
-  const hits = new Map(); // "scope:key" -> times (ms) of accepted lists
-
-  const slotKey = (scope, key) => `${scope}:${String(key).slice(0, 80)}`;
-  const recent = (id, windowMs, t) => (hits.get(id) ?? []).filter((x) => t - x < windowMs);
-
-  /** Check every limit, then count the list on all of them. Nothing is counted when one says no. */
-  function reserve(keys) {
-    const t = now();
-    const ids = [];
-    for (const [scope, rule] of Object.entries(limits)) {
-      const key = keys?.[scope];
-      if (key === undefined || key === null || key === '') continue;
-      const id = slotKey(scope, key);
-      const windowMs = rule.windowMs ?? HOUR_MS;
-      const times = recent(id, windowMs, t);
-      if (times.length >= rule.limit) {
-        return { ok: false, scope, retryAfterSec: Math.max(1, Math.ceil((times[0] + windowMs - t) / 1000)) };
-      }
-      ids.push([id, windowMs]);
-    }
-    const day = budget.take();
-    if (!day.ok) return { ok: false, scope: 'day', retryAfterSec: day.retryAfterSec };
-    for (const [id, windowMs] of ids) hits.set(id, [...recent(id, windowMs, t), t]);
-    if (hits.size > 2000) for (const [id, times] of hits) if (times.every((x) => t - x >= HOUR_MS)) hits.delete(id);
-    return {
-      ok: true,
-      give() {
-        for (const [id] of ids) {
-          const times = hits.get(id) ?? [];
-          times.pop();
-          hits.set(id, times);
-        }
-        budget.give();
-      },
-    };
-  }
+  const { reserve } = createReserver({ budget, limits, now });
 
   return {
     configured: () => Boolean(configured()),

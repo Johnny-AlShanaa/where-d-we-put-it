@@ -112,7 +112,7 @@ test('the page works with what the server offers it: the API answers JSON, the d
   const demo = await fetch(`${on}/api/demo/home`, { headers: { 'X-Demo-Session': 's0123456789abcdef01234567' } });
   assert.equal(demo.status, 200);
   const body = await demo.json();
-  assert.deepEqual(Object.keys(body).sort(), ['export_ready', 'home', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
+  assert.deepEqual(Object.keys(body).sort(), ['export_ready', 'home', 'house_ready', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
   // the font the page asks for in normal and demo mode
   const font = await fetch(`${on}/brand/fonts/BricolageGrotesque-Bold-subset.woff2`);
   assert.equal(font.status, 200);

@@ -958,7 +958,7 @@ test('demo: the same shape as the real one, with sample people and every request
   const d = await setupDemo(t);
   const res = await d.call('GET', '/api/demo/home', d.as(S1));
   assert.equal(res.status, 200);
-  assert.deepEqual(Object.keys(res.json).sort(), ['export_ready', 'home', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
+  assert.deepEqual(Object.keys(res.json).sort(), ['export_ready', 'home', 'house_ready', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
   assert.deepEqual(res.json.languages, ALL_LANGS);
   assert.equal(res.json.me.role, 'owner');
   assert.equal(res.json.items.length, SAMPLE_ITEMS);

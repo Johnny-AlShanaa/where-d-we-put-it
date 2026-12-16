@@ -12,6 +12,7 @@ import { createHomeFor, deleteHome, getMemberBySender } from './core/homes.js';
 import { contactHint } from './core/invites.js';
 import { insertRequest, JOIN_TTL_MS, LOCK_MS } from './core/joins.js';
 import { addItems, undoGroup } from './core/items.js';
+import { asksForHouseIn } from './core/house-ask.js';
 import { handleInbound, HELP_RE, isDashboardCommand, parseJoin } from './agent.js';
 
 export const SESSION_RE = /^[A-Za-z0-9_-]{8,40}$/;
@@ -36,6 +37,10 @@ export const DEMO_DASHBOARD =
 export const DEMO_ACK = '\u{1F44D}';
 export const DEMO_EXPORT =
   'Over iMessage I send the whole home list as a PDF, made in an isolated Luxor sandbox. For this sample home, open the sample dashboard at /home?demo=1 and press the Download button in the Things section.';
+
+// "Show me the house" has no chat to send a picture to here: the visitor is pointed to the live run on the same page.
+export const DEMO_HOUSE =
+  'Over iMessage I draw your house and send you the picture. On this page, press "Draw this house" below and watch a real machine do it.';
 
 /** Realistic items, no photos, across places and languages, with some food so "what can I cook?" has an answer. daysAgo spreads the dates. */
 export const SEED = [
@@ -229,6 +234,8 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
       if (!clean || HELP_RE.test(clean)) return { reply: DEMO_HELP, photos: [] };
       if (parseJoin(clean) !== null) return { reply: DEMO_NO_JOIN, photos: [] };
       if (isDashboardCommand(clean)) return { reply: DEMO_DASHBOARD, photos: [] };
+      const visitor = getMemberBySender(db, senderHashValue);
+      if (visitor && asksForHouseIn(db, visitor.home_id, visitor.id, clean, now())) return { reply: DEMO_HOUSE, photos: [] };
 
       busy.set(senderHashValue, (busy.get(senderHashValue) ?? 0) + 1);
       try {

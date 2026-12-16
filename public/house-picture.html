@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<!-- A plain stand-in for the picture of the house (1080 x 1350). The real page replaces this file; the server only needs
+     the marker below, exactly once, where it puts the home's data as JSON. With null the page shows a sample. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The house</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 1080px; height: 1350px; overflow: hidden; background: #f5f2ea; color: #14232b; font: 28px/1.35 "Noto Sans", "Noto Sans Arabic", "Liberation Sans", sans-serif; }
+  main { padding: 64px; }
+  h1 { margin: 0 0 6px; font-size: 64px; line-height: 1.1; overflow-wrap: anywhere; }
+  .date { color: #4c5b62; margin-bottom: 36px; }
+  .room { margin: 0 0 22px; padding: 18px 24px; background: #fffdf8; border: 3px solid #dcd5c6; border-radius: 22px; }
+  h2 { margin: 0 0 8px; font-size: 32px; color: #0b5754; }
+  .tag { display: inline-block; margin: 4px 8px 4px 0; padding: 4px 16px; background: #fbe7bc; border-radius: 18px; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<script>
+window.__HOUSE__ = /*HOUSE_DATA*/null;
+(function () {
+  var data = window.__HOUSE__ || {
+    title: 'Our home', lang: 'en', date: '2026-12-16',
+    items: [
+      { name: 'Christmas lights', place: 'garage, top shelf', held_by: null, count: null },
+      { name: 'Passports', place: 'desk, top drawer', held_by: null, count: null },
+      { name: 'Cordless drill', place: 'basement, red toolbox', held_by: 'Sam', count: null }
+    ]
+  };
+  document.documentElement.lang = data.lang;
+  if (data.lang === 'ar') document.documentElement.dir = 'rtl';
+  var rooms = {};
+  data.items.forEach(function (item) {
+    var key = item.place || '';
+    (rooms[key] = rooms[key] || []).push(item);
+  });
+  var main = document.getElementById('main');
+  var h1 = document.createElement('h1');
+  h1.textContent = data.title || 'The house';
+  var date = document.createElement('div');
+  date.className = 'date';
+  date.textContent = data.date;
+  main.append(h1, date);
+  Object.keys(rooms).slice(0, 9).forEach(function (place) {
+    var room = document.createElement('section');
+    room.className = 'room';
+    var h2 = document.createElement('h2');
+    h2.textContent = place || '...';
+    room.append(h2);
+    rooms[place].slice(0, 12).forEach(function (item) {
+      var tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = item.name + (item.count !== null ? ' (' + item.count + ')' : '') + (item.held_by ? ' - ' + item.held_by : '');
+      room.append(tag);
+    });
+    main.append(room);
+  });
+  document.documentElement.dataset.ready = '1';
+})();
+</script>
+</body>
+</html>

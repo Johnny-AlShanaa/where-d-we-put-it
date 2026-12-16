@@ -16,13 +16,14 @@
 //    shopping list), through the same conversation as the private chat (converseInGroup in src/agent.js).
 //  - Anybody else: only ask (askInGroup). A decision that would change something is not run.
 //  - Nobody: the dashboard, admin, JOIN and codes, 4-digit codes, how to add somebody (it shows the code), the home list
-//    PDF, erasing everything, opening a group. One line says that is for the private chat.
+//    PDF, the picture of the house, erasing everything, opening a group. One line says that is for the private chat.
 // The reply is attached to the message it answers (inbound.js passes replyTo) and starts with the answer itself.
 import { askInGroup, converseInGroup, fixedReply, HELP_RE, isDashboardCommand, isGreeting, parseJoin, parsePin } from './agent.js';
 import { isAdminCommand } from './core/admin.js';
 import { getHome, getMemberBySender } from './core/homes.js';
 import { callsTag, expectAnswer, groupHome, groupScope, isLeaveCommand, isOpenGroupCommand, linkGroup, sayOnce, unlinkGroup } from './core/groups.js';
 import { senderHasher, senderKey } from './core/invites.js';
+import { asksForHouseIn } from './core/house-ask.js';
 import { asksSomething } from './core/last-question.js';
 import { detectLang, resolveLang } from './lang.js';
 
@@ -36,6 +37,9 @@ const clockOf = (deps) => (typeof deps.now === 'function' ? deps.now() : (deps.n
 /** Words that only the private chat understands. The same checks as there, so a code or a link is never handled in front of everybody. */
 const privateOnly = (text) =>
   isDashboardCommand(text) || isAdminCommand(text) || isOpenGroupCommand(text) || parseJoin(text) !== null || parsePin(text) !== null;
+
+/** "Show me the house": the picture is for the private chat too. Nobody's view of the things decides whether a saved thing is named. */
+const asksForPicture = (db, homeId, text, now) => asksForHouseIn(db, homeId, null, text, now);
 
 /** Show the typing dots while the answer is made. Never awaited, and a failure changes nothing. */
 function startTyping(deps, chatId) {
@@ -96,12 +100,12 @@ async function converseGroup(msg, deps, now) {
     return unlinkedGroup(msg, deps, { member, text, hasMedia, now });
   }
 
-  if (member?.home_id === home.id) return memberInGroup(msg, deps, { member, text, hasMedia });
+  if (member?.home_id === home.id) return memberInGroup(msg, deps, { member, text, hasMedia, now });
 
   // Anybody else: a person nobody knows, or a member of another home. They may ask, and that is all.
   const lang = detectLang(text) ?? resolveLang('', null);
   if (isLeaveCommand(text)) return reply(say('groupMembersOnly', lang));
-  if (privateOnly(text)) return reply(say('groupPrivate', lang));
+  if (privateOnly(text) || (!hasMedia && asksForPicture(db, home.id, text, now))) return reply(say('groupPrivate', lang));
   if (isHowTo(text, hasMedia)) return reply(say('groupHelp', lang));
   startTyping(deps, msg.chatId);
   const scope = groupScope(db, msg.chatId);
@@ -122,14 +126,14 @@ function finish(deps, msg, out) {
 }
 
 /** A member of the home talks to the bot in the home's group. */
-async function memberInGroup(msg, deps, { member, text, hasMedia }) {
+async function memberInGroup(msg, deps, { member, text, hasMedia, now }) {
   const { db } = deps;
   const lang = resolveLang(text, member);
   if (isLeaveCommand(text)) {
     unlinkGroup(db, msg.chatId);
     return reply(say('groupLeft', lang));
   }
-  if (privateOnly(text)) return reply(say('groupPrivate', lang));
+  if (privateOnly(text) || (!hasMedia && asksForPicture(db, member.home_id, text, now))) return reply(say('groupPrivate', lang));
   if (isHowTo(text, hasMedia)) return reply(say('groupHelp', lang));
   startTyping(deps, msg.chatId);
   const out = await converseInGroup(msg, deps, { member, text, scope: groupScope(db, msg.chatId) });
@@ -149,7 +153,7 @@ async function unlinkedGroup(msg, deps, { member, text, hasMedia, now }) {
 
   // The owner calls the bot here: this group is the home's from now on.
   if (isLeaveCommand(text)) return null; // nothing to leave
-  if (privateOnly(text)) return reply(say('groupPrivate', lang));
+  if (privateOnly(text) || (!hasMedia && asksForPicture(db, member.home_id, text, now))) return reply(say('groupPrivate', lang));
   linkGroup(db, { chatId: msg.chatId, homeId: member.home_id, linkedBy: member.id, now });
   let out;
   if (isHowTo(text, hasMedia)) {

@@ -71,6 +71,84 @@ The tests (`npm test`) run against a fake Luxor client and never call Luxor: the
 What needs a real key to check: the first real session (creating a VM, installing Chrome from the base image, the snapshot and restoring it), that Chrome's flags work in the VM exactly as in the tests, and the real timing.
 
 
+# The picture of the house, drawn in a Luxor sandbox
+
+A member can text "show me the house" (or "send me a picture of our home", "فرجيني البيت", "zeig mir das Haus", "muéstrame la casa", "montre-moi la maison") and gets a picture: the drawn house of the `/map` page with every saved thing in its room. On the front page a visitor can press "Draw this house" and watch the same job run on a real machine, step by step.
+
+Like the list, the picture is not made on our server. Headless Chrome draws it inside a fresh Luxor sandbox that exists for that one picture and is closed right after.
+
+## What runs in the VM, and why it is isolated
+
+Per picture, `renderPicture` in `src/luxor.js` does exactly this:
+
+1. Creates a sandbox session from the snapshot in `LUXOR_SNAPSHOT_ID`. Name `house-<8 hex>`, tags `wheres-it` and `house`, the same size as the list, a time limit a few minutes past the job's own limit. A picture needs the snapshot (Chrome is already in it): without it the picture is off, because installing Chrome takes minutes.
+2. Then two things at the same time on that one machine, so the job is one round trip shorter:
+   - one command asks the machine who it is: `uname -sr` (the kernel), `nproc` (the cores), the memory in MB from `/proc/meminfo`, and `google-chrome --version`;
+   - the page is written to `/home/tenki/house.html` and `google-chrome --headless=new --no-sandbox --disable-gpu --hide-scrollbars --window-size=1080,1350 --virtual-time-budget=4000 --host-resolver-rules="MAP * ~NOTFOUND" --screenshot=... file:///home/tenki/house.html` runs under a hard time limit. The page cannot load anything from the network: every host name fails. Then ImageMagick `convert` makes a JPEG (quality 88) of the PNG when it is in the snapshot, else the PNG is kept.
+3. Reads the file back, checks its first bytes (it must really be a JPEG or a PNG) and takes its width and height from the file itself, hands the picture over, and closes the session. The close also happens on every error, timeout and when the visitor leaves, in a `finally`.
+
+What goes into the VM: the page (`public/house-picture.html`) with one data object in it: the home's name (or none), the date, and for each saved thing its name, its place, who has it when it is lent, and how many there are. What never goes in: any thing that is kept secret from somebody at home (not even for the member who keeps it: a picture is passed around), photos, ids, phone numbers, the invite code, the names of members (only the name of who holds a lent thing). The data is put into the page in `src/house-picture.js` (`collectHouse`, `buildHouseDocument`): JSON with `<`, U+2028 and U+2029 escaped, in place of the marker `/*HOUSE_DATA*/null`, which must be in the page exactly once.
+
+Everything a visitor reads about the machine comes from the machine's own answers (the numbers of the first command, the times measured around each call). Nothing is made up: a line the machine did not answer well is `null` and the page shows nothing for it.
+
+## The steps (what the front page shows)
+
+`renderPicture` tells each step as it really happens (`onStep`), and `POST /api/demo/house` writes one JSON line per step (`application/x-ndjson`), flushed at once:
+
+| Line | When | Numbers |
+|---|---|---|
+| `{"step":"start","items":14}` | the job was accepted | how many things are drawn |
+| `{"step":"ready","ms":1311,"session":"...","kernel":"Linux 6.18.67","cores":2,"memory_mb":1964}` | the machine answered who it is | `ms`: how long the VM took to be created |
+| `{"step":"chrome","version":"159.0.8154.58"}` | same answer | the Chrome of the machine |
+| `{"step":"drawn","ms":2263}` | the picture is on the machine's disk | `ms`: the writing of the page and Chrome |
+| `{"step":"picture","type":"image/jpeg","width":1080,"height":1350,"data":"<base64>"}` | the picture was read back, before the VM is closed | size read from the file |
+| `{"step":"closed","ms":196,"total_ms":4121}` | the VM answered that it is closed | the close, and the whole job |
+| `{"step":"error","code":"busy"}` | instead of the rest, as the last line | `busy`, `timeout` or `failed`, never the error text |
+
+`closed` is only said after the VM itself said it is closed, and never after a failed job. A visitor who closes the page ends the job at its next step; the VM is closed and nothing is written to a closed connection.
+
+## Setup
+
+The same key and snapshot as the list (see above). One more variable:
+
+| Variable | Meaning |
+|---|---|
+| `LUXOR_HOUSE_DAILY_CAP` | pictures per UTC day for the whole app, iMessage and the front page together. Default 200, `0` switches pictures off |
+
+Without `LUXOR_API_KEY` or `LUXOR_SNAPSHOT_ID` the picture is off: the bot says it cannot draw the house right now, the route answers `503 {"error":"not_configured"}`, and `GET /api/demo/home` says `house_ready: false` so the page can hide its button. The server prints one warning at start when the key is there but the snapshot is not.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| One home (iMessage) | 6 pictures per hour |
+| Front page (sample home) | 3 per web session per hour, and 12 per address per hour |
+| Whole app | `LUXOR_HOUSE_DAILY_CAP` per UTC day (default 200) |
+| Sandboxes at once from this server | the same 2 places as the list: a picture may wait up to 20 s behind a list, then the answer is "busy" |
+| Time for one picture | 40 s |
+| Size | at most 1000 things on the picture, a file under 8 MB |
+
+A picture is counted when it is accepted, and given back only if no sandbox was started for it (all places taken, no key, the visitor never got the note). An empty home is answered before anything is counted. In a group chat the picture is never made: it is a private thing, like the list.
+
+## What the user sees when it does not work
+
+Never a made-up picture. Over iMessage: one short honest line in the asker's language ("I can't draw the house right now, please try again later", "there's nothing saved in your home yet", "I already drew your house a few times in the last hour"). A picture that was drawn but could not be sent gets "I drew your house but couldn't send the picture". On the front page: the last line of the stream is `{"step":"error","code":"busy|timeout|failed"}` and the page says so; before the stream a plain JSON error (`429` with `Retry-After` and the `scope`, `503 not_configured`, `409 nothing_saved`, `400`).
+
+## How to verify a real run
+
+- The numbers in the steps are the machine's: kernel, cores, memory, Chrome version and the session id. Compare the session id with the Luxor console: the session is named `house-<8 hex>` with the tags `wheres-it` and `house` and is closed right after.
+- The server log has one line per picture: `[luxor] house ok session=<id> chrome=<version> ready=<ms> draw=<ms> close=<ms> total=<ms> bytes=<n> <mime> <w>x<h>`, or `[luxor] house failed code=<code> step=<step> err=<error name>`. The route adds `[house] who=<pseudonym> ok|failed|left ...`. Never the page, the things or a key.
+- A real run with a made-up home, no server needed: build the data with `collectHouse` (`src/house-picture.js`), the page with `buildHouseDocument`, and call `renderPictureInSandbox({ html, width: 1080, height: 1350, onStep })` from `src/luxor.js` with `node --env-file=.env`. Check that the picture is 1080 x 1350 and that the steps come in the order above.
+- Through the route: start the server with `DEMO_API=1`, then `curl -N -X POST -H "X-Demo-Session: s0123456789abcdef01234567" -H "Content-Type: application/json" -d '{}' http://localhost:3000/api/demo/house` and watch the lines arrive one by one.
+- Measured on 2026-12-16 with the placeholder page, four real runs: the whole job took 4.1 to 5.2 s; the VM was created in 1.3 to 2.3 s, the machine answered about 1.4 s after that (while the drawing already ran), the drawing took 1.9 to 2.3 s, the close 0.2 to 0.6 s; the JPEG was 117 to 127 KB and exactly 1080 x 1350. Two commands ran at once on one VM without trouble. A visitor who left in the middle ended the job at the next step and the VM was closed.
+
+## What the tests cover (and what they cannot)
+
+The tests (`npm test`) run against the fake Luxor client (`test/luxor-picture.test.mjs`, `test/house-picture.test.mjs`, `test/house-chat.test.mjs`, `test/house-api.test.mjs`, `test/house-ask.test.mjs`): the session from the snapshot, its name and tags, the few calls it makes, the order of the steps and their numbers, `closed` only after the close answered, the VM closed on every error, timeout and abort, a step handler that throws, the shared places, JPEG and PNG by their own bytes, what goes into the page and what never does, the limits and the daily cap, the words that ask for it in five languages, the group chat, the stream and a visitor who leaves.
+
+What needs the real service: Chrome's flags and ImageMagick in the real snapshot, the real timings, and whether a VM from a newer snapshot still answers the same four commands. The page itself (`public/house-picture.html`) is drawn by the real Chrome only in a real run.
+
+
 # Voice messages, turned into text in a Luxor sandbox
 
 An iPhone voice memo reaches us as an audio attachment (Linq delivers it as M4A, mime `audio/mp4` or `audio/x-m4a`, and does not turn it into text). The bot understands it like typed text: the speech becomes words in an open speech model (faster-whisper, the "small" Whisper model) inside a fresh, isolated Luxor sandbox VM that exists for that one message and is closed right after. From then on the words are the message: save, ask, undo, "which place?", no, help, everything text can do. The one exception is "forget everything", see below.

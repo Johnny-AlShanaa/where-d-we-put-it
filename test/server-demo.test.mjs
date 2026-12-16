@@ -397,7 +397,7 @@ test('the address of the sample dashboard in an answer becomes a link, and nothi
 
 // ---- the owner's dashboard API over HTTP (docs/DASHBOARD_API.md) ----
 
-const HOME_KEYS = ['export_ready', 'home', 'invites', 'items', 'languages', 'me', 'members', 'requests'];
+const HOME_KEYS = ['export_ready', 'home', 'house_ready', 'invites', 'items', 'languages', 'me', 'members', 'requests'];
 const demoHome = (server, session = SESSION_A, extra = {}) =>
   fetch(`${server.base}/api/demo/home`, { headers: { 'x-demo-session': session, ...extra } });
 

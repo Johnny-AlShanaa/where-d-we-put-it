@@ -71,9 +71,9 @@ function cookieValue(header, name) {
   return '';
 }
 
-const isJson = (req) => /^application\/json\s*(?:;|$)/i.test(String(req.headers['content-type'] ?? ''));
+export const isJson = (req) => /^application\/json\s*(?:;|$)/i.test(String(req.headers['content-type'] ?? ''));
 
-function respond(res, status, body, headers = {}) {
+export function respond(res, status, body, headers = {}) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
@@ -83,7 +83,7 @@ function respond(res, status, body, headers = {}) {
   });
   res.end(JSON.stringify(body));
 }
-const fail = (res, status, error, extra = {}, headers = {}) => respond(res, status, { error, ...extra }, headers);
+export const fail = (res, status, error, extra = {}, headers = {}) => respond(res, status, { error, ...extra }, headers);
 
 /** The PDF itself: a download, never cached, never sniffed. The proof of the sandbox run rides in the headers. */
 function sendPdf(res, { pdf, filename, proof }) {
@@ -102,7 +102,7 @@ function sendPdf(res, { pdf, filename, proof }) {
 }
 
 /** The JSON object in a request body ({} when empty). Rejects with `code` 'too_large' or 'invalid_json'. */
-function readJson(req, limit = MAX_BODY_BYTES) {
+export function readJson(req, limit = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -134,7 +134,7 @@ function readJson(req, limit = MAX_BODY_BYTES) {
  * The handler shared by the real and the demo routes. `authenticate` answers the request itself (and
  * returns null) when the caller may not continue, else gives {homeId, memberId}.
  */
-function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authenticate, log, sandbox, limiter, gate, exporter, exportKeys }) {
+function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authenticate, log, sandbox, limiter, gate, exporter, exportKeys, house }) {
   /** Tell one person something in their chat. Never throws; false when it could not be sent. */
   async function tell(chatId, text) {
     if (demo || !chatId || !send) return false;
@@ -149,9 +149,11 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
   }
 
   // export_ready: the dashboard shows the home list button only when the PDF maker is switched on here.
+  // house_ready (sample home only): the front page offers "Draw this house" only when the picture maker can run here and its cap is not 0.
   const snapshot = (ctx) => ({
     ...homeSnapshot(db, { homeId: ctx.homeId, memberId: ctx.memberId, now: now(), hiddenLangs: hiddenLangs(), alwaysHide: demo }),
     export_ready: typeof exporter?.configured === 'function' && Boolean(exporter.configured()),
+    ...(demo ? { house_ready: typeof house?.configured === 'function' && Boolean(house.configured()) } : {}),
   });
 
   const actions = {
@@ -402,7 +404,7 @@ function sessionCookie(prefix, value, maxAgeSec) {
 }
 
 /** The web session id of a demo request: the X-Demo-Session header, else the `session` query value. */
-function sessionOf(req) {
+export function sessionOf(req) {
   const header = req.headers['x-demo-session'];
   const fromQuery = new URL(req.url, 'http://localhost').searchParams.get('session');
   return String(Array.isArray(header) ? header[0] : (header ?? fromQuery ?? ''));
@@ -444,8 +446,9 @@ export function createHomeApi({
 /**
  * The demo dashboard API under /api/demo/home: the sandbox's sample home, no login, no messages.
  * @param {{sandbox: object, guard: {check: Function}, enabled?: () => boolean, hiddenLangs?: () => string[],
- *   log?: (line: string) => void, exporter?: {start: Function}}} opts
+ *   log?: (line: string) => void, exporter?: {start: Function}, house?: {configured: Function}}} opts
  *   `exporter`: the sample home's own limits are the web session and the address (see server.js), and the app-wide daily cap.
+ *   `house`: the picture maker (src/house-picture.js); the sample home's data says if it can run (`house_ready`).
  */
 export function createDemoHomeApi({
   sandbox,
@@ -454,6 +457,7 @@ export function createDemoHomeApi({
   hiddenLangs = () => parseHiddenLangs(process.env.HIDDEN_LANGS, () => {}),
   log = console.log,
   exporter,
+  house,
 }) {
   const authenticate = (req, res) => {
     const session = sessionOf(req);
@@ -488,5 +492,6 @@ export function createDemoHomeApi({
     gate,
     exporter,
     exportKeys,
+    house,
   });
 }

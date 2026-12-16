@@ -11,6 +11,10 @@
 // the session id, the Chrome version the VM reported and the milliseconds it took. Nothing is invented
 // here: with no key (or a failing sandbox) the caller gets a typed error, never a made-up file.
 //
+// The same renderer also draws the picture of a home ("show me the house", renderPicture below): the same kind
+// of VM from the same snapshot, a page of ours drawn by headless Chrome into a PNG (turned into a JPEG), and the
+// machine's own answers (kernel, cores, memory, Chrome version) reported as the job really happens.
+//
 // The client is injectable (`client.create(options)` returning a session with id, exec, writeFile,
 // readFile and close), so tests run against a fake. The real SDK is imported lazily, only when the key
 // is set and a job is really started. The key is read from the environment only and is never logged.
@@ -74,7 +78,92 @@ export function chromePrintScript({ dir = JOB_DIR, limitSec = 90 } = {}) {
   ].join('\n');
 }
 
-/** Error thrown by a render. code: NOT_CONFIGURED, BUSY, TIMEOUT or RENDER_FAILED. `step` says where it stopped. */
+// ---- the picture of a home ----
+
+/** Where the picture job lives in the VM: the sandbox user's home, which always exists (no folder has to be made first). */
+export const HOUSE_DIR = '/home/tenki';
+export const DEFAULT_PICTURE_TIMEOUT_MS = 40_000; // one whole picture: about 5 seconds from a snapshot, the rest is room for a slow start
+const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
+const MIN_PICTURE_BYTES = 200;
+
+/** Asks the machine who it is: kernel, cores, memory in MB and the Chrome version. Four short lines, nothing invented. */
+export const MACHINE_SCRIPT = [
+  'echo "kernel=$(uname -sr)"',
+  'echo "cores=$(nproc)"',
+  `echo "memory_mb=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)"`,
+  'echo "chrome=$(google-chrome --version 2>/dev/null || google-chrome-stable --version 2>/dev/null)"',
+].join('\n');
+
+/**
+ * Headless Chrome to a PNG of exactly width x height, then a JPEG of it (ImageMagick, quality 88) when `convert` is
+ * there, else the PNG stays. No network for the page (every host name fails), a throwaway profile, a hard time limit.
+ * The last line it prints says which file to read: `jpeg` or `png`.
+ */
+export function chromeShotScript({ dir = HOUSE_DIR, width, height, limitSec = 25 } = {}) {
+  return [
+    'set -eu',
+    `cd ${dir}`,
+    'CHROME="$(command -v google-chrome || command -v google-chrome-stable || true)"',
+    '[ -n "$CHROME" ] || { echo "Chrome is not installed in this sandbox" >&2; exit 127; }',
+    `timeout ${limitSec} "$CHROME" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --disable-extensions --no-first-run --hide-scrollbars --force-device-scale-factor=1 --window-size=${width},${height} --virtual-time-budget=4000 --user-data-dir=${dir}/house-profile --host-resolver-rules="MAP * ~NOTFOUND" --screenshot=${dir}/house.png file://${dir}/house.html >/dev/null`,
+    `test -s ${dir}/house.png`,
+    `if command -v convert >/dev/null 2>&1 && convert ${dir}/house.png -background white -flatten -strip -quality 88 jpg:${dir}/house.jpg 2>/dev/null && test -s ${dir}/house.jpg; then echo jpeg; else echo png; fi`,
+  ].join('\n');
+}
+
+/** What the machine answered ({kernel, cores, memoryMb, chromeVersion}); a line it did not answer well is null, never guessed. */
+export function parseMachine(output) {
+  const lines = new Map();
+  for (const line of String(output ?? '').split(/\r?\n/)) {
+    const at = line.indexOf('=');
+    if (at > 0) lines.set(line.slice(0, at).trim(), line.slice(at + 1).trim());
+  }
+  const whole = (v) => (/^\d{1,7}$/.test(v ?? '') ? Number(v) : null);
+  const kernel = lines.get('kernel') ?? '';
+  const chrome = lines.get('chrome') ?? '';
+  return {
+    kernel: /^[\w .+~-]{1,60}$/.test(kernel) ? kernel : null,
+    cores: whole(lines.get('cores')),
+    memoryMb: whole(lines.get('memory_mb')),
+    chromeVersion: /(\d+\.\d+\.\d+\.\d+)/.exec(chrome)?.[1] ?? null, // a number it printed, never the words of an error
+  };
+}
+
+/**
+ * What the bytes of a picture really are: {mime, width, height} read from the file's own header (PNG, or JPEG up to its
+ * frame header), or null when they are neither. Nothing is taken from a file name or a claim.
+ */
+export function imageInfo(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 24) return null;
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const width = view.getUint32(16);
+    const height = view.getUint32(20);
+    return width > 0 && height > 0 ? { mime: 'image/png', width, height } : null;
+  }
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return null;
+  let i = 2;
+  while (i + 9 < bytes.length) {
+    if (bytes[i] !== 0xff) return null;
+    const marker = bytes[i + 1];
+    if (marker === 0xff) {
+      i++; // fill byte
+      continue;
+    }
+    const length = (bytes[i + 2] << 8) | bytes[i + 3];
+    const frame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (frame) {
+      const height = (bytes[i + 5] << 8) | bytes[i + 6];
+      const width = (bytes[i + 7] << 8) | bytes[i + 8];
+      return width > 0 && height > 0 ? { mime: 'image/jpeg', width, height } : null;
+    }
+    if (length < 2) return null;
+    i += 2 + length;
+  }
+  return null;
+}
+
+/** Error thrown by a render. code: NOT_CONFIGURED, BUSY, TIMEOUT, RENDER_FAILED (or ABORTED when the caller left). `step` says where it stopped. */
 export class LuxorError extends Error {
   constructor(code, message, { cause, step } = {}) {
     super(message, cause ? { cause } : undefined);
@@ -156,6 +245,26 @@ export function createGate(max, queueWaitMs) {
   };
 }
 
+/**
+ * One command in the VM, as bash. A job that outlives its time is TIMEOUT, a failing one RENDER_FAILED.
+ * `left()` is the job's own clock (it throws TIMEOUT when the budget is gone), `step()` names where the job is.
+ */
+async function runBash(session, script, what, { capMs, left, step }) {
+  const result = await session.exec('bash', { args: ['-lc', script], timeoutMs: Math.min(left(), capMs ?? Infinity) });
+  if (result.status === 'TIMED_OUT') throw new LuxorError('TIMEOUT', `${what} ran out of time in the sandbox`, { step: step() });
+  if (result.status !== 'SUCCEEDED' || result.exitCode !== 0) {
+    throw new LuxorError('RENDER_FAILED', `${what} failed in the sandbox (exit ${result.exitCode}): ${tail(text(result.stderr) || text(result.stdout))}`, { step: step() });
+  }
+  return text(result.stdout);
+}
+
+/** The typed code of anything a job threw: a LuxorError keeps its own, an SDK error is read by its name. */
+function failureCode(err) {
+  if (err instanceof LuxorError) return err.code;
+  if (/^(?:Missing|Invalid)AuthTokenError$/.test(String(err?.name))) return 'NOT_CONFIGURED';
+  return /timeout|timedout|abort/i.test(String(err?.name)) ? 'TIMEOUT' : 'RENDER_FAILED';
+}
+
 async function inPool(list, size, fn) {
   let next = 0;
   const workers = Array.from({ length: Math.min(size, list.length) }, async () => {
@@ -200,12 +309,14 @@ export function createLuxorRenderer({
     }
   }
 
-  /** Close the VM. It never throws, and never waits for ever. */
+  /** Close the VM. It never throws, and never waits for ever. True when the VM answered that it is closed. */
   async function closeQuietly(session) {
     try {
       await withTimeout(Promise.resolve(session.close()), CLOSE_WAIT_MS, () => new Error('close timed out'));
+      return true;
     } catch (err) {
       log(`[luxor] could not close session ${session.id}: ${err?.name || 'Error'} (it ends by itself at its time limit)`);
+      return false;
     }
   }
 
@@ -243,15 +354,7 @@ export function createLuxorRenderer({
           if (remaining <= 0) throw new LuxorError('TIMEOUT', 'the sandbox job ran out of time', { step });
           return remaining;
         };
-        /** One command in the VM, as bash. A job that outlives its time is TIMEOUT, a failing one RENDER_FAILED. */
-        const bash = async (script, what, capMs) => {
-          const result = await session.exec('bash', { args: ['-lc', script], timeoutMs: Math.min(left(), capMs ?? Infinity) });
-          if (result.status === 'TIMED_OUT') throw new LuxorError('TIMEOUT', `${what} ran out of time in the sandbox`, { step });
-          if (result.status !== 'SUCCEEDED' || result.exitCode !== 0) {
-            throw new LuxorError('RENDER_FAILED', `${what} failed in the sandbox (exit ${result.exitCode}): ${tail(text(result.stderr) || text(result.stdout))}`, { step });
-          }
-          return text(result.stdout);
-        };
+        const bash = (script, what, capMs) => runBash(session, script, what, { capMs, left, step: () => step });
 
         const api = await getClient();
         const name = `home-list-${randomBytes(4).toString('hex')}`;
@@ -303,9 +406,7 @@ export function createLuxorRenderer({
         return { pdf, proof: { ...proof, ms, fromSnapshot } };
       } catch (err) {
         const known = err instanceof LuxorError;
-        const timedOut = !known && /timeout|timedout|abort/i.test(String(err?.name));
-        const notConfigured = !known && /^(?:Missing|Invalid)AuthTokenError$/.test(String(err?.name));
-        const code = known ? err.code : notConfigured ? 'NOT_CONFIGURED' : timedOut ? 'TIMEOUT' : 'RENDER_FAILED';
+        const code = failureCode(err);
         // Only the code, the step and the error name are logged: never the document, a photo or a key.
         log(`[luxor] render failed code=${code} step=${err?.step ?? step} err=${err?.name || 'Error'}`);
         if (known) throw err;
@@ -320,9 +421,134 @@ export function createLuxorRenderer({
     return withTimeout(work, budget + graceMs, () => new LuxorError('TIMEOUT', 'the sandbox job did not answer in time', { step }));
   }
 
+  /**
+   * Draw one page (the picture of a home) in a fresh sandbox and give back the screenshot. The whole job is one VM
+   * from the snapshot: ask the machine who it is and write the page and let Chrome draw it, at the same time, then
+   * read the picture and close the VM. Needs the snapshot (Chrome is not installed here: that takes minutes).
+   * @param {{html: string, width?: number, height?: number, timeoutMs?: number, signal?: AbortSignal,
+   *          onStep?: (step: object) => void, onPicture?: (picture: object) => void}} job
+   *   onStep is called as the job really goes, with the machine's own numbers (all `ms` are the length of that step):
+   *   {step:'ready', ms, session, kernel, cores, memory_mb}, {step:'chrome', version}, {step:'drawn', ms} and, once the VM
+   *   answered that it is closed, {step:'closed', ms, total_ms} (left out when closing failed or the job failed).
+   *   onPicture({image, mime, width, height}) is called as soon as the picture is read, before the VM is closed.
+   *   Neither can break the job: what they throw is dropped. `signal`: when it aborts the job ends at its next step
+   *   and the VM is closed.
+   * @returns {Promise<{image: Uint8Array, mime: string, width: number, height: number, proof: object}>}
+   *   width and height are read from the picture itself. proof: sessionId, kernel, cores, memoryMb, chromeVersion,
+   *   readyMs, drawMs, closeMs (null when closing failed), ms (all of it), fromSnapshot.
+   * @throws {LuxorError} NOT_CONFIGURED (no key or no snapshot), BUSY, TIMEOUT, RENDER_FAILED, ABORTED
+   */
+  async function renderPicture({ html, width = 1080, height = 1350, timeoutMs, signal, onStep, onPicture } = {}) {
+    if (!configured() || !snapshot()) throw new LuxorError('NOT_CONFIGURED', 'the picture needs LUXOR_API_KEY and LUXOR_SNAPSHOT_ID');
+    if (typeof html !== 'string' || !html.trim()) throw new LuxorError('RENDER_FAILED', 'the picture needs an html document', { step: 'input' });
+    for (const side of [width, height]) {
+      if (!Number.isInteger(side) || side < 200 || side > 4000) throw new LuxorError('RENDER_FAILED', 'the picture has a bad size', { step: 'input' });
+    }
+    const budget = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_PICTURE_TIMEOUT_MS;
+    // What a caller does with a step is its own business: it can neither slow nor break the job.
+    const emit = (event) => {
+      try {
+        Promise.resolve(onStep?.(event)).catch(() => {});
+      } catch {
+        // dropped
+      }
+    };
+
+    await gate.acquire();
+    const started = now();
+    const deadline = started + budget;
+    let step = 'create';
+    const proof = { sessionId: null, kernel: null, cores: null, memoryMb: null, chromeVersion: null, readyMs: 0, drawMs: 0, closeMs: null, ms: 0, fromSnapshot: true };
+
+    const work = (async () => {
+      let session = null;
+      let result = null;
+      try {
+        const left = () => {
+          if (signal?.aborted) throw new LuxorError('ABORTED', 'the caller left', { step });
+          const remaining = deadline - now();
+          if (remaining <= 0) throw new LuxorError('TIMEOUT', 'the picture job ran out of time', { step });
+          return remaining;
+        };
+        const bash = (script, what, capMs) => runBash(session, script, what, { capMs, left, step: () => step });
+
+        left(); // a caller that left while it waited for a place never starts a VM
+        const api = await getClient();
+        session = await api.create({
+          name: `house-${randomBytes(4).toString('hex')}`,
+          tags: ['wheres-it', 'house'],
+          maxDurationMs: budget + 120_000, // if we could not close it, the VM still ends soon
+          waitTimeoutMs: left(),
+          snapshotId: snapshot(),
+        });
+        proof.sessionId = String(session.id);
+        proof.readyMs = now() - started;
+
+        // Two things at once on the same machine, so the whole job is one round trip shorter: it is asked who it is,
+        // while the page is written and drawn.
+        step = 'draw';
+        const drawStarted = now();
+        const asked = bash(MACHINE_SCRIPT, 'the machine check', 20_000).then((out) => {
+          Object.assign(proof, parseMachine(out));
+          emit({ step: 'ready', ms: proof.readyMs, session: proof.sessionId, kernel: proof.kernel, cores: proof.cores, memory_mb: proof.memoryMb });
+          emit({ step: 'chrome', version: proof.chromeVersion });
+        });
+        const drawn = (async () => {
+          left();
+          await session.writeFile(`${HOUSE_DIR}/house.html`, html);
+          const kind = (await bash(chromeShotScript({ width, height, limitSec: Math.max(8, Math.min(25, Math.floor(left() / 1000) - 2)) }), 'Chrome', 60_000)).trim().split(/\r?\n/).pop();
+          proof.drawMs = now() - drawStarted;
+          await asked; // the steps always come in the order ready, chrome, drawn, whichever answer was first
+          emit({ step: 'drawn', ms: proof.drawMs });
+          return kind === 'jpeg' ? 'house.jpg' : 'house.png';
+        })();
+        const [, file] = await Promise.all([asked, drawn]);
+
+        step = 'read';
+        left();
+        const image = await session.readFile(`${HOUSE_DIR}/${file}`);
+        const info = image instanceof Uint8Array && image.length >= MIN_PICTURE_BYTES ? imageInfo(image) : null;
+        if (!info) throw new LuxorError('RENDER_FAILED', 'Chrome did not produce a picture', { step });
+        if (image.length > MAX_PICTURE_BYTES) throw new LuxorError('RENDER_FAILED', 'the picture is too large to send', { step });
+        result = { image, mime: info.mime, width: info.width, height: info.height, proof };
+        try {
+          onPicture?.({ image, mime: info.mime, width: info.width, height: info.height });
+        } catch {
+          // dropped
+        }
+        return result;
+      } catch (err) {
+        result = null;
+        // Only the code, the step and the error name are logged: never the document or a key.
+        log(`[luxor] house failed code=${failureCode(err)} step=${err?.step ?? step} err=${err?.name || 'Error'}`);
+        if (err instanceof LuxorError) throw err;
+        throw new LuxorError(failureCode(err), `the sandbox failed at step "${step}" (${err?.name || 'Error'})`, { cause: err, step });
+      } finally {
+        if (session) {
+          const closing = now();
+          const closed = await closeQuietly(session);
+          proof.ms = now() - started;
+          if (closed) proof.closeMs = proof.ms - (closing - started);
+          // Only a job that went well says it is closed, and only after the VM itself said so.
+          if (result && closed) {
+            emit({ step: 'closed', ms: proof.closeMs, total_ms: proof.ms });
+            log(`[luxor] house ok session=${proof.sessionId} chrome=${proof.chromeVersion} ready=${proof.readyMs}ms draw=${proof.drawMs}ms close=${proof.closeMs}ms total=${proof.ms}ms bytes=${result.image.length} ${result.mime} ${result.width}x${result.height}`);
+          }
+        }
+        gate.release();
+      }
+    })();
+    work.catch(() => {}); // when the failsafe below fires first, the job still ends (and closes its VM) on its own
+
+    return withTimeout(work, budget + graceMs, () => new LuxorError('TIMEOUT', 'the picture job did not answer in time', { step }));
+  }
+
   return {
     configured,
+    /** True when a picture can be made here: the key and the snapshot (without the snapshot Chrome would be installed, which takes minutes). */
+    pictureConfigured: () => configured() && Boolean(snapshot()),
     renderPdf,
+    renderPicture,
     /** Jobs running and waiting right now (for tests and logs). */
     load: () => ({ active: gate.active, waiting: gate.waiting }),
   };
@@ -337,3 +563,9 @@ export function sharedRenderer() {
 
 /** Render with the shared renderer (see createLuxorRenderer().renderPdf). */
 export const renderPdfInSandbox = (job) => sharedRenderer().renderPdf(job);
+
+/** Draw a picture with the shared renderer (see createLuxorRenderer().renderPicture). */
+export const renderPictureInSandbox = (job) => sharedRenderer().renderPicture(job);
+
+/** True when this process can draw pictures: the key and LUXOR_SNAPSHOT_ID (read from the environment now). */
+export const pictureConfigured = () => sharedRenderer().pictureConfigured();

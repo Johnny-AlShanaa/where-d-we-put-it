@@ -72,6 +72,7 @@ import { reminderCommand } from './reminders.js';
 import { alikeOptions, alikeThings, MAX_ASKED } from './core/alike.js';
 import { MAX_POLL_OPTIONS, pollOptions } from './core/poll-options.js';
 import { isOpenGroupCommand } from './core/groups.js';
+import { asksForHouseIn } from './core/house-ask.js';
 import {
   asksAboutPresent,
   christmasUntil,
@@ -685,6 +686,42 @@ export const COPY = {
     es: 'Preparé tu lista pero no pude enviar el archivo. Pídemela otra vez en un momento.',
     fr: "J'ai préparé ta liste mais je n'ai pas pu envoyer le fichier. Redemande-la dans un instant.",
   },
+  // ---- the picture of the house (src/house-picture.js, drawn in a Luxor sandbox) ----
+  houseAck: {
+    en: 'Drawing your house, a few seconds.',
+    ar: 'أرسم بيتك الآن، بضع ثوانٍ.',
+    de: 'Ich zeichne dein Zuhause, das dauert ein paar Sekunden.',
+    es: 'Estoy dibujando tu hogar, unos segundos.',
+    fr: 'Je dessine ta maison, quelques secondes.',
+  },
+  houseEmpty: {
+    en: "There's nothing saved in your home yet, so there's nothing to draw. Tell me where you put something and your house will start to fill.",
+    ar: 'لا يوجد شيء محفوظ في بيتك بعد، لذلك لا يوجد ما أرسمه. أخبرني أين وضعت شيئاً وسيبدأ بيتك بالامتلاء.',
+    de: 'In deinem Zuhause ist noch nichts gespeichert, also gibt es nichts zu zeichnen. Sag mir, wo du etwas hingelegt hast, dann füllt sich dein Haus.',
+    es: 'Todavía no hay nada guardado en tu hogar, así que no hay nada que dibujar. Dime dónde pusiste algo y tu casa empezará a llenarse.',
+    fr: "Il n'y a encore rien d'enregistré dans ta maison, donc rien à dessiner. Dis-moi où tu as rangé quelque chose et ta maison va se remplir.",
+  },
+  houseUnavailable: {
+    en: "I can't draw the house right now, please try again later.",
+    ar: 'لا أستطيع رسم البيت الآن، حاول مرة أخرى لاحقاً.',
+    de: 'Ich kann das Haus gerade nicht zeichnen, bitte versuche es später noch einmal.',
+    es: 'No puedo dibujar la casa ahora mismo, inténtalo de nuevo más tarde.',
+    fr: 'Je ne peux pas dessiner la maison pour le moment, réessaie plus tard.',
+  },
+  houseLimit: {
+    en: 'I already drew your house a few times in the last hour. Please ask again a little later.',
+    ar: 'رسمت بيتك عدة مرات خلال الساعة الأخيرة. اطلب مرة أخرى بعد قليل.',
+    de: 'Ich habe dein Haus in der letzten Stunde schon einige Male gezeichnet. Bitte frag in einer Weile noch einmal.',
+    es: 'Ya dibujé tu casa varias veces en la última hora. Pídemelo otra vez un poco más tarde.',
+    fr: "J'ai déjà dessiné ta maison plusieurs fois dans la dernière heure. Redemande un peu plus tard.",
+  },
+  houseSendFailed: {
+    en: "I drew your house but couldn't send the picture. Please ask me again in a moment.",
+    ar: 'رسمت بيتك لكن لم أستطع إرسال الصورة. اطلبها مني مرة أخرى بعد قليل.',
+    de: 'Ich habe dein Haus gezeichnet, konnte das Bild aber nicht senden. Bitte frag gleich noch einmal.',
+    es: 'Dibujé tu casa pero no pude enviar la imagen. Pídemela otra vez en un momento.',
+    fr: "J'ai dessiné ta maison mais je n'ai pas pu envoyer l'image. Redemande-la dans un instant.",
+  },
   // The words inside the PDF itself (src/home-list.js).
   listHeading: {
     en: 'Home inventory',
@@ -770,15 +807,15 @@ export const COPY = {
   },
   help: {
     en: (code) =>
-      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it. A voice message works too.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Number your boxes: "box 7 is in the garage, it has the Christmas lights". Then ask "what's in box 7?"\n- Lent something? "I lent the drill to Sam", and I'll tell whoever asks.\n- Send a photo of your fridge and one of your pantry. Then ask "do we have flour?", "what can I cook?" or "what do we need to buy?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- The owner of the home can send DASHBOARD to get a link to manage the home.\n- Ask for "the list of everything" and I'll send you a PDF of your whole home, for the insurance for example.\n- Say "forget everything" to wipe the memory (I'll ask first).`,
+      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it. A voice message works too.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Number your boxes: "box 7 is in the garage, it has the Christmas lights". Then ask "what's in box 7?"\n- Lent something? "I lent the drill to Sam", and I'll tell whoever asks.\n- Send a photo of your fridge and one of your pantry. Then ask "do we have flour?", "what can I cook?" or "what do we need to buy?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- The owner of the home can send DASHBOARD to get a link to manage the home.\n- Ask for "the list of everything" and I'll send you a PDF of your whole home, for the insurance for example.\n- Say "show me the house" and I draw it with everything in its room.\n- Say "forget everything" to wipe the memory (I'll ask first).`,
     ar: (code) =>
-      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له. الرسالة الصوتية تعمل أيضاً.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- رقّم صناديقك: "الصندوق 7 في المرآب وفيه أضواء العيد"، ثم اسأل "ماذا يوجد في الصندوق 7؟"\n- أعرت شيئاً؟ "أعرت المثقاب لسامر"، وسأخبر من يسأل عنه.\n- أرسل صورة للبراد وصورة للمونة، ثم اسأل "هل عندنا طحين؟" أو "ماذا أطبخ؟" أو "ماذا نحتاج أن نشتري؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- يمكن لصاحب البيت إرسال DASHBOARD للحصول على رابط لإدارة البيت.\n- اطلب "قائمة بكل شيء" وسأرسل لك ملف PDF بكل ما في بيتك، مثلاً للتأمين.\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
+      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له. الرسالة الصوتية تعمل أيضاً.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- رقّم صناديقك: "الصندوق 7 في المرآب وفيه أضواء العيد"، ثم اسأل "ماذا يوجد في الصندوق 7؟"\n- أعرت شيئاً؟ "أعرت المثقاب لسامر"، وسأخبر من يسأل عنه.\n- أرسل صورة للبراد وصورة للمونة، ثم اسأل "هل عندنا طحين؟" أو "ماذا أطبخ؟" أو "ماذا نحتاج أن نشتري؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- يمكن لصاحب البيت إرسال DASHBOARD للحصول على رابط لإدارة البيت.\n- اطلب "قائمة بكل شيء" وسأرسل لك ملف PDF بكل ما في بيتك، مثلاً للتأمين.\n- قل "فرجيني البيت" وسأرسمه لك مع كل غرض في غرفته.\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
     de: (code) =>
-      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon. Eine Sprachnachricht geht auch.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Nummeriere deine Kisten: "Kiste 7 ist in der Garage, darin ist die Weihnachtsbeleuchtung". Dann frag "Was ist in Kiste 7?"\n- Etwas verliehen? "Ich habe Sam die Bohrmaschine geliehen", und ich sage es allen, die danach fragen.\n- Schick ein Foto vom Kühlschrank und eins vom Vorratsschrank. Dann frag "Haben wir Mehl?", "Was kann ich kochen?" oder "Was müssen wir einkaufen?"\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Die Person, der das Zuhause gehört, kann DASHBOARD schicken und bekommt einen Link, um das Zuhause zu verwalten.\n- Bitte um "die Liste von allem" und ich schicke dir ein PDF von deinem ganzen Zuhause, zum Beispiel für die Versicherung.\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
+      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon. Eine Sprachnachricht geht auch.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Nummeriere deine Kisten: "Kiste 7 ist in der Garage, darin ist die Weihnachtsbeleuchtung". Dann frag "Was ist in Kiste 7?"\n- Etwas verliehen? "Ich habe Sam die Bohrmaschine geliehen", und ich sage es allen, die danach fragen.\n- Schick ein Foto vom Kühlschrank und eins vom Vorratsschrank. Dann frag "Haben wir Mehl?", "Was kann ich kochen?" oder "Was müssen wir einkaufen?"\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Die Person, der das Zuhause gehört, kann DASHBOARD schicken und bekommt einen Link, um das Zuhause zu verwalten.\n- Bitte um "die Liste von allem" und ich schicke dir ein PDF von deinem ganzen Zuhause, zum Beispiel für die Versicherung.\n- Sag "zeig mir das Haus" und ich zeichne es mit allem in seinem Zimmer.\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
     es: (code) =>
-      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto. También vale un mensaje de voz.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Numera tus cajas: "la caja 7 está en el garaje, tiene las luces de Navidad". Luego pregunta "¿qué hay en la caja 7?"\n- ¿Prestaste algo? "Le presté el taladro a Sam", y se lo diré a quien pregunte.\n- Envía una foto de la nevera y otra de la despensa. Luego pregunta "¿tenemos harina?", "¿qué puedo cocinar?" o "¿qué hay que comprar?"\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- El dueño del hogar puede enviar DASHBOARD para recibir un enlace con el que gestionar el hogar.\n- Pídeme "la lista de todo" y te envío un PDF de todo tu hogar, por ejemplo para el seguro.\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
+      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto. También vale un mensaje de voz.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Numera tus cajas: "la caja 7 está en el garaje, tiene las luces de Navidad". Luego pregunta "¿qué hay en la caja 7?"\n- ¿Prestaste algo? "Le presté el taladro a Sam", y se lo diré a quien pregunte.\n- Envía una foto de la nevera y otra de la despensa. Luego pregunta "¿tenemos harina?", "¿qué puedo cocinar?" o "¿qué hay que comprar?"\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- El dueño del hogar puede enviar DASHBOARD para recibir un enlace con el que gestionar el hogar.\n- Pídeme "la lista de todo" y te envío un PDF de todo tu hogar, por ejemplo para el seguro.\n- Di "muéstrame la casa" y la dibujo con todo en su habitación.\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
     fr: (code) =>
-      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo. Un message vocal marche aussi.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Numérote tes cartons : "le carton 7 est dans le garage, il contient les guirlandes de Noël". Puis demande "qu'est-ce qu'il y a dans le carton 7 ?"\n- Tu as prêté quelque chose ? "J'ai prêté la perceuse à Sam", et je le dirai à qui demande.\n- Envoie une photo du frigo et une du placard à provisions. Puis demande "on a de la farine ?", "qu'est-ce que je peux cuisiner ?" ou "qu'est-ce qu'il faut acheter ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Demande "la liste de tout" et je t'envoie un PDF de toute ta maison, par exemple pour l'assurance.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
+      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo. Un message vocal marche aussi.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Numérote tes cartons : "le carton 7 est dans le garage, il contient les guirlandes de Noël". Puis demande "qu'est-ce qu'il y a dans le carton 7 ?"\n- Tu as prêté quelque chose ? "J'ai prêté la perceuse à Sam", et je le dirai à qui demande.\n- Envoie une photo du frigo et une du placard à provisions. Puis demande "on a de la farine ?", "qu'est-ce que je peux cuisiner ?" ou "qu'est-ce qu'il faut acheter ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Demande "la liste de tout" et je t'envoie un PDF de toute ta maison, par exemple pour l'assurance.\n- Dis "montre-moi la maison" et je la dessine avec chaque chose dans sa pièce.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
   },
   // The brain (or the actions) failed: nothing was saved, so the member knows to send it again.
   tryAgain: {
@@ -1661,6 +1698,14 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const remindAnswer = remindable && pending === null && mediaParts.length === 0 ? reminderCommand(db, { home, member, text, now }) : null;
   if (remindAnswer) return reply(remindAnswer);
 
+  // "show me the house": the drawn home as a picture, answered here and never by the model (src/house-picture.js). Not with
+  // photos and not while a question is open (the words may answer it). A saved thing named in the sentence ("House map")
+  // keeps it with the model. In the family group it is a private thing, like the list: everybody reads along there.
+  if (mediaParts.length === 0 && (group || !questionOpen) && asksForHouseIn(db, home.id, viewer, text, now)) {
+    if (group) return reply(call(COPY.groupPrivate, lang));
+    return houseReply(msg, deps, { home, lang });
+  }
+
   // "ok", "thanks", a thumbs up: nothing to do and nothing to say, and no model call. Only when nothing is waiting
   // for an answer (a place for a photo, a yes to "forget everything", the join code), and never for a first message,
   // which gets its welcome. A question for the member's name is over by now, and "thanks" is no name: no reply either. The whole message must be the acknowledgement: "ok the keys are in the drawer" goes on.
@@ -2120,6 +2165,38 @@ function exportReply(msg, deps, { home, text, lang, brainLang }) {
     }
   };
   return { ...reply(call(COPY.listAck, useLang)), followUp: { chatId: msg.chatId, job, cancel: () => started.cancel() } };
+}
+
+/**
+ * The picture of the house. The asker gets a short note at once (the `parts`), and `followUp` is the job that has the
+ * picture drawn in a Luxor sandbox and gives back the message to send when it is done: the picture alone (no text under it),
+ * or an honest short text when it could not be made. Like the home list, inbound.js runs the job after the note is delivered.
+ * No maker, no chat to answer later, an empty home or a used up limit: one short text, no job. A new person with no home yet
+ * has an empty one, so is told so.
+ */
+function houseReply(msg, deps, { home, lang }) {
+  const maker = deps.house;
+  if (!maker || !msg.chatId || typeof deps.media?.documentToOutboundPart !== 'function') {
+    return reply(call(COPY.houseUnavailable, lang));
+  }
+  const started = maker.start(deps.db, { homeId: home.id, lang, keys: { home: home.id } });
+  if (!started.ok) {
+    if (started.reason === 'empty') return reply(call(COPY.houseEmpty, lang));
+    if (started.reason === 'limit' && started.scope === 'home') return reply(call(COPY.houseLimit, lang));
+    return reply(call(COPY.houseUnavailable, lang)); // not configured, or the daily budget of the whole app is used up
+  }
+  const job = async () => {
+    try {
+      const out = await started.run();
+      // A picture goes the way the PDF does: uploaded with its own type, sent as one media part and no text next to it.
+      const part = await deps.media.documentToOutboundPart({ filename: out.mime === 'image/png' ? 'house.png' : 'house.jpg', contentType: out.mime, data: out.image });
+      return { parts: [part], summary: '[picture of the house]', ifSendFails: reply(call(COPY.houseSendFailed, lang)) };
+    } catch (err) {
+      console.error('[agent] house picture failed:', err?.code || err?.name || 'Error'); // never the message: it can quote what we sent
+      return reply(call(COPY.houseUnavailable, lang));
+    }
+  };
+  return { ...reply(call(COPY.houseAck, lang)), followUp: { chatId: msg.chatId, job, cancel: () => started.cancel() } };
 }
 
 // ---- the family's group chat (src/group.js) ----

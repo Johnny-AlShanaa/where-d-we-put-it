@@ -14,7 +14,15 @@ import { createInboundProcessor, safeError } from './inbound.js';
 import { createNative } from './native.js';
 import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
 import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
+import { createDemoHouseApi } from './house-api.js';
 import { createDemoHomeApi, createHomeApi } from './home-api.js';
+import {
+  createHouseMaker,
+  DEMO_HOUSE_PER_IP_HOUR,
+  DEMO_HOUSE_PER_SESSION_HOUR,
+  HOUSE_PER_HOME_HOUR,
+  parseHouseDailyCap,
+} from './house-picture.js';
 import { createAdminApi } from './admin-api.js';
 import { parseAdminNumbers } from './core/admin.js';
 import { deliverReply } from './deliver.js';
@@ -27,7 +35,7 @@ import {
   HOME_LISTS_PER_HOUR,
   parseDailyCap,
 } from './home-export.js';
-import { luxorConfigured } from './luxor.js';
+import { luxorConfigured, pictureConfigured } from './luxor.js';
 import { sharedTranscriber, voiceSnapshotId } from './luxor-voice.js';
 import { createVoice } from './voice.js';
 import { publicBaseUrl, safeBaseUrl, serveBrand } from './brand.js';
@@ -101,6 +109,16 @@ const demoExporter = createHomeExporter({
   budget: listBudget,
   limits: { session: { limit: DEMO_LISTS_PER_SESSION_HOUR, windowMs: HOUR_MS }, ip: { limit: DEMO_LISTS_PER_IP_HOUR, windowMs: HOUR_MS } },
 });
+// The picture of the house ("show me the house", and the live run on the front page) is drawn in a Luxor sandbox from the
+// snapshot (LUXOR_SNAPSHOT_ID, there is no Chrome install path). Its own daily budget (LUXOR_HOUSE_DAILY_CAP, 0 = off) is
+// shared by iMessage and the sample home.
+const houseBudget = createDailyBudget({ cap: parseHouseDailyCap(process.env.LUXOR_HOUSE_DAILY_CAP) });
+const houseMaker = createHouseMaker({ budget: houseBudget, limits: { home: { limit: HOUSE_PER_HOME_HOUR, windowMs: HOUR_MS } } });
+const demoHouseMaker = createHouseMaker({
+  budget: houseBudget,
+  limits: { session: { limit: DEMO_HOUSE_PER_SESSION_HOUR, windowMs: HOUR_MS }, ip: { limit: DEMO_HOUSE_PER_IP_HOUR, windowMs: HOUR_MS } },
+});
+if (luxorConfigured() && !pictureConfigured()) console.warn('[config] LUXOR_SNAPSHOT_ID is not set, the picture of the house is switched off');
 if (process.env.LUXOR_API_KEY && !luxorConfigured()) console.warn('[config] LUXOR_API_KEY does not look like a Luxor key (it must start with lx_ or tk_), the home list is switched off');
 if (process.env.LUXOR_VOICE_SNAPSHOT_ID && !voiceSnapshotId()) console.warn('[config] LUXOR_VOICE_SNAPSHOT_ID does not look like a snapshot id, voice messages are switched off');
 else if (voiceSnapshotId() && !luxorConfigured()) console.warn('[config] LUXOR_VOICE_SNAPSHOT_ID is set but LUXOR_API_KEY is not usable, voice messages are switched off');
@@ -112,7 +130,7 @@ const voiceOn = transcriber.configured();
 // linq: the calls the family's group chat needs (src/group.js, src/group-open.js: the typing dots, reading the members' numbers to
 // open the group, naming it). Without the Linq key there are none, and the bot says honestly that it cannot open a group.
 const linq = process.env.LINQ_API_KEY ? { getChat, createGroupChat, nameGroupChat, startTyping, stopTyping } : null;
-const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter, voiceOn, linq };
+const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter, house: houseMaker, voiceOn, linq };
 const demoGuard = createDemoGuard();
 // Voice messages: speech to text in a Luxor sandbox (needs LUXOR_API_KEY and LUXOR_VOICE_SNAPSHOT_ID, docs/LUXOR.md).
 // Without them the feature is off and a voice message gets one short line that says to type it.
@@ -127,11 +145,15 @@ const homeApi = createHomeApi({ db, send: (chatId, parts) => deliverReply(chatId
 // The operator's stats page API (only answers while ADMIN_NUMBERS names someone; counts only, never data).
 const adminApi = createAdminApi({ db });
 // Its demo twin for the web sandbox: no login, no messages. Own budget (the dashboard calls no model).
+const demoApiGuard = createDemoGuard({ perIp: 120, perSession: 600, daily: 5000 });
 const demoHomeApi = createDemoHomeApi({
   sandbox: demoSandbox,
-  guard: createDemoGuard({ perIp: 120, perSession: 600, daily: 5000 }),
+  guard: demoApiGuard,
   exporter: demoExporter,
+  house: demoHouseMaker,
 });
+// The live run of "show me the house" for the front page: the sample home drawn step by step in a real sandbox (NDJSON).
+const demoHouseApi = createDemoHouseApi({ sandbox: demoSandbox, guard: demoApiGuard, house: demoHouseMaker });
 
 function readBody(req, limit = 1_000_000) {
   return new Promise((resolve, reject) => {
@@ -328,6 +350,7 @@ const server = http.createServer(async (req, res) => {
     if (route === 'POST /webhook' || route === 'POST /api/linq/webhook') return await handleWebhook(req, res);
     if (await homeApi.handle(req, res, url)) return;
     if (await demoHomeApi.handle(req, res, url)) return;
+    if (await demoHouseApi.handle(req, res, url)) return;
     if (await adminApi.handle(req, res, url)) return;
     // The dashboard page the magic link opens (the token is in the # part and never reaches this server).
     if (route === 'GET /home') return await homePage(res);

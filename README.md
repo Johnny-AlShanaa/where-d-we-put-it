@@ -69,6 +69,7 @@ Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Aw
 | `group` (the owner, in private) | After a YES, opens one group chat with everybody of the home |
 | `dashboard` (the owner) | A one-time link to the home's page: things, members, join requests |
 | "send me the list of everything", "inventory for the insurance" | A PDF of everything saved, by place, each thing with its photo |
+| "show me the house", "what does our home look like?" | A picture of your drawn home with everything saved in its room, in a few seconds. Private chat only |
 | "forget everything" | Asks yes or no first, then wipes the home |
 
 In iMessage it also behaves like a person: typing dots while it works, a heart on a photo it saved and on your "thanks", its answer attached to the message it belongs to, and its own contact card.
@@ -76,7 +77,7 @@ In iMessage it also behaves like a person: typing dots while it works, a heart o
 ## What it is built on
 
 - **Linq** carries everything: private chats, the family group, photos, voice messages, files, reactions, typing, the contact card. Every webhook is checked for its signature before anything else happens.
-- **Luxor** runs the two heavy jobs, each in a fresh isolated sandbox that is closed right after: headless Chrome turns the home list into a PDF, and an open speech model turns a voice message into words. The audio is never stored. What runs there and how to check a run: [`docs/LUXOR.md`](docs/LUXOR.md).
+- **Luxor** runs the heavy jobs, each in a fresh isolated sandbox that is closed right after: headless Chrome turns the home list into a PDF and draws the picture of the house, and an open speech model turns a voice message into words. The audio is never stored. What runs there and how to check a run: [`docs/LUXOR.md`](docs/LUXOR.md).
 - **Shelled** made the first version of the label maker (`/labels`) and of the live map (`/map`). Both were then fitted to the real data here.
 - One small, fast language model reads each message and answers with a checked decision. Node 22 and SQLite do the rest.
 
@@ -123,6 +124,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | `/api/home/*` | The owner's dashboard API (magic link, session cookie, members, invites, join requests, items, photos, moving a thing on the map, undo). See `docs/DASHBOARD_API.md` |
 | `POST /api/home/export` | The home list as a PDF (`application/pdf`, attachment), rendered in a Luxor sandbox. The "Download the home list (PDF)" button of the dashboard. Needs `LUXOR_API_KEY`; 3 an hour per home |
 | `/api/admin/*`, `GET /admin` | The operator's stats page: counts only, never anyone's data. A message of exactly `admin` from a contact in `ADMIN_NUMBERS` gets a one-time link; the routes do not exist while `ADMIN_NUMBERS` is empty. See `docs/ADMIN.md` |
+| `POST /api/demo/house` | The front page's "Draw this house": the sample home drawn by headless Chrome in a fresh Luxor sandbox, one JSON line per step as it really happens (`application/x-ndjson`), the picture and then `closed`. Off unless `DEMO_API=1`; 3 an hour per session, 12 per address; `503 not_configured` without the key and snapshot |
 | `/api/demo/home/*` | The same for the web tester's sample home, with no login and no messages. Off unless `DEMO_API=1`. Its export button (`POST /api/demo/home/export`) allows 2 lists an hour per session |
 
 ## Run it locally
@@ -158,7 +160,7 @@ The home list needs a Luxor key. Put `LUXOR_API_KEY` in `.env`, then make the Ch
 node --env-file=.env scripts/luxor-setup.mjs
 ```
 
-Without a key the list is switched off and says so. Details, limits and how to check a run: `docs/LUXOR.md`.
+Without a key the list is switched off and says so. The picture of the house ("show me the house") needs the key and the snapshot, and `LUXOR_HOUSE_DAILY_CAP` limits the pictures per day (default 200, 0 switches them off). Details, limits and how to check a run: `docs/LUXOR.md`.
 
 Voice messages need the same key and their own snapshot (the speech model, a few minutes to build). Run it once and put the id it prints into `LUXOR_VOICE_SNAPSHOT_ID`:
 
@@ -186,6 +188,9 @@ src/media.js        photo download, type check, storage, Linq upload cache, file
 src/luxor.js        the Luxor Sandbox client: one fresh VM per list, Chrome to PDF, always closed
 src/home-list.js    the home list as an A4 HTML document (escaped, five languages)
 src/home-export.js  checks and limits for a list (key, empty home, per home and daily caps)
+src/house-picture.js  the picture of the house: its data, its page and its limits
+src/house-api.js    POST /api/demo/house: the live run, one JSON line per step
+src/core/house-ask.js  does a message ask for "show me the house"? (five languages, no model)
 scripts/luxor-setup.mjs  one-time Chrome snapshot for the sandbox
 src/store.js        SQLite schema (node:sqlite), turn mirror and retention
 src/core/crypto.js  DATA_KEY: field encryption (AES-256-GCM) and transparent decryption on read
