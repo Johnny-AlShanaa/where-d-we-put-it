@@ -130,6 +130,28 @@ test('pollOptions: a name inside a longer saved name that is also in the questio
   assert.deepEqual(pollOptions('Which one, the kitchen scissors or the scissors?', catalog), ['kitchen scissors', 'scissors']);
 });
 
+test('pollOptions: things the question names in short ("the black one or the red one") are found by the word that sets them apart', () => {
+  const chargers = things(['red charger', 'office drawer'], ['black charger', 'bedroom closet'], ['tent', 'attic']);
+  assert.deepEqual(pollOptions('Which charger did you move to the kitchen, the black one or the red one?', chargers), ['black charger', 'red charger']);
+  assert.deepEqual(pollOptions("Which passport do you mean, Leo's or Mia's?", things(['Passport of Mia', 'safe'], ['passport of Leo', 'desk drawer'])), ['passport of Leo', 'Passport of Mia']);
+  assert.deepEqual(pollOptions("Which passport do you mean, Leo's or Mia's?", things(['passport of Mia', 'safe'], ["Leo's passport", 'desk drawer'])), ["Leo's passport", 'passport of Mia'], 'small words do not count');
+  assert.deepEqual(pollOptions('Which box, 2 or 1?', things(['box 1', 'attic'], ['box 2', 'attic'])), ['box 2', 'box 1'], 'a number counts');
+});
+
+test('pollOptions: a short name that is not clear cut gives no poll', () => {
+  const chargers = things(['red charger', 'office drawer'], ['black charger', 'bedroom closet']);
+  assert.equal(pollOptions('Which charger do you mean?', chargers), null, 'no word sets them apart');
+  assert.equal(pollOptions('Which charger do you mean, the red one?', chargers), null, 'one thing is no choice');
+  assert.equal(pollOptions('Is it the black one or the red one?', chargers), null, 'the word they share is not there');
+  assert.equal(pollOptions('Where did you put the red charger? In the black bag?', chargers), null, 'one full name is no choice');
+  const phones = things(['red phone charger', 'a'], ['red laptop charger', 'b'], ['black phone charger', 'c']);
+  assert.equal(pollOptions('Which charger, the red laptop one or the black phone one?', phones), null, 'the words of the third one are there too');
+  const scissors = things(['kitchen scissors', 'drawer'], ['paper scissors', 'kitchen'], ['garden scissors', 'garage']);
+  assert.equal(pollOptions('Which scissors, the paper ones in the kitchen or the garden ones?', scissors), null, '"kitchen" is a place here');
+  const five = things(['red charger', 'a'], ['blue charger', 'b'], ['black charger', 'c'], ['white charger', 'd'], ['green charger', 'e']);
+  assert.equal(pollOptions('Which charger: the red, the blue, the black, the white or the green one?', five), null, 'five');
+});
+
 test('pollOptions: two things with one name get "name, place"; the same name in the same place is not clear cut', () => {
   assert.deepEqual(pollOptions('Which charger do you mean?', things(['charger', 'office'], ['charger', 'drawer'])), ['charger, office', 'charger, drawer']);
   assert.deepEqual(
