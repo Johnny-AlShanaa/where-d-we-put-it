@@ -56,13 +56,16 @@ p { margin: 0; text-wrap: pretty; }
     <h1 id="name" dir="auto">This box</h1>
     <p class="lead">Ask what's inside. The answer comes back in Messages.</p>
     <a class="ask" id="ask" href="sms:{{LINQ_NUMBER}}?&amp;body=What%27s%20in%20this%20box%3F">Ask what's inside</a>
-    <p class="fill"><strong>New box?</strong> Take one photo of the open box with this label in the picture, and text it to <span class="num" dir="ltr">{{LINQ_NUMBER}}</span>.</p>
+    <p class="fill"><strong>New box?</strong> Take one photo of the open box with this label in the picture, and text it to <a class="num" id="num" href="sms:{{LINQ_NUMBER}}" dir="ltr">{{LINQ_NUMBER}}</a>.</p>
   </div>
   <p class="foot">Only the people of this home get an answer.<br><a href="/">What is Where'd We Put It?</a></p>
 </main>
 <script>
 // The box name comes after the # (a label made by us), so it never reaches the server; ?n= is read too.
 (function () {
+  var num = document.getElementById('num');
+  var us = num && /^\+1(\d{3})(\d{3})(\d{4})$/.exec(num.textContent.trim());
+  if (us) num.textContent = '+1 (' + us[1] + ') ' + us[2] + '-' + us[3];
   var raw = new URLSearchParams(location.hash.slice(1)).get('n') || new URLSearchParams(location.search).get('n') || '';
   var name = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
   name = Array.from(name).slice(0, 60).join('').trim();

@@ -7,7 +7,7 @@ import http from 'node:http';
 import { writeFile } from 'node:fs/promises';
 import { COPY } from '../src/agent.js';
 import { createDemoGuard, createWindowLimiter } from '../src/demo-guard.js';
-import { createDemoSandbox } from '../src/demo.js';
+import { SEED, createDemoSandbox } from '../src/demo.js';
 import { createDemoHomeApi, createHomeApi } from '../src/home-api.js';
 import { createDashboardToken, endSession, exchangeToken, getSession, MAX_OPEN_TOKENS, SESSION_TTL_MS, TOKEN_TTL_MS } from '../src/core/dashboard.js';
 import { addInvite } from '../src/core/invites.js';
@@ -915,6 +915,8 @@ test('demo: every route is a 404 unless DEMO_API is on', async (t) => {
   assert.equal((await d.call('GET', '/api/demo/home', d.as(S1))).status, 200);
 });
 
+const SAMPLE_ITEMS = SEED.flatMap((e) => e.items).length;
+
 test('demo: the same shape as the real one, with sample people and every request state, no login', async (t) => {
   const d = await setupDemo(t);
   const res = await d.call('GET', '/api/demo/home', d.as(S1));
@@ -922,7 +924,7 @@ test('demo: the same shape as the real one, with sample people and every request
   assert.deepEqual(Object.keys(res.json).sort(), ['export_ready', 'home', 'invites', 'items', 'languages', 'me', 'members', 'requests']);
   assert.deepEqual(res.json.languages, ALL_LANGS);
   assert.equal(res.json.me.role, 'owner');
-  assert.equal(res.json.items.length, 8);
+  assert.equal(res.json.items.length, SAMPLE_ITEMS);
   assert.equal(res.json.items.every((i) => i.has_photo === false), true);
   assert.equal(res.json.members.length, 2);
   assert.deepEqual(res.json.members.map((m) => m.role).sort(), ['member', 'owner']);
@@ -987,11 +989,11 @@ test('demo: invites, members, items and reset work on the sample home, and homes
   assert.equal((await get()).members.length, 1);
 
   assert.equal((await d.call('DELETE', `/api/demo/home/items/${first.items[0].id}`, as1)).status, 200);
-  assert.equal((await get()).items.length, 7);
+  assert.equal((await get()).items.length, SAMPLE_ITEMS - 1);
 
   // another session sees its own untouched sample home and cannot reach the first one's ids
   const second = await get(S2);
-  assert.equal(second.items.length, 8);
+  assert.equal(second.items.length, SAMPLE_ITEMS);
   assert.equal(second.members.length, 2);
   assert.equal((await d.call('DELETE', `/api/demo/home/items/${first.items[1].id}`, d.as(S2))).status, 404);
   assert.equal((await d.call('DELETE', `/api/demo/home/members/${sample.id}`, d.as(S2))).status, 404);
@@ -999,7 +1001,7 @@ test('demo: invites, members, items and reset work on the sample home, and homes
   // reset starts the home over
   const reset = await d.call('POST', '/api/demo/home/reset', { ...as1, body: {} });
   assert.equal(reset.status, 200);
-  assert.equal(reset.json.items.length, 8);
+  assert.equal(reset.json.items.length, SAMPLE_ITEMS);
   assert.equal(reset.json.members.length, 2);
   assert.deepEqual(reset.json.requests.map((r) => r.status).sort(), ['expired', 'locked', 'pending']);
   assert.equal((await d.call('GET', '/api/demo/home/photos/x', as1)).status, 404, 'the sandbox has no photos');

@@ -89,12 +89,12 @@ test('the turns mirror still gets the redacted text, and the user counter one pi
   assert.deepEqual(s.pings, [PHONE]);
 });
 
-test('a group chat is logged and counted but never answered', async () => {
+test('what people write in a group is never answered, stored or counted, and its log line says nothing about it', async () => {
   const s = setup();
   await s.processInbound(event([text('hi all')], { group: true }), 10_000);
   assert.equal(s.calls.handle, 0);
-  assert.equal(s.logs.length, 1);
-  assert.match(s.logs[0], /dir=in/);
+  assert.deepEqual(s.logs, ['[group] message ignored']);
+  assert.deepEqual([s.recorded, s.pings], [[], []], 'no turn, so nothing for the live feed either, and no user counted');
 });
 
 test('an event without a chat or a sender is ignored without a log line', async () => {

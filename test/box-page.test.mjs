@@ -66,16 +66,17 @@ test('GET /box: the number is filled in, never indexed, no referrer, always chec
 /** Run the script of the page for one address; returns what the visitor sees and the link. */
 function visit(hash, search = '') {
   const els = {
+    num: { textContent: '+14155550100' },
     name: { textContent: 'This box', className: '' },
     ask: { href: 'sms:+14155550100?&body=What%27s%20in%20this%20box%3F', getAttribute: () => 'sms:+14155550100?&body=What%27s%20in%20this%20box%3F' },
   };
   const document = { title: 'x', getElementById: (id) => els[id] };
   vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], { location: { hash, search }, document, URLSearchParams, encodeURIComponent });
-  return { name: els.name.textContent, long: els.name.className === 'long', question: decodeURIComponent(els.ask.href.split('body=')[1]), to: els.ask.href.split('?')[0] };
+  return { name: els.name.textContent, long: els.name.className === 'long', number: els.num.textContent, question: decodeURIComponent(els.ask.href.split('body=')[1]), to: els.ask.href.split('?')[0] };
 }
 
 test('the label opens Messages with the question about that box, the name read from the # part or from ?n=', () => {
-  assert.deepEqual(visit('#n=Box%207'), { name: 'Box 7', long: false, question: "What's in Box 7?", to: 'sms:+14155550100' });
+  assert.deepEqual(visit('#n=Box%207'), { name: 'Box 7', long: false, number: '+1 (415) 555-0100', question: "What's in Box 7?", to: 'sms:+14155550100' });
   assert.equal(visit('', '?n=Box%2012').question, "What's in Box 12?");
   assert.equal(visit('#n=Box%207', '?n=Box%208').name, 'Box 7', 'the # part wins');
   assert.equal(visit('#n=' + encodeURIComponent('صندوق الميلاد')).name, 'صندوق الميلاد');

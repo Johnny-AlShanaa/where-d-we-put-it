@@ -8,6 +8,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 - With a data key set on the server (`DATA_KEY`), everything you typed or sent is encrypted in the database and on disk: item names, places, descriptions, tags, member names, chat ids, the text of the message mirror, and your photos.
 - Server logs hold no message text and no phone numbers, only a pseudonym, a length and a timing.
 - Voice messages are turned into text in an isolated sandbox that has no network access and is closed right after. The audio is never saved: not in the database, not on disk, not in a log. Only the words are used, like typed text.
+- Group chats are ignored for now: what is written in a group the bot was added to is not stored, not shown, not counted and not sent to the AI model.
 - The public live feed on the website shows only the demo phone's own messages. Messages from real users are never shown there.
 - Message turns are deleted after 7 days. "Forget everything" wipes a home on the spot.
 - Your message text and photos do go to an AI model provider so the bot can understand them, and to an isolated sandbox when you ask for a PDF. A voice message goes to an isolated sandbox too, to be turned into text. That happens in transit only and is described below. Nothing is sent to anyone else.

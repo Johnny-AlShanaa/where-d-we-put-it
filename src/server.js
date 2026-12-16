@@ -102,14 +102,17 @@ if (process.env.LUXOR_VOICE_SNAPSHOT_ID && !voiceSnapshotId()) console.warn('[co
 else if (voiceSnapshotId() && !luxorConfigured()) console.warn('[config] LUXOR_VOICE_SNAPSHOT_ID is set but LUXOR_API_KEY is not usable, voice messages are switched off');
 
 // uploadsEnabled: photos may be uploaded to Linq ahead of time (needs the Linq key).
-const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter };
+// voiceOn: voice messages work on this server, so the brain says so when somebody asks (src/brain.js, aboutMe).
+const transcriber = sharedTranscriber();
+const voiceOn = transcriber.configured();
+const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter, voiceOn };
 const demoGuard = createDemoGuard();
 // Voice messages: speech to text in a Luxor sandbox (needs LUXOR_API_KEY and LUXOR_VOICE_SNAPSHOT_ID, docs/LUXOR.md).
 // Without them the feature is off and a voice message gets one short line that says to type it.
-const voice = createVoice({ db, transcriber: sharedTranscriber() });
+const voice = createVoice({ db, transcriber });
 const processInbound = createInboundProcessor({ agentDeps, voice });
 // The web sandbox: its own in-memory homes, never mixed with real ones (see src/demo.js).
-const demoSandbox = createDemoSandbox({ brain });
+const demoSandbox = createDemoSandbox({ brain, voiceOn });
 // The owner's dashboard API. Messages to members (approve, deny) go out through the same sender as replies.
 const homeApi = createHomeApi({ db, send: (chatId, parts) => deliverReply(chatId, parts), dataDir: DATA_DIR, exporter: homeExporter });
 // The operator's stats page API (only answers while ADMIN_NUMBERS names someone; counts only, never data).
@@ -288,11 +291,13 @@ async function handleDemo(req, res) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
-    const route = `${req.method} ${url.pathname}`;
+    // HEAD (link checkers, uptime monitors) is answered like GET: Node leaves the body out by itself.
+    const method = req.method === 'HEAD' ? 'GET' : req.method;
+    const route = `${method} ${url.pathname}`;
 
     if (route === 'GET /' || route === 'GET /index.html') return await companionPage(req, res);
     // Logo, icons, font and colours only (public/brand). Never photos or anything else on disk.
-    if (req.method === 'GET' && url.pathname.startsWith('/brand/')) {
+    if (method === 'GET' && url.pathname.startsWith('/brand/')) {
       if (await serveBrand(res, BRAND_DIR, url.pathname.slice('/brand/'.length))) return;
       return json(res, 404, { error: 'not found' });
     }

@@ -181,6 +181,31 @@ const AR_BOX_GARAGE = /^((ال)?(كراج|جراج)|garage), (صندوق (ال|�
 //   usePhoto: use_photo of every add_items    maxActions: most actions allowed
 //   movePlaces: [{ place, to }] the move_place actions must be exactly these (place compared whole, to like place)
 //   reply / replyNot: regexes the reply must / must not match     replyAny: at least one must match     custom(decision): extra problems
+// A home with food: eggs and milk are used up, the rest is there. KITCHEN_LIST also has a shopping list.
+const KITCHEN = [
+  item('k1', 'Eggs', 'kitchen, fridge', ['eggs', 'food'], null, 'Sara', 2, { count: 0 }),
+  item('k2', 'Milk', 'kitchen, fridge', ['milk', 'food'], null, 'Sara', 2, { count: 0 }),
+  item('k3', 'Cheddar cheese', 'kitchen, fridge', ['cheese', 'food'], null, 'Sara', 2),
+  item('k4', 'Spinach', 'kitchen, fridge', ['spinach', 'food'], null, 'Sara', 2),
+  item('k5', 'Flour', 'kitchen, pantry', ['flour', 'food'], null, 'Omar', 4),
+  item('k6', 'Spaghetti', 'kitchen, pantry', ['spaghetti', 'pasta'], null, 'Omar', 4, { count: 2 }),
+  item('k7', 'Canned tomatoes', 'kitchen, pantry', ['tomatoes', 'food'], null, 'Omar', 4, { count: 3 }),
+  item('k8', 'Cookbook', 'living room shelf', ['cookbook', 'book'], null, 'Sara', 30),
+  item('k9', 'Passports', 'desk, top drawer', ['passports'], null, 'Sara', 30),
+];
+const KITCHEN_LIST = [item('s1', 'Sugar', 'shopping list', ['sugar'], null, 'Sara', 1), ...KITCHEN];
+const NO_FOOD = KITCHEN.filter((c) => ['k8', 'k9'].includes(c.id));
+const KITCHEN_MILK = KITCHEN.map((c) => (c.id === 'k2' ? item('k2', 'Milk', 'kitchen, fridge', ['milk', 'food'], null, 'Sara', 2) : c));
+// a real home fridge and pantry without pasta, rice or cheese
+const KITCHEN_PLAIN = [
+  ...['Ketchup', 'Mustard', 'Mayonnaise', 'Soy sauce', 'Milk', 'Eggs', 'Pickles'].map((n, i) => item(`f${i + 1}`, n, 'fridge', ['food'], null, 'Sara', 1)),
+  ...['Bread', 'Cherry tomatoes', 'Bananas', 'Honey', 'Chestnut spread', 'Salt', 'Pepper'].map((n, i) => item(`p${i + 1}`, n, 'pantry', ['food'], null, 'Sara', 1)),
+];
+
+/** An egg dish may be named only in a sentence that says the eggs are missing. */
+const offersEggs = (dish, butMissing) => (d) =>
+  d.reply.split(/(?<=[.!?:;])\s+/).filter((part) => dish.test(part) && !butMissing.test(part)).map((part) => `offers a dish with used up eggs: "${part}"`);
+
 const CASES = [
   // A place keeps the words of the member: a saved place that only sounds alike must not slip into it.
   { label: 'PLACE 1 "hallway drawer" while "hall closet" is saved, two things move', catalog: DEMO, text: 'the spare keys are in the hallway drawer and the drill is in the garage', expect: { moves: { d8: /^hallway,? drawer$/, d6: /^garage$/ }, lang: 'en' } },
@@ -752,6 +777,98 @@ const CASES = [
     label: 'ASKED 6 DE "die vom Laptop"',
     catalog: CHARGERS, text: 'das vom Laptop', pending: { kind: 'question', payload: { said: 'Das Ladeger\u00e4t ist jetzt im B\u00fcro', asked: 'Welches Ladeger\u00e4t meinst du: das vom Handy, vom Laptop oder von der Kamera?' } },
     expect: { only: ['move_item'], lang: 'de', moves: { c2: /b\u00fcro|office/ } },
+  },
+
+  // Food at home and the shopping list (asked for by a tester).
+  {
+    label: 'KITCHEN 1 do we have flour: yes and where',
+    catalog: KITCHEN, text: 'Do we have flour at home?',
+    expect: { only: ['none'], lang: 'en', reply: [/pantry/i], replyNot: [/don't have|no flour/i] },
+  },
+  {
+    label: 'KITCHEN 2 do we have milk: it is used up, never a plain yes',
+    catalog: KITCHEN, text: 'Do we have milk?',
+    expect: { only: ['none'], lang: 'en', reply: [/none|no milk|out of|used up|empty|isn't any|gone|finished|we're out|count is 0/i], replyNot: [/^yes/i] },
+  },
+  {
+    label: 'KITCHEN 3 what can I cook: dishes from what is there, none with the used up eggs',
+    catalog: KITCHEN, text: 'What can I cook with what we have?',
+    expect: { only: ['none'], lang: 'en', reply: [/spaghetti|pasta/i], replyNot: [/cookbook/i], custom: offersEggs(/omelet|pancake|scrambled|quiche/i, /\b(out of|used up|without|skip|buy|missing|not at home|no eggs|gone|if you want)\b/i) },
+  },
+  {
+    label: 'KITCHEN 4 missing for pancakes: eggs and milk',
+    catalog: KITCHEN, text: 'what am I missing for pancakes?',
+    expect: { only: ['none'], lang: 'en', reply: [/egg/i, /milk/i], replyNot: [/have everything|all set\b(?!.*once)/i] },
+  },
+  {
+    label: 'KITCHEN 5 a recipe is given, not refused',
+    catalog: KITCHEN, text: 'How do I cook spaghetti with tomatoes?',
+    expect: { only: ['none'], lang: 'en', reply: [/boil|cook/i, /tomato/i], replyNot: [/can't give|cannot give|only help with|can only/i] },
+  },
+  {
+    label: 'KITCHEN 6 what to buy: the used up things',
+    catalog: KITCHEN, text: 'What do we need to buy?',
+    expect: { only: ['none'], lang: 'en', reply: [/egg/i, /milk/i], replyNot: [/flour|spinach|passport|nothing/i] },
+  },
+  {
+    label: 'KITCHEN 7 DE what to buy, with a shopping list',
+    catalog: KITCHEN_LIST, text: 'Was muss ich einkaufen?',
+    expect: { only: ['none'], lang: 'de', reply: [/zucker/i, /eier/i, /milch/i], replyNot: [/mehl|spinat/i] },
+  },
+  {
+    label: 'KITCHEN 8 on the shopping list: saved there, not in the pantry',
+    catalog: KITCHEN, text: 'put sugar on the shopping list',
+    expect: { only: ['add_items'], lang: 'en', place: /^shopping list$/, added: [/sugar/i] },
+  },
+  {
+    label: 'KITCHEN 9 bought what was on the list: it moves home',
+    catalog: KITCHEN_LIST, text: 'bought the sugar, it is in the pantry',
+    expect: { only: ['move_item'], lang: 'en', moves: { s1: /pantry/ } },
+  },
+  {
+    label: 'KITCHEN 10 bought what was used up: the count goes up',
+    catalog: KITCHEN, text: 'bought 12 eggs',
+    expect: { only: ['set_count'], lang: 'en', counts: { k1: 12 } },
+  },
+  {
+    label: 'KITCHEN 11 do we have sugar while it is on the list: not at home',
+    catalog: KITCHEN_LIST, text: 'do we have sugar?',
+    expect: { only: ['none'], lang: 'en', reply: [/shopping list|buy/i], replyNot: [/^yes/i] },
+  },
+  {
+    label: 'KITCHEN 12 no food saved: says so and asks for a photo of the fridge',
+    catalog: NO_FOOD, text: 'What can I cook tonight?',
+    expect: { only: ['none'], lang: 'en', reply: [/photo/i, /fridge/i] },
+  },
+  {
+    label: 'KITCHEN 13 ES what can I cook',
+    catalog: KITCHEN, text: '\u00bfQu\u00e9 puedo cocinar con lo que tengo?',
+    expect: { only: ['none'], lang: 'es', reply: [/espagueti|spaghetti|pasta/i], custom: offersEggs(/tortilla|huevos revueltos/i, /faltan|sin huevos|no hay|comprar|compra|c\u00f3mpra|agotad|acab|no sirve|necesitar/i) },
+  },
+  {
+    label: 'KITCHEN 14 cooking pots are a thing to find, not a recipe',
+    catalog: [item('k0', 'Cooking pots', 'kitchen, lower cupboard', ['pots'], null, 'Sara', 5), ...KITCHEN], text: 'where are the cooking pots?',
+    expect: { only: ['none'], lang: 'en', reply: [/lower cupboard/i], replyNot: [/spaghetti|eggs/i] },
+  },
+  {
+    label: 'KITCHEN 15 the milk is gone: used up, not deleted and not missing',
+    catalog: KITCHEN_MILK, text: 'the milk is gone',
+    expect: { only: ['set_count'], lang: 'en', counts: { k2: 0 } },
+  },
+  {
+    label: 'KITCHEN 16 DE the milk is empty: used up, not deleted',
+    catalog: KITCHEN_MILK, text: 'Die Milch ist leer',
+    expect: { only: ['set_count'], lang: 'de', counts: { k2: 0 } },
+  },
+  {
+    label: 'KITCHEN 17 out of something that was never saved: goes on the shopping list',
+    catalog: KITCHEN, text: 'we are out of butter',
+    expect: { only: ['add_items'], lang: 'en', place: /shopping list/i },
+  },
+  {
+    label: 'KITCHEN 18 dish ideas use only food that is there',
+    catalog: KITCHEN_PLAIN, text: 'What can I cook with what we have?',
+    expect: { only: ['none'], lang: 'en', reply: [/egg|toast|tomato/i], replyNot: [/(?<![a-z-])(?:pasta|spaghetti|rice|cheese|chicken|potato|bacon|noodle)/i] },
   },
 ];
 

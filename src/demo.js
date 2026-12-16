@@ -22,8 +22,11 @@ const PURGE_EVERY_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const DEMO_HELP =
-  `I'm a home's shared memory. Tell me where you put something ("the bike pump is on the second shelf in the garage") ` +
-  `or ask where it is ("where are the Christmas lights?"). This sandbox home already has a few things saved, in English and German. ` +
+  `I'm your home's shared memory. Tell me where you put something ("the bike pump is on the second shelf in the garage") ` +
+  `or ask where it is ("where are the Christmas lights?"). You can also number your boxes ("box 7 is in the garage, it has a tent"), ` +
+  `say who has a thing ("I lent the drill to Sam"), ask what you can cook with the food you have, or ask for a list of everything. ` +
+  `This sample home already has a few things saved. ` +
+  `Photos and voice messages work in iMessage. ` +
   `Made a mistake? Say so in your own words and I'll undo it.`;
 export const DEMO_NO_JOIN =
   "Joining a home needs the owner's approval: the owner gets a one-time code on their own phone and gives it to you. That works over iMessage, with a second phone. This web sandbox is a single home, so just ask me about it.";
@@ -34,7 +37,7 @@ export const DEMO_ACK = '\u{1F44D}';
 export const DEMO_EXPORT =
   'Over iMessage I send the whole home list as a PDF, made in an isolated Luxor sandbox. For this sample home, open the sample dashboard at /home?demo=1 and press the Download button in the Things section.';
 
-/** About eight realistic items, no photos, across places and languages. daysAgo spreads the dates. */
+/** Realistic items, no photos, across places and languages, with some food so "what can I cook?" has an answer. daysAgo spreads the dates. */
 export const SEED = [
   { place: 'garage, top shelf', daysAgo: 21, items: [
     { name: 'Christmas lights', description: 'warm white string lights in a blue box', tags: ['christmas', 'lights', 'tree lights', 'decoration'], seasonal: 'christmas' },
@@ -58,6 +61,17 @@ export const SEED = [
   { place: 'kitchen, jar on the fridge', daysAgo: 3, items: [
     { name: 'Spare keys', description: 'front door and garage', tags: ['keys', 'spare keys'], seasonal: null },
   ] },
+  { place: 'kitchen, pantry', daysAgo: 2, items: [
+    { name: 'Flour', description: '', tags: ['flour', 'baking', 'food'], seasonal: null },
+    { name: 'Spaghetti', description: '', tags: ['spaghetti', 'pasta', 'food'], seasonal: null },
+    { name: 'Canned tomatoes', description: '', tags: ['tomatoes', 'cans', 'food'], seasonal: null, count: 3 },
+  ] },
+  { place: 'kitchen, fridge', daysAgo: 1, items: [
+    { name: 'Eggs', description: '', tags: ['eggs', 'food'], seasonal: null, count: 6 },
+    { name: 'Cheddar cheese', description: '', tags: ['cheese', 'food'], seasonal: null },
+    { name: 'Spinach', description: '', tags: ['spinach', 'vegetables', 'food'], seasonal: null },
+    { name: 'Milk', description: '', tags: ['milk', 'food'], seasonal: null, count: 0 },
+  ] },
 ];
 
 /** The agent's media dependency for a world without photos: nothing is ever stored or sent. */
@@ -78,9 +92,10 @@ export function demoSender(session) {
 
 /**
  * @param {{brain: {think: Function}, now?: () => number, db?: object, ttlMs?: number, maxHomes?: number}} opts
+ *   voiceOn: whether voice messages work over iMessage on this server (told to the brain when a visitor asks).
  *   db defaults to a fresh in-memory database, which nothing else in the process holds.
  */
-export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:'), ttlMs = DEMO_HOME_TTL_MS, maxHomes = MAX_DEMO_HOMES }) {
+export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:'), ttlMs = DEMO_HOME_TTL_MS, maxHomes = MAX_DEMO_HOMES, voiceOn = false }) {
   const salt = crypto.randomBytes(16);
   const hash = (sender) => crypto.createHmac('sha256', salt).update(String(sender)).digest('hex');
   // The sandbox never makes a dashboard token: when the brain reads a message as a request for the dashboard
@@ -97,7 +112,7 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
       return decision;
     },
   };
-  const deps = { db, brain: sandboxBrain, media: NO_PHOTOS, hash, now, uploadsEnabled: false };
+  const deps = { db, brain: sandboxBrain, media: NO_PHOTOS, hash, now, uploadsEnabled: false, voiceOn };
   const busy = new Map(); // sender hash -> requests in flight: that home is not purged under them
   let lastPurge = 0;
 

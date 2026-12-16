@@ -537,15 +537,15 @@ export const COPY = {
   },
   help: {
     en: (code) =>
-      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it. A voice message works too.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Number your boxes: "box 7 is in the garage, it has the Christmas lights". Then ask "what's in box 7?"\n- Lent something? "I lent the drill to Sam", and I'll tell whoever asks.\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- The owner of the home can send DASHBOARD to get a link to manage the home.\n- Ask for "the list of everything" and I'll send you a PDF of your whole home, for the insurance for example.\n- Say "forget everything" to wipe the memory (I'll ask first).`,
+      `Here's how I work:\n- Tell me where something is: "scissors are in the kitchen drawer", or send a photo of it. A voice message works too.\n- Ask me later: "where are the scissors?" or "what's in the garage?"\n- Number your boxes: "box 7 is in the garage, it has the Christmas lights". Then ask "what's in box 7?"\n- Lent something? "I lent the drill to Sam", and I'll tell whoever asks.\n- Send a photo of your fridge and one of your pantry. Then ask "do we have flour?", "what can I cook?" or "what do we need to buy?"\n- Fix a mistake: "move the scissors to the shed", or just say you want to undo it, in your own words and in any language.\n- To add someone from your home, they text me:\nJOIN ${code}\n- The owner of the home can send DASHBOARD to get a link to manage the home.\n- Ask for "the list of everything" and I'll send you a PDF of your whole home, for the insurance for example.\n- Say "forget everything" to wipe the memory (I'll ask first).`,
     ar: (code) =>
-      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له. الرسالة الصوتية تعمل أيضاً.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- رقّم صناديقك: "الصندوق 7 في المرآب وفيه أضواء العيد"، ثم اسأل "ماذا يوجد في الصندوق 7؟"\n- أعرت شيئاً؟ "أعرت المثقاب لسامر"، وسأخبر من يسأل عنه.\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- يمكن لصاحب البيت إرسال DASHBOARD للحصول على رابط لإدارة البيت.\n- اطلب "قائمة بكل شيء" وسأرسل لك ملف PDF بكل ما في بيتك، مثلاً للتأمين.\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
+      `هكذا أعمل:\n- أخبرني أين شيء ما: "المقص في درج المطبخ"، أو أرسل صورة له. الرسالة الصوتية تعمل أيضاً.\n- اسألني لاحقاً: "أين المقص؟" أو "ماذا يوجد في المرآب؟"\n- رقّم صناديقك: "الصندوق 7 في المرآب وفيه أضواء العيد"، ثم اسأل "ماذا يوجد في الصندوق 7؟"\n- أعرت شيئاً؟ "أعرت المثقاب لسامر"، وسأخبر من يسأل عنه.\n- أرسل صورة للبراد وصورة للمونة، ثم اسأل "هل عندنا طحين؟" أو "ماذا أطبخ؟" أو "ماذا نحتاج أن نشتري؟"\n- صحح خطأ: "انقل المقص إلى المخزن"، أو قل بكلماتك وبأي لغة أنك تريد التراجع.\n- لإضافة شخص من بيتك، يرسل لي:\nJOIN ${code}\n- يمكن لصاحب البيت إرسال DASHBOARD للحصول على رابط لإدارة البيت.\n- اطلب "قائمة بكل شيء" وسأرسل لك ملف PDF بكل ما في بيتك، مثلاً للتأمين.\n- قل "انس كل شيء" لمسح الذاكرة (سأسألك أولاً).`,
     de: (code) =>
-      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon. Eine Sprachnachricht geht auch.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Nummeriere deine Kisten: "Kiste 7 ist in der Garage, darin ist die Weihnachtsbeleuchtung". Dann frag "Was ist in Kiste 7?"\n- Etwas verliehen? "Ich habe Sam die Bohrmaschine geliehen", und ich sage es allen, die danach fragen.\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Die Person, der das Zuhause gehört, kann DASHBOARD schicken und bekommt einen Link, um das Zuhause zu verwalten.\n- Bitte um "die Liste von allem" und ich schicke dir ein PDF von deinem ganzen Zuhause, zum Beispiel für die Versicherung.\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
+      `So funktioniere ich:\n- Sag mir, wo etwas ist: "Die Schere liegt in der Küchenschublade", oder schick ein Foto davon. Eine Sprachnachricht geht auch.\n- Frag mich später: "Wo ist die Schere?" oder "Was ist in der Garage?"\n- Nummeriere deine Kisten: "Kiste 7 ist in der Garage, darin ist die Weihnachtsbeleuchtung". Dann frag "Was ist in Kiste 7?"\n- Etwas verliehen? "Ich habe Sam die Bohrmaschine geliehen", und ich sage es allen, die danach fragen.\n- Schick ein Foto vom Kühlschrank und eins vom Vorratsschrank. Dann frag "Haben wir Mehl?", "Was kann ich kochen?" oder "Was müssen wir einkaufen?"\n- Fehler korrigieren: "Leg die Schere in den Schuppen", oder sag einfach mit deinen eigenen Worten und in jeder Sprache, dass du es rückgängig machen willst.\n- Um jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}\n- Die Person, der das Zuhause gehört, kann DASHBOARD schicken und bekommt einen Link, um das Zuhause zu verwalten.\n- Bitte um "die Liste von allem" und ich schicke dir ein PDF von deinem ganzen Zuhause, zum Beispiel für die Versicherung.\n- Sag "vergiss alles", um die Erinnerung zu löschen (ich frage vorher nach).`,
     es: (code) =>
-      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto. También vale un mensaje de voz.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Numera tus cajas: "la caja 7 está en el garaje, tiene las luces de Navidad". Luego pregunta "¿qué hay en la caja 7?"\n- ¿Prestaste algo? "Le presté el taladro a Sam", y se lo diré a quien pregunte.\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- El dueño del hogar puede enviar DASHBOARD para recibir un enlace con el que gestionar el hogar.\n- Pídeme "la lista de todo" y te envío un PDF de todo tu hogar, por ejemplo para el seguro.\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
+      `Así funciono:\n- Dime dónde está algo: "las tijeras están en el cajón de la cocina", o envía una foto. También vale un mensaje de voz.\n- Pregúntame después: "¿dónde están las tijeras?" o "¿qué hay en el garaje?"\n- Numera tus cajas: "la caja 7 está en el garaje, tiene las luces de Navidad". Luego pregunta "¿qué hay en la caja 7?"\n- ¿Prestaste algo? "Le presté el taladro a Sam", y se lo diré a quien pregunte.\n- Envía una foto de la nevera y otra de la despensa. Luego pregunta "¿tenemos harina?", "¿qué puedo cocinar?" o "¿qué hay que comprar?"\n- Corrige un error: "mueve las tijeras al cobertizo", o di con tus propias palabras y en cualquier idioma que quieres deshacerlo.\n- Para añadir a alguien de tu hogar, que me escriba:\nJOIN ${code}\n- El dueño del hogar puede enviar DASHBOARD para recibir un enlace con el que gestionar el hogar.\n- Pídeme "la lista de todo" y te envío un PDF de todo tu hogar, por ejemplo para el seguro.\n- Di "olvida todo" para borrar la memoria (te preguntaré antes).`,
     fr: (code) =>
-      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo. Un message vocal marche aussi.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Numérote tes cartons : "le carton 7 est dans le garage, il contient les guirlandes de Noël". Puis demande "qu'est-ce qu'il y a dans le carton 7 ?"\n- Tu as prêté quelque chose ? "J'ai prêté la perceuse à Sam", et je le dirai à qui demande.\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Demande "la liste de tout" et je t'envoie un PDF de toute ta maison, par exemple pour l'assurance.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
+      `Voici comment je fonctionne :\n- Dis-moi où se trouve quelque chose : "les ciseaux sont dans le tiroir de la cuisine", ou envoie une photo. Un message vocal marche aussi.\n- Demande-moi plus tard : "où sont les ciseaux ?" ou "qu'est-ce qu'il y a dans le garage ?"\n- Numérote tes cartons : "le carton 7 est dans le garage, il contient les guirlandes de Noël". Puis demande "qu'est-ce qu'il y a dans le carton 7 ?"\n- Tu as prêté quelque chose ? "J'ai prêté la perceuse à Sam", et je le dirai à qui demande.\n- Envoie une photo du frigo et une du placard à provisions. Puis demande "on a de la farine ?", "qu'est-ce que je peux cuisiner ?" ou "qu'est-ce qu'il faut acheter ?"\n- Corrige une erreur : "mets les ciseaux dans la remise", ou dis simplement que tu veux annuler, avec tes propres mots et dans n'importe quelle langue.\n- Pour ajouter quelqu'un de ta maison, la personne m'écrit :\nJOIN ${code}\n- Le propriétaire de la maison peut envoyer DASHBOARD pour recevoir un lien afin de gérer la maison.\n- Demande "la liste de tout" et je t'envoie un PDF de toute ta maison, par exemple pour l'assurance.\n- Dis "oublie tout" pour effacer la mémoire (je te demanderai d'abord).`,
   },
   // The brain (or the actions) failed: nothing was saved, so the member knows to send it again.
   tryAgain: {
@@ -646,12 +646,20 @@ export const COPY = {
   },
   done: { en: 'Done.', ar: 'تم.', de: 'Erledigt.', es: 'Hecho.', fr: "C'est fait." },
   // ---- "I can't find it": written from the real history, the brain's own reply is not used (traceReply) ----
-  trailNothing: {
-    en: "I haven't changed anything.",
-    ar: 'لم أغيّر شيئاً.',
-    de: 'Ich habe nichts geändert.',
-    es: 'No cambié nada.',
-    fr: "Je n'ai rien changé.",
+  trailKnown: {
+    en: "Here's what I know:",
+    ar: 'هذا ما أعرفه:',
+    de: 'Das weiß ich darüber:',
+    es: 'Esto es lo que sé:',
+    fr: 'Voici ce que je sais :',
+  },
+  trailEnd: {
+    // nothing was changed by the question, and how to change it
+    en: "If it turns up somewhere else, tell me where and I'll update it.",
+    ar: 'إذا وجدته في مكان آخر، أخبرني أين وسأحدّث المكان.',
+    de: 'Falls es woanders auftaucht, sag mir wo, dann ändere ich den Platz.',
+    es: 'Si aparece en otro sitio, dime dónde y lo actualizo.',
+    fr: 'Si tu le retrouves ailleurs, dis-moi où et je change la place.',
   },
   trailPlace: {
     // worded so that it fits one thing and several ("Spare keys")
@@ -681,6 +689,36 @@ export const COPY = {
     de: (who, date, from) => `${who} hat es am ${date} von ${from} dorthin gelegt.`,
     es: (who, date, from) => `${who} lo movió allí el ${date}, desde ${from}.`,
     fr: (who, date, from) => `${who} l'a déplacé là le ${date}, depuis ${from}.`,
+  },
+  // the person asking did it themselves
+  trailPutYou: {
+    en: (date) => `You put it there on ${date}.`,
+    ar: (date) => `أنت وضعته هناك في ${date}.`,
+    de: (date) => `Du hast es am ${date} dort hingelegt.`,
+    es: (date) => `Lo pusiste allí el ${date}.`,
+    fr: (date) => `Tu l'as rangé là le ${date}.`,
+  },
+  trailMovedYou: {
+    en: (date, from) => `You moved it there on ${date}, from ${from}.`,
+    ar: (date, from) => `أنت نقلته إلى هناك في ${date}، من ${from}.`,
+    de: (date, from) => `Du hast es am ${date} von ${from} dorthin gelegt.`,
+    es: (date, from) => `Lo moviste allí el ${date}, desde ${from}.`,
+    fr: (date, from) => `Tu l'as déplacé là le ${date}, depuis ${from}.`,
+  },
+  // nobody with a name: "Member 1" says nothing to a family
+  trailPutUnnamed: {
+    en: (date) => `It has been there since ${date}.`,
+    ar: (date) => `هو هناك منذ ${date}.`,
+    de: (date) => `Es liegt dort seit ${date}.`,
+    es: (date) => `Está allí desde el ${date}.`,
+    fr: (date) => `Il est là depuis le ${date}.`,
+  },
+  trailMovedUnnamed: {
+    en: (date, from) => `It was moved there on ${date}, from ${from}.`,
+    ar: (date, from) => `نُقل إلى هناك في ${date}، من ${from}.`,
+    de: (date, from) => `Es wurde am ${date} von ${from} dorthin gelegt.`,
+    es: (date, from) => `Se movió allí el ${date}, desde ${from}.`,
+    fr: (date, from) => `Il a été déplacé là le ${date}, depuis ${from}.`,
   },
 };
 
@@ -1297,7 +1335,9 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     memberName: mine,
     memberNamed: Boolean(member.display_name),
     memberRole: member.role,
+    voiceOn: deps.voiceOn === true,
   };
+  if (msg.service === 'web') input.channel = 'web';
   if (readable.length > 0) input.images = readable.map((p) => ({ n: p.n, data: p.image.data, mime: p.image.mime }));
   if (unreadable.length > 0) input.unreadablePhotos = unreadable;
   if (kept.length > 0 && readable.length === 0) {
@@ -1349,7 +1389,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   if (Array.isArray(decision?.actions) && decision.actions.some((a) => a?.type === 'trace_item')) {
     rememberBrainLang(db, member, decision);
     const brainLang = baseLang(decision.lang);
-    return traceReply(db, { home, ids: decision.actions.filter((a) => a?.type === 'trace_item').map((a) => a.item_id), text, lang, now, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
+    return traceReply(db, { home, member, ids: decision.actions.filter((a) => a?.type === 'trace_item').map((a) => a.item_id), text, lang, now, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
   }
 
   // 4e. How to add somebody: the real answer depends on who asks (the owner has the code and the dashboard), so the
@@ -1598,26 +1638,30 @@ function exportReply(msg, deps, { home, text, lang, brainLang }) {
 
 /**
  * The answer to "I can't find the drill": where it belongs, who has it (when someone does), and the last time its place
- * was set (who, when, and where it was before). Every fact is read from the item and its history rows. An id that is
+ * was set (who, when, and where it was before). "You" for the person asking, no name at all for somebody who never gave
+ * one or is gone. Every fact is read from the item and its history rows. An id that is
  * not an item of this home is left out; when none is left the reply is the usual "couldn't find that item".
  */
-function traceReply(db, { home, ids, text, lang, now, brainLang }) {
+function traceReply(db, { home, member, ids, text, lang, now, brainLang }) {
   const useLang = brainLang ?? detectLang(text) ?? lang;
   const blocks = [...new Set(ids)].slice(0, 3).flatMap((id) => {
     const trail = itemTrail(db, home.id, id);
     if (!trail) return [];
     const { item, last } = trail;
-    const someone = call(COPY.listSomeone, useLang);
     const lines = [call(COPY.trailPlace, useLang, item.name, item.place)];
     if (item.held_by) lines.push(call(COPY.trailHeld, useLang, item.held_by, shortDate(item.held_since ?? item.updated_at, useLang, now)));
     if (last) {
       const when = shortDate(last.at, useLang, now);
-      lines.push(last.action === 'move' && last.from ? call(COPY.trailMoved, useLang, last.by ?? someone, when, last.from) : call(COPY.trailPut, useLang, last.by ?? someone, when));
+      const moved = last.action === 'move' && last.from ? 'trailMoved' : 'trailPut';
+      const facts = moved === 'trailMoved' ? [when, last.from] : [when];
+      if (!last.by || !getMember(db, last.by_member)?.display_name) lines.push(call(COPY[`${moved}Unnamed`], useLang, ...facts));
+      else if (last.by_member === member.id) lines.push(call(COPY[`${moved}You`], useLang, ...facts));
+      else lines.push(call(COPY[moved], useLang, last.by, ...facts));
     }
     return [lines.join(' ')];
   });
   if (blocks.length === 0) return reply(call(COPY.notFound, useLang));
-  return reply([call(COPY.trailNothing, useLang), ...blocks].join('\n\n'));
+  return reply([call(COPY.trailKnown, useLang), ...blocks, call(COPY.trailEnd, useLang)].join('\n\n'));
 }
 
 /** The name of the home's owner when they gave one, else ''. */

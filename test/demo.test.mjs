@@ -43,7 +43,9 @@ test('SESSION_RE and demoSender: valid ids get their own sender, everything else
 
 // ---- seeding ----
 
-test('the first message creates a home with about eight sample items, no photos, across places and languages', async () => {
+const SEEDED = SEED.flatMap((e) => e.items).length;
+
+test('the first message creates a home with the sample items, no photos, across places and languages', async () => {
   const w = sandboxWorld();
   w.brain.next = decision({ reply: 'In the garage.' });
   const out = await w.sandbox.reply({ text: 'where are the christmas lights?', session: S1 });
@@ -51,12 +53,12 @@ test('the first message creates a home with about eight sample items, no photos,
 
   assert.equal(w.count('homes'), 1);
   assert.equal(w.count('members'), 2, 'the web visitor and one sample member (for the demo dashboard)');
-  assert.equal(w.count('items'), 8);
+  assert.equal(w.count('items'), SEEDED);
   assert.equal(w.count('photos'), 0);
   assert.equal(w.sandbox.db.prepare('SELECT COUNT(*) AS n FROM items WHERE photo_id IS NOT NULL').get().n, 0);
 
   const seen = w.brain.calls[0];
-  assert.equal(seen.catalog.length, 8, 'the brain sees all eight');
+  assert.equal(seen.catalog.length, SEEDED, 'the brain sees all of them');
   const byName = Object.fromEntries(seen.catalog.map((c) => [c.name, c]));
   assert.equal(byName['Christmas lights'].place, 'garage, top shelf');
   assert.equal(byName['Christmas lights'].seasonal, 'christmas');
@@ -67,15 +69,19 @@ test('the first message creates a home with about eight sample items, no photos,
   assert.equal(byName['Winter jackets'].place, 'hall closet');
   assert.equal(byName['Weihnachtsschmuck'].place, 'Dachboden, Kiste 3');
   assert.equal(byName['Spare keys'].place, 'kitchen, jar on the fridge');
+  assert.equal(byName['Eggs'].place, 'kitchen, fridge');
+  assert.equal(byName['Eggs'].count, 6);
+  assert.equal(byName['Milk'].count, 0, 'one thing is used up, so "what do we need to buy?" has an answer');
   assert.ok(seen.places.length >= 7, 'several different places');
   assert.ok(seen.catalog.every((c) => c.tags.length > 0));
   const dates = new Set(seen.catalog.map((c) => c.updated_at));
   assert.ok(dates.size > 3, 'the sample items are not all from the same second');
 });
 
-test('SEED has about eight items and a few places in two languages', () => {
+test('SEED has a few items and places in two languages, with food to cook from', () => {
   const items = SEED.flatMap((e) => e.items);
-  assert.ok(items.length >= 7 && items.length <= 10);
+  assert.ok(items.length >= 10 && items.length <= 18);
+  assert.ok(items.filter((i) => i.tags.includes('food') && i.count !== 0).length >= 5);
   assert.ok(items.some((i) => /Weihnachts/.test(i.name)));
   assert.ok(items.every((i) => i.name && Array.isArray(i.tags)));
   assert.ok(!JSON.stringify(SEED).match(/photo/i), 'no photo reference in the seed');
@@ -86,7 +92,7 @@ test('the seed is not an action: undo has nothing to revert', async () => {
   w.brain.next = decision({ reply: 'ok', actions: [{ type: 'undo' }] });
   const out = await w.sandbox.reply({ text: 'oops, take that back', session: S1 }); // a free wording goes to the brain
   assert.match(out.reply, /nothing to undo/i);
-  assert.equal(w.count('items'), 8);
+  assert.equal(w.count('items'), SEEDED);
   assert.equal(w.count('undo_log'), 0);
   assert.equal(w.brain.calls[0].lastAction, undefined, 'the brain is told there is no last action');
 });
@@ -96,7 +102,7 @@ test('a change made in one session is remembered there, and not seen by another 
   await w.sandbox.reply({ text: 'hello', session: S1 }); // creates S1
   await w.sandbox.reply({ text: 'hello', session: S2 }); // creates S2
   assert.equal(w.count('homes'), 2);
-  assert.equal(w.count('items'), 16);
+  assert.equal(w.count('items'), 2 * SEEDED);
 
   const s1Home = w.sandbox.db.prepare('SELECT home_id FROM members ORDER BY rowid').all()[0].home_id;
   const s1Drill = catalog(w.sandbox.db, s1Home).find((c) => c.name === 'Cordless drill');
@@ -118,14 +124,14 @@ test('the same session keeps its home; without a valid session everybody shares 
   assert.equal(w.count('homes'), 1);
   for (const session of [undefined, '', 'bad id', 'x']) await w.sandbox.reply({ text: 'hi', session });
   assert.equal(w.count('homes'), 2, 'S1 plus one shared anonymous home');
-  assert.equal(w.count('items'), 16);
+  assert.equal(w.count('items'), 2 * SEEDED);
 });
 
 test('two requests at once for a new session create one home, not two', async () => {
   const w = sandboxWorld();
   await Promise.all([w.sandbox.reply({ text: 'a', session: S1 }), w.sandbox.reply({ text: 'b', session: S1 })]);
   assert.equal(w.count('homes'), 1);
-  assert.equal(w.count('items'), 8);
+  assert.equal(w.count('items'), SEEDED);
 });
 
 // ---- fixed replies ----
@@ -138,7 +144,8 @@ test('empty text, ? and HELP get a fixed help reply without calling the brain', 
   }
   assert.equal(w.brain.calls.length, 0);
   assert.ok(!/JOIN [A-Z]+-\d\d/.test(DEMO_HELP), 'the web help never shows an invite code');
-  assert.ok(DEMO_HELP.length < 600);
+  assert.ok(DEMO_HELP.length < 700);
+  for (const need of ['box 7', 'lent the drill', 'what you can cook', 'list of everything', 'iMessage']) assert.ok(DEMO_HELP.includes(need), need);
 });
 
 test('JOIN in the web tester is answered with a fixed note, never run', async () => {
@@ -233,13 +240,13 @@ test('homes older than 24 hours are deleted lazily on a later request, with ever
   assert.equal(w.count('homes'), 1, 'S1 is gone');
   assert.equal(w.count('members'), 2);
   assert.equal(w.count('join_requests'), 3, 'and the sample requests of S1 went with its home');
-  assert.equal(w.count('items'), 8);
-  assert.equal(w.count('item_history'), 8);
+  assert.equal(w.count('items'), SEEDED);
+  assert.equal(w.count('item_history'), SEEDED);
 
   // S1 comes back later: a fresh, seeded home
   await w.sandbox.reply({ text: 'hi', session: S1 });
   assert.equal(w.count('homes'), 2);
-  assert.equal(w.count('items'), 16);
+  assert.equal(w.count('items'), 2 * SEEDED);
 });
 
 test('purge is throttled but can be forced, and returns how many homes it removed', async () => {
@@ -285,7 +292,7 @@ test('there is a hard cap on live demo homes: the oldest go first', async () => 
   }
   w.sandbox.purge({ force: true });
   assert.equal(w.sandbox.homeCount(), 3);
-  assert.equal(w.count('items'), 24);
+  assert.equal(w.count('items'), 3 * SEEDED);
   const left = w.sandbox.db.prepare('SELECT created_at FROM homes ORDER BY created_at').all().map((r) => r.created_at);
   assert.deepEqual(left, [w.clock.t - 2000, w.clock.t - 1000, w.clock.t]);
 });

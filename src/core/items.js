@@ -2,6 +2,7 @@
 // database first. Every item query is scoped by home id: an item of another home is never touched.
 import crypto from 'node:crypto';
 import { transaction } from '../store.js';
+import { foodKey, isShoppingList } from './food.js';
 import { memberNames } from './homes.js';
 import { seal } from './crypto.js';
 
@@ -339,7 +340,7 @@ const list = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and
 /**
  * The same thing saved again at the same place ("the drill is in the cellar" twice, a second photo of the same box) is
  * one entry, not two: the newer photo and number win, a description only fills an empty one, and it is at its place, so
- * nobody has it any more. Returns the inverse ops.
+ * nobody has it any more and it is not used up (a count of 0 becomes "not counted"). Returns the inverse ops.
  */
 function saveAgain(db, homeId, before, { photo, count, description }, now) {
   const ops = [];
@@ -347,8 +348,9 @@ function saveAgain(db, homeId, before, { photo, count, description }, now) {
     setPictured(db, homeId, before.id, photo, now);
     ops.push({ op: 'set_photo', item_id: before.id, photo_id: before.photo_id ?? null });
   }
-  if (count !== null && count !== before.count) {
-    setCounted(db, homeId, before.id, count, now);
+  const left = count ?? (before.count === 0 ? null : before.count ?? null);
+  if (left !== (before.count ?? null)) {
+    setCounted(db, homeId, before.id, left, now);
     ops.push({ op: 'set_count', item_id: before.id, count: before.count ?? null });
   }
   if (description && !before.description) {
@@ -368,6 +370,7 @@ function saveAgain(db, homeId, before, { photo, count, description }, now) {
  * Save new items, all at one place (and all with the same photo, if any). More than MAX_ITEMS_PER_ADD items
  * are refused as a whole (an empty result), never cut. A thing that is already saved under the same name at the same
  * place is updated (saveAgain), so the same sentence or the same box photographed twice never makes a second entry.
+ * What was used up there ("Eggs", count 0) is also found as "egg", and what was on a shopping list is bought: off the list.
  * `undo`: pass an undoGroup() to batch several changes into one undo step; without it every call
  * records its own undo step.
  * @returns {{items: object[], summary: string}} items is empty when nothing valid was given
@@ -388,12 +391,17 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const here = new Map(); // what is saved at this place already, by name
+    const usedUp = new Map(); // and what was there and is used up, by kind of food
+    const toBuy = new Map(); // what is on a shopping list
     for (const row of db.prepare('SELECT * FROM items WHERE home_id = ? AND deleted_at IS NULL ORDER BY updated_at, rowid').all(homeId)) {
-      if (normPlace(row.place) === normPlace(where)) here.set(normPlace(row.name), row.id);
+      if (normPlace(row.place) === normPlace(where)) {
+        here.set(normPlace(row.name), row.id);
+        if (row.count === 0) usedUp.set(foodKey(row.name), row.id);
+      } else if (isShoppingList(row.place)) toBuy.set(foodKey(row.name), row.id);
     }
     const ops = [];
     const saved = clean.map((c) => {
-      const known = here.get(normPlace(c.name));
+      const known = here.get(normPlace(c.name)) ?? usedUp.get(foodKey(c.name));
       if (known) {
         ops.push(...saveAgain(db, homeId, getItem(db, homeId, known), { photo, count: c.count, description: c.description }, now));
         return known;
@@ -418,6 +426,9 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
       writeHistory(db, { itemId: id, action: 'add', to: where, memberId, now });
       return id;
     });
+    for (const id of isShoppingList(where) ? [] : new Set(clean.map((c) => toBuy.get(foodKey(c.name))))) {
+      if (id && setDeleted(db, homeId, id, memberId, now)) ops.push({ op: 'restore', item_id: id });
+    }
     const ids = [...new Set(saved)];
     const summary = `Saved ${list(ids.map((id) => getItem(db, homeId, id).name))} in ${where}`;
     track(db, { home: homeId, member: memberId, undo, now }, ops, summary);
@@ -590,7 +601,7 @@ export function itemTrail(db, homeId, itemId) {
     .filter((h) => h.action === 'add' || h.action === 'move')
     .at(-1);
   const found = last && normPlace(last.to_place) === normPlace(item.place);
-  return { item, last: found ? { action: last.action, by: names.get(last.by_member) ?? null, at: last.at, from: last.from_place ?? null } : null };
+  return { item, last: found ? { action: last.action, by: names.get(last.by_member) ?? null, by_member: last.by_member, at: last.at, from: last.from_place ?? null } : null };
 }
 
 /** Soft delete (the row stays, with deleted_at). Returns the deleted item, or null. */

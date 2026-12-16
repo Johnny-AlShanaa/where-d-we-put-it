@@ -96,6 +96,25 @@ test('the brain input tells the model who the member is: name or "no name set", 
   assert.match(userText(sent[2]), /PENDING: ask_name/);
 });
 
+test('what the bot can take is said next to the message only when the message has a word about it, and the web try-out only takes typing', async () => {
+  const sent = [];
+  const client = { messages: { create: async (params) => (sent.push(params), { id: 'm', type: 'message', role: 'assistant', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ lang: 'en', reply: 'ok', actions: [{ type: 'none' }], show_photos: [] }) }], usage: { input_tokens: 1, output_tokens: 1 } }) } };
+  const brain = createBrain({ apiKey: 'k', model: 'm', client, log: () => {} });
+  const about = async (text, extra = {}) => {
+    await brain.think({ text, catalog: [], places: [], memberName: 'Tom', memberNamed: true, memberRole: 'owner', ...extra });
+    return sent.at(-1).messages[0].content.find((b) => b.type === 'text').text.split('\n').find((l) => l.startsWith('ABOUT YOU')) ?? null;
+  };
+  for (const text of ['Can I send a voice message?', 'can you hear me?', 'Kann ich eine Sprachnachricht schicken?', '\u00bfPuedo mandar un audio?', 'Je peux envoyer un message vocal ?']) {
+    assert.match(await about(text, { voiceOn: true }), /you understand voice messages \(up to 60 seconds\)/, text);
+  }
+  assert.equal(await about('Can I send a voice message?'), null, 'voice is off on this server: nothing is promised');
+  assert.equal(await about('where is the drill?', { voiceOn: true }), null);
+  assert.equal(await about('can I send a photo?', { voiceOn: true }), null, 'photos over iMessage are in the prompt already');
+  assert.match(await about('can I send a photo?', { voiceOn: true, channel: 'web' }), /typed messages only\. In iMessage photos \(up to 6 at once\) and voice messages/);
+  assert.doesNotMatch(await about('can I send a photo?', { channel: 'web' }), /voice/);
+  assert.equal(await about('where is the drill?', { voiceOn: true, channel: 'web' }), null);
+});
+
 // ---- the name: set in chat ----
 
 test('"call me Tom": the name is stored, the reply is the model\'s, and the next brain call and the catalog use it', async () => {

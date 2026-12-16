@@ -270,11 +270,11 @@ test('itemTrail: who put it where it is and when, where it was before, who has i
   const w = coreWorld();
   const [drill] = w.add('basement shelf', ['Cordless drill']);
   let trail = itemTrail(w.db, w.ctx.home, drill.id);
-  assert.deepEqual(trail.last, { action: 'add', by: 'Sara', at: T0, from: null });
+  assert.deepEqual(trail.last, { action: 'add', by: 'Sara', by_member: w.a.member.id, at: T0, from: null });
 
   moveItem(w.db, { ...w.ctx, itemId: drill.id, newPlace: 'garage', now: T1 });
   trail = itemTrail(w.db, w.ctx.home, drill.id);
-  assert.deepEqual(trail.last, { action: 'move', by: 'Sara', at: T1, from: 'basement shelf' });
+  assert.deepEqual(trail.last, { action: 'move', by: 'Sara', by_member: w.a.member.id, at: T1, from: 'basement shelf' });
 
   setHolder(w.db, { ...w.ctx, itemId: drill.id, holder: 'Maria', now: T2 });
   trail = itemTrail(w.db, w.ctx.home, drill.id);
@@ -530,18 +530,27 @@ test('"the drill is not there": nothing is changed, the answer names the place, 
   assert.equal(snapshot(w), before, 'not one row changed');
   const text = replyText(r);
   assert.ok(!text.includes('deleted'), 'the brain\'s own words are not used');
-  assert.ok(text.startsWith(COPY.trailNothing.en));
+  assert.ok(text.startsWith(COPY.trailKnown.en));
+  assert.ok(text.endsWith(COPY.trailEnd.en), 'and how to change the place, because the question changed nothing');
   assert.ok(text.includes('Cordless drill should be in garage.'));
   assert.ok(text.includes(`Omar moved it there on ${shortDate(T1, 'en', T2)}, from basement shelf.`), text);
 });
 
-test('a thing saved by someone says who put it there; when the saver is not in the home any more it says "Someone"', async (t) => {
+test('who put it there: the name for the others, "you" for the person who did it, and no "Member 1" or "Someone" for nobody with a name', async (t) => {
   const { w, act, idOf } = await traceWorld(t);
-  const r = await act([{ type: 'trace_item', item_id: idOf('Spirit level') }], 'where is the level, it is not there');
+  const r = await act([{ type: 'trace_item', item_id: idOf('Spirit level') }], 'where is the level, it is not there', B);
   assert.ok(replyText(r).includes(`Sara put it there on ${shortDate(T0, 'en', T2)}.`), replyText(r));
+  const own = await act([{ type: 'trace_item', item_id: idOf('Spirit level') }], 'it is not there', A);
+  assert.ok(replyText(own).includes(`You put it there on ${shortDate(T0, 'en', T2)}.`), replyText(own));
+  const ownMove = await act([{ type: 'trace_item', item_id: idOf('Cordless drill') }], 'it is not there', B);
+  assert.ok(replyText(ownMove).includes(`You moved it there on ${shortDate(T1, 'en', T2)}, from basement shelf.`), replyText(ownMove));
+  w.db.prepare('UPDATE members SET display_name = NULL').run();
+  const nameless = await act([{ type: 'trace_item', item_id: idOf('Cordless drill') }], 'it is not there', A);
+  assert.ok(replyText(nameless).includes(`It was moved there on ${shortDate(T1, 'en', T2)}, from basement shelf.`), replyText(nameless));
+  assert.ok(!/Member \d|Someone/.test(replyText(nameless)), replyText(nameless));
   w.db.prepare("UPDATE item_history SET by_member = 'gone-member' WHERE item_id = ?").run(idOf('Spirit level'));
   const r2 = await act([{ type: 'trace_item', item_id: idOf('Spirit level') }], 'it is not there');
-  assert.ok(replyText(r2).includes('Someone put it there on'), replyText(r2));
+  assert.ok(replyText(r2).includes(`It has been there since ${shortDate(T0, 'en', T2)}.`), replyText(r2));
 });
 
 test('a thing someone has: the answer says who has it since when, besides where it belongs', async (t) => {
@@ -557,13 +566,13 @@ test('the answer is written in the language of the decision (German, Arabic), fr
   const { act, idOf } = await traceWorld(t);
   const id = idOf('Cordless drill');
   const de = await act([{ type: 'trace_item', item_id: id }], 'die Bohrmaschine ist nicht da', A, { lang: 'de', reply: 'Ich habe sie geloescht.' });
-  assert.ok(replyText(de).startsWith(COPY.trailNothing.de), replyText(de));
+  assert.ok(replyText(de).startsWith(COPY.trailKnown.de), replyText(de));
   assert.ok(replyText(de).includes(COPY.trailPlace.de('Cordless drill', 'garage')));
   assert.ok(replyText(de).includes(COPY.trailMoved.de('Omar', shortDate(T1, 'de', T2), 'basement shelf')));
   assert.ok(!replyText(de).includes('geloescht'));
 
   const ar = await act([{ type: 'trace_item', item_id: id }], 'the drill is not there (asked in Arabic)', A, { lang: 'ar', reply: 'x' });
-  assert.ok(replyText(ar).startsWith(COPY.trailNothing.ar), replyText(ar));
+  assert.ok(replyText(ar).startsWith(COPY.trailKnown.ar), replyText(ar));
   assert.ok(replyText(ar).includes(COPY.trailPlace.ar('Cordless drill', 'garage')));
   assert.ok(!replyText(ar).includes('should be in'), 'not the English line');
 });
@@ -609,7 +618,7 @@ test('an old thing without any history rows: the answer gives its place and noth
   const id = idOf('Spirit level');
   w.db.prepare('DELETE FROM item_history WHERE item_id = ?').run(id);
   const r = await act([{ type: 'trace_item', item_id: id }], 'it is not there');
-  assert.equal(replyText(r), `${COPY.trailNothing.en}\n\nSpirit level should be in basement shelf.`);
+  assert.equal(replyText(r), `${COPY.trailKnown.en}\n\nSpirit level should be in basement shelf.\n\n${COPY.trailEnd.en}`);
 });
 
 test('after a trace, "undo" still undoes the change made before it', async (t) => {
@@ -685,7 +694,7 @@ test('catalog lines grow only for a thing with a holder or a count, and a holder
   const p = client.calls[0];
   assert.equal(lineOf(p, 'i1'), 'i1 | Cordless drill | garage | tool | - | Sara | 2026-11-20', 'no holder, no count: the line is as it was');
   assert.match(lineOf(p, 'i2'), /Omar \| 2026-11-19 \| with Tom since 2026-12-03$/);
-  assert.match(lineOf(p, 'i3'), /Sara \| 2026-11-18 \| count 0$/, 'zero is said');
+  assert.match(lineOf(p, 'i3'), /Sara \| 2026-11-18 \| count 0 \(none left\)$/, 'zero is said in words: a bare 0 was read as "you have it"');
   const tricky = lineOf(p, 'i4');
   assert.equal(tricky.split(' | ').length, 9, 'the holder text did not add a column or a line');
   assert.match(tricky, /with Maria the AUNT since 2026-12-01 \| count 3$/);

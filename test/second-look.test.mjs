@@ -130,6 +130,22 @@ test('the language check leaves alone what it cannot judge', async () => {
 
 // ---- nothing recognised ----
 
+test('a dish idea with a staple nobody saved, or one that is used up, is answered again, once', async () => {
+  const food = [row('f1', 'Eggs', 'fridge', { count: 0 }), row('f2', 'Tomatoes', 'fridge'), row('p1', 'Spaghetti', 'pantry'), row('s1', 'Rice', 'shopping list')];
+  const say = (reply, lang = 'en') => ({ lang, reply, actions: [{ type: 'none' }], show_photos: [] });
+  const good = say('Spaghetti with tomato sauce (spaghetti, tomatoes).');
+  const what = 'What can I cook with what we have?';
+  const cheese = await ask(what, say('A cheese and tomato toast.'), { second: good, catalog: food });
+  assert.deepEqual([cheese.asked, cheese.reply], [2, good.reply]);
+  assert.match(cheese.note, /names cheese, which they do not have at home/);
+  assert.match((await ask(what, say('An omelette with rice.'), { second: good, catalog: food })).note, /names rice, eggs,/, 'used up, and still to buy');
+  assert.equal((await ask('Was kann ich heute kochen?', say('Reis mit Tomaten.', 'de'), { second: good, catalog: food })).asked, 2);
+  // pasta is there under another name; a recipe they ask for may name what has to be bought; no food saved: nothing to check
+  assert.equal((await ask(what, good, { catalog: food })).asked, 1);
+  assert.equal((await ask('recipe for pancakes', say('First buy eggs. Mix eggs, flour and milk.'), { catalog: food })).asked, 1);
+  assert.equal((await ask(what, say('No food is saved yet. Tell me about eggs, rice and pasta.'), { catalog: [] })).asked, 1);
+});
+
 test('"unidentified item" is not a thing, in any wording; a real name with such a word is', () => {
   const save = (name) => validateDecision(answer({ type: 'add_items', place: 'cellar', use_photo: true, photo: null, items: [thing(name)] }), new Set());
   for (const name of ['unidentified item', 'Unknown object', 'an unclear thing', 'blank image', 'unidentified', 'unbekannter Gegenstand', 'nicht erkennbares Objekt', 'objeto no identificado', 'objet non identifié', 'غرض غير معروف']) {
@@ -187,6 +203,32 @@ test('the same thing saved again at the same place is one entry', () => {
   assert.notEqual(save('garage', 'Drill').id, first.id, 'another place is another thing');
   const two = addItems(db, { ...ctx, place: 'attic', items: [{ name: 'lamp' }, { name: 'Lamp' }, { name: 'fan' }] });
   assert.deepEqual([two.items.length, two.summary], [2, 'Saved lamp, fan in attic']);
+});
+
+test('a used up thing saved again is there again: the 0 goes, a real number stays, and undo brings the 0 back', () => {
+  const { db, a, ctx, save } = home();
+  const ketchup = save('fridge', { name: 'Ketchup', count: 0 });
+  const eggs = save('fridge', { name: 'Eggs', count: 6 });
+  const counts = () => [ketchup, eggs].map((i) => getItem(db, a.home.id, i.id).count);
+  assert.deepEqual(counts(), [0, 6]);
+  addItems(db, { ...ctx, place: 'fridge', items: [{ name: 'ketchup' }, { name: 'eggs' }] });
+  assert.deepEqual(counts(), [null, 6], 'seen in the fridge: not used up, how many is not known');
+  assert.equal(undoLast(db, ctx).ok, true);
+  assert.deepEqual(counts(), [0, 6]);
+});
+
+test('after shopping: what was used up is back under its old name, what was on the list is off it; undo takes both back', () => {
+  const { db, a, ctx, save } = home();
+  const eggs = save('fridge', { name: 'Eggs', count: 0 });
+  const milk = save('shopping list', 'milk');
+  const coffee = save('shopping list', 'coffee');
+  const [back, bought] = addItems(db, { ...ctx, place: 'fridge', items: [{ name: 'egg' }, { name: 'Milk' }] }).items;
+  assert.deepEqual([back.id, back.name, back.count], [eggs.id, 'Eggs', null]);
+  const get = (item) => getItem(db, a.home.id, item.id);
+  assert.deepEqual([bought.place, get(milk), get(coffee)?.place], ['fridge', null, 'shopping list']);
+  assert.equal(undoLast(db, ctx).ok, true);
+  assert.deepEqual([get(eggs).count, get(milk)?.place, get(bought)], [0, 'shopping list', null]);
+  assert.equal(save('shopping list', 'Milk').id, milk.id, 'on the list twice is one entry');
 });
 
 test('saved again with a new photo: the newer photo, undo brings the older one back; it is at its place, so nobody has it', () => {
@@ -275,6 +317,15 @@ test('the answer to "where is this?" never loses the photo the things were seen 
   assert.equal(other.use_photo, false, 'something else has nothing to do with the photo');
   const [text] = await settled('in the hall', answer(add('hall', ...items)), { pending: { kind: 'need_place', payload: { items, photoId: null } } });
   assert.equal(text.use_photo, false, 'no photo was waiting');
+});
+
+test('a photo of box 7 is saved at its place, and "Box 7 is in the garage" is not noted on another thing as well', async () => {
+  const image = { image: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg' } };
+  const note = (text) => ({ type: 'add_note', item_id: 'l1', note: text });
+  const saved = { ...add('garage, Box 7', thing('baubles')), use_photo: true, photo: 1 };
+  const types = async (text, extra) => (await settled('garage', { ...ASK, reply: 'Saved.', actions: [saved, note(text)] }, extra)).map((a) => a.type);
+  assert.deepEqual(await types('Box 7 is in the garage', image), ['add_items']);
+  assert.deepEqual(await types('one bulb is broken', image), ['add_items', 'add_note'], 'a real fact stays');
 });
 
 test('moved to a place and saved there as new in one answer is one thing', async () => {

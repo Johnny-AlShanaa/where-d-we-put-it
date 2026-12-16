@@ -10,6 +10,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
+import { isShoppingList, namesFoodPlace } from './core/food.js';
 import { cleanPersonName, MAX_NAME_CHARS } from './core/names.js';
 import { baseLang, detectLang, isCommonWord, SUPPORTED_LANGS } from './lang.js';
 
@@ -307,7 +308,9 @@ function catalogSection(catalog) {
       fmtDate(r.updated_at),
       // only items that have a holder, a count or a description get these, so the lines of every other item stay short
       ...(oneLine(r.held_by, MAX_HOLDER) ? [`with ${oneLine(r.held_by, MAX_HOLDER)} since ${fmtDate(r.held_since ?? r.updated_at)}`] : []),
-      ...(Number.isInteger(r.count) && r.count >= 0 ? [`count ${r.count}`] : []),
+      // a bare "count 0" was read as "you have it": the answer to "do we have milk?" was yes
+      ...(Number.isInteger(r.count) && r.count >= 0 ? [r.count === 0 ? 'count 0 (none left)' : `count ${r.count}`] : []),
+      ...(isShoppingList(r.place) ? ['not at home yet, still to buy'] : []),
       ...(oneLine(r.description, MAX_ABOUT) ? [`about: ${oneLine(r.description, MAX_ABOUT)}`] : []),
     ].join(' | '),
   );
@@ -370,7 +373,6 @@ function prepare(input) {
   // One photo, number 1, nothing missing: sent as it always was (no label). Anything else gets a label per photo.
   const labelled = !(images.length === 1 && images[0].n === 1 && unreadable.length === 0);
 
-  const cat = catalogSection(input.catalog);
   const places = (Array.isArray(input.places) ? input.places : [])
     .filter((p) => typeof p === 'string' && p.trim())
     .map((p) => oneLine(p, 100));
@@ -390,6 +392,9 @@ function prepare(input) {
     .trim()
     .slice(0, MAX_TEXT_IN);
 
+  const catalog = withoutMissingFood(input.catalog, images, text);
+  const cat = catalogSection(catalog);
+  const photoOfFood = images.length > 0 && namesFoodPlace(text);
   const userText = [
     `TODAY: ${new Date().toISOString().slice(0, 10)}`,
     `MEMBER: ${memberLine(input)}`,
@@ -399,6 +404,8 @@ function prepare(input) {
     `LAST ACTION: ${last}`,
     cat.text,
     photosLine(images, unreadable, labelled) + (images.length > 0 && !text ? NO_WORDS_NOTE : ''),
+    ...aboutMe(input, text),
+    ...(photoOfFood ? foodPhotoNote(catalog) : [...kitchenNote(input, text), ...ranOutNote(text)]),
     'MESSAGE:',
     `<message>\n${text || '(no text)'}\n</message>`,
   ].join('\n');
@@ -424,10 +431,124 @@ function memberLine(input) {
   return name && POSSESSIVE.test(String(input.text ?? '')) ? `${label}. A place that is "my ..." is written "${name}'s ..."` : label;
 }
 
+const VOICE_WORDS =
+  /(?<!\p{L})(?:voice|audios?|speak|talk|hear|listen|sprach\p{L}*|sprech\p{L}*|h\u00f6r\p{L}*|voz|habl\p{L}*|escuch\p{L}*|o\u00edr|oyes|vocal|vocaux|parler|entend\p{L}*|\u00e9cout\p{L}*)(?!\p{L})|\u0635\u0648\u062a|\u0628\u062a\u0633\u0645\u0639/iu;
+const PHOTO_WORDS = /(?<!\p{L})(?:photos?|pictures?|pics?|fotos?|bild(?:er)?|im\u00e1gen(?:es)?|images?)(?!\p{L})|\u0635\u0648\u0631/iu;
+
+/**
+ * What the bot can take in this conversation, said only when the message has a word about it. A recording reaches the
+ * model as text, so on its own it answered "I can't listen to voice messages". In the web try-out there is only typing.
+ */
+function aboutMe(input, text) {
+  const voice = input.voiceOn === true && VOICE_WORDS.test(text);
+  if (input.channel === 'web') {
+    if (!voice && !PHOTO_WORDS.test(text)) return [];
+    const works = input.voiceOn === true ? 'photos (up to 6 at once) and voice messages (up to 60 seconds) work' : 'photos (up to 6 at once) work';
+    return [`ABOUT YOU, for when they ask what they can send: this is the web try-out, it takes typed messages only. In iMessage ${works}`];
+  }
+  return voice ? ['ABOUT YOU, for when they ask what they can send: you understand voice messages (up to 60 seconds) just like typed ones'] : [];
+}
+
+// Cooking and shopping, in the languages the app greets in. Not the words for the room or the fridge: those are places.
+const KITCHEN_WORDS = new RegExp(
+  [
+    String.raw`(?<!\p{L})(?:cook(?:s|ed|ing)?|recipes?|meals?|dinner|lunch|breakfast|supper|eat|ingredients?|grocer\p{L}*|shop|shopping|supermarket|buy|buying|bought|(?:missing|need) for|how (?:do|can|to)(?: i| we| you)? make)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:koch(?:en|e|t|st)?|gekocht|rezepte?|abendessen|mittagessen|fr\u00fchst\u00fcck\p{L}*|essen|zutat(?:en)?|einkauf\p{L}*|einzukaufen|kaufen?|gekauft|supermarkt|wie (?:mache?|macht) (?:ich|man|wir))(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:cocin(?:ar|o|amos)|recetas?|cena|cenar|almuerzo|almorzar|desayun\p{L}*|comer|comida|ingredientes?|compr(?:ar|as?|o|amos|\u00e9|ado)|supermercado|s\u00faper|c\u00f3mo (?:hago|se hacen?|hacemos))(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:cuisiner|recettes?|d\u00eener|d\u00e9jeuner|manger|repas|ingr\u00e9dients?|achet\p{L}*|courses|supermarch\u00e9|comment (?:faire|pr\u00e9parer|on fait))(?!\p{L})`,
+    String.raw`(?<!\p{L})[\u0623\u0627\u0646\u062a\u0628]{0,2}\u0637\u0628\u062e(?!\p{L})|\u0648\u0635\u0641\u0629|\u0646\u0627\u0642\u0635|\u0634\u062a\u0631\u064a|\u062a\u0633\u0648\u0642`,
+  ].join('|'),
+  'iu',
+);
+
+const MAX_NOTED = 30;
+const MAX_FOOD_NAMES = 120;
+
+/**
+ * Food at home and the shopping list, said only when the message has a word about cooking or shopping. On its own the
+ * model cooked with eggs that were used up, refused recipes, and saved "put sugar on the shopping list" in the pantry.
+ * What is used up and what is on the list is worked out here: left to the model, it said "nothing is used up" and then
+ * named two things that were.
+ */
+function kitchenNote(input, text) {
+  if (!KITCHEN_WORDS.test(text)) return [];
+  const fill =
+    input.channel === 'web'
+      ? 'ask them to type what is in the fridge and the pantry'
+      : 'ask for a photo of the open fridge and one of the pantry, each with its name as the text';
+  const rows = (Array.isArray(input.catalog) ? input.catalog : []).filter((r) => isObj(r) && r.id);
+  const listed = rows.filter((r) => isShoppingList(r.place));
+  const usedUp = rows.filter((r) => r.count === 0 && !listed.includes(r));
+  const names = (list) => list.slice(0, MAX_NOTED).map((r) => oneLine(r.name, 60)).join(', ') || 'nothing';
+  const toBuy = names([...listed, ...usedUp]);
+  // named here so that a dish is not made of things that only sound right ("a simple pasta" in a home without pasta)
+  const atHome = rows.filter((r) => r.count !== 0 && namesFoodPlace(r.place) && !listed.includes(r));
+  const larder = [...new Set(atHome.map((r) => oneLine(r.name, 60)))].slice(0, MAX_FOOD_NAMES).join(', ');
+  return [
+    'COOKING AND SHOPPING, only for a MESSAGE about that:',
+    `- Not at home now: ${toBuy}. Food at home is the other food in the CATALOG${larder ? `, above all: ${larder}` : ''}.`,
+    `- What can we cook: name 2 or 3 simple dishes, each as its name and then, in brackets, what goes in, copied from the food at home (salt, oil and water are always there). A dish whose main ingredient is not in that list is not one they can cook.${toBuy === 'nothing' ? '' : ` They cannot make anything that contains ${toBuy}: leave such dishes out.`} Do not mention pots or cookbooks.`,
+    '- What is missing for a dish: what is at home, what is used up, and what is not saved.',
+    `- A recipe, or how to cook something: give a simple one in at most 5 short steps, under 500 characters, with food at home where that works. Never refuse it.${toBuy === 'nothing' ? '' : ` If it uses ${toBuy}, the reply starts by saying that this has to be bought first.`}`,
+    toBuy === 'nothing'
+      ? '- What to buy: nothing is noted as used up or on the shopping list. Say so, and that they can tell you when something runs out.'
+      : `- What to buy: exactly these: ${toBuy}. Name them all and nothing else.`,
+    '- Put something on the shopping list: add_items at the place "shopping list" (in the language of MESSAGE, or the KNOWN PLACE that means it), never at another place.',
+    ...(usedUp.length ? [`- Bought ${names(usedUp)}: one set_count to the number bought, 1 when they say none. It is already saved where it belongs, so no move_item.`] : []),
+    ...(listed.length ? [`- Bought ${names(listed)}: one move_item from the shopping list to where they say it is, else to where that kind of food is kept.`] : []),
+    `- No food saved at all: say so, and ${fill}.`,
+  ];
+}
+
+const RAN_OUT_WORDS = new RegExp(
+  [
+    String.raw`(?<!\p{L})(?:out of|(?:ran|run|running|all) out|used up|gone|finished|empty|no more)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:leer|aufgebraucht|ausgegangen|keine?n? (?:\p{L}+ )?mehr)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:se (?:nos )?(?:acab|termin)\p{L}*|agotad\p{L}*|no queda\p{L}*)(?!\p{L})|(?<!\p{L})(?:plus de|fini\p{L}*|termin\u00e9\p{L}*|vide)(?!\p{L})`,
+    String.raw`(?<!\p{L})\u062e\u0644\u0635`,
+  ].join('|'),
+  'iu',
+);
+
+/** "The milk is gone" was a delete in 3 of 10 runs ("Die Milch ist leer" in 6 of 10), and then nobody buys new milk. */
+function ranOutNote(text) {
+  if (!RAN_OUT_WORDS.test(text)) return [];
+  return [
+    'RAN OUT, only when MESSAGE says that food or a household supply is used up, empty or finished: set_count 0 for it, never delete_item or trace_item. ' +
+      'When it is not in the CATALOG: add_items for it at the place "shopping list" (in the language of MESSAGE, or the KNOWN PLACE that means it), and say that it is on the list.',
+  ];
+}
+
+/**
+ * A photo sent with "fridge": the model asked which shelf or which part instead of saving (3 of 5 real photos). And a
+ * second photo of the same fridge saved "Heinz ketchup" next to "ketchup": so plain names, and the ones already there.
+ */
+function foodPhotoNote(catalog) {
+  const food = (Array.isArray(catalog) ? catalog : []).filter((r) => isObj(r) && namesFoodPlace(r.place) && r.count !== 0);
+  const known = [...new Set(food.map((r) => oneLine(r.name, 60)))].slice(0, MAX_FOOD_NAMES).join(', ');
+  return [
+    'PLACE OF THE FOOD: the fridge, freezer or pantry named in MESSAGE is the whole place. Save with add_items at once, every food you recognise as its own item. Never need_place, and never ask which shelf, door, part or room.',
+    'FOOD NAMES, only for food in the photo: the plain kind of food ("ketchup", "hot sauce", "milk"), each kind once, the brand only in description.' +
+      (known ? ` Already saved as food: ${known}. Whatever you see that is one of these gets exactly that name, also when it is another brand or size.` : ''),
+  ];
+}
+
+/**
+ * What a photo of the fridge must not be read with: food that is used up and the shopping list. Told "ketchup: none left",
+ * the model saw the new ketchup and still answered "none left" (13 of 15); asked to look for it, it also "saw" salmon
+ * that is not in the photo (9 of 15). So it names what it sees, and addItems() works out what is back or bought.
+ */
+function withoutMissingFood(catalog, images, text) {
+  if (images.length === 0 || !Array.isArray(catalog) || (text && !namesFoodPlace(text))) return catalog;
+  return catalog.filter((r) => !isObj(r) || !(isShoppingList(r.place) || (r.count === 0 && namesFoodPlace(r.place))));
+}
+
 // Said next to the photo and not only in the prompt: without words the model took a name printed on a product, or a place
 // from the catalog, for the place.
 const NO_WORDS_NOTE =
-  '. The member wrote nothing, so no place was given. Only a label on a storage box that you can read in the photo ("Box 7") names one: ' +
+  '. The member wrote nothing, so no place was given. Only two things in a photo name one. ' +
+  'The inside of a fridge or freezer: add_items at the KNOWN PLACE for it, else at "fridge" or "freezer" (in DEFAULT LANGUAGE), every food as its own item, and ask nothing. ' +
+  'Food on an ordinary shelf or in a cupboard is not a fridge. A label on a storage box that you can read ("Box 7"): ' +
   'when a KNOWN PLACE ends with that box, use that KNOWN PLACE exactly and ask nothing, else the box name. ' +
   'Products with their own name printed on them are things, not boxes. No label on a storage box: need_place with box null for what you see, and ask where it is';
 
@@ -935,9 +1056,10 @@ function otherLanguage({ lang, reply }, { text }) {
 }
 
 /**
- * Two slips that need no second try, because the app knows better than the model:
+ * Three slips that need no second try, because the app knows better than the model:
  *  - the answer to "where is this?" saves the things of a photo without pointing at the photo: it would be lost;
- *  - a thing is moved to a place and saved there as a new one in the same answer: it is one thing.
+ *  - a thing is moved to a place and saved there as a new one in the same answer: it is one thing;
+ *  - a photo of box 7 is saved at "garage, Box 7", and "Box 7 is in the garage" is noted again, on some other thing.
  */
 function settle(decision, { pending, images, rows }) {
   const same = (a, b) => normPlace(a) === normPlace(b);
@@ -947,7 +1069,9 @@ function settle(decision, { pending, images, rows }) {
   // A photo the app could keep but not show to the model: the words that came with it say what it shows.
   const unseen = waiting && payload.photo_unreadable === true && asked.length === 0 && decision.actions.filter((a) => a.type === 'add_items').length === 1;
   const moved = decision.actions.filter((a) => a.type === 'move_item').map((a) => ({ name: rows?.get(a.item_id)?.name, place: a.new_place }));
+  const boxes = images.length === 0 ? [] : decision.actions.filter((a) => a.type === 'add_items').map((a) => normPlace(String(a.place).split(/[,\u060C]/).pop()));
   const actions = decision.actions.flatMap((a) => {
+    if (a.type === 'add_note' && boxes.some((box) => normPlace(a.note).startsWith(`${box} `))) return [];
     if (a.type !== 'add_items') return [a];
     const items = a.items.filter((it) => !moved.some((m) => same(m.name, it.name) && same(m.place, a.place)));
     if (items.length === 0) return [];
@@ -961,6 +1085,39 @@ function settle(decision, { pending, images, rows }) {
   return { ...decision, actions };
 }
 
+// "What can we cook?" in the five languages: the question for ideas, not for the recipe of a dish they name.
+const COOK_IDEAS = new RegExp(
+  [
+    String.raw`what (?:can|could|should|shall|do) (?:i|we) (?:cook|make|eat)|cook with|for (?:dinner|lunch|breakfast|supper)`,
+    String.raw`was (?:k\u00f6nnen|kann|k\u00f6nnte|soll(?:en)?) (?:ich|wir|man)\b.*(?:kochen|essen|machen)`,
+    String.raw`qu\u00e9 (?:puedo|podemos|podr\u00eda|hago|cocino) ?(?:cocinar|comer|hacer|de (?:cena|comer))?|(?:cuisiner|manger|pr\u00e9parer) avec|(?:je|on) (?:peux|peut|pourrais) (?:cuisiner|manger)`,
+    String.raw`(?:\u0634\u0648|\u0645\u0627\u0630\u0627|\u0627\u064a\u0634|\u0625\u064a\u0634) .*\u0637\u0628\u062e`,
+  ].join('|'),
+  'iu',
+);
+// The staples the model puts into a dish although nobody saved them, each with its words in en, de, es, fr (and ar).
+const STAPLES = [
+  ['pasta', 'pasta|spaghetti|noodles?|penne|macaroni|lasagn\\p{L}*|nudel\\p{L}*|espaguetis?|fideos|macarrones|p\u00e2tes|\u0628\u0627\u0633\u062a\u0627|\u0645\u0639\u0643\u0631\u0648\u0646\u0629|\u0633\u0628\u0627\u063a\u064a\u062a\u064a'],
+  ['rice', 'rice|risotto|reis|arroz|riz|\u0631\u0632|\u0623\u0631\u0632'],
+  ['cheese', 'chees\\p{L}*|cheddar|mozzarella|parmesan|feta|\\p{L}*k\u00e4se|quesos?|quesadillas?|fromages?|\u062c\u0628\u0646\\p{L}*'],
+  ['chicken', 'chicken|huhn|h\u00e4hnchen\\p{L}*|pollo|poulet|\u062f\u062c\u0627\u062c'],
+  ['beef', 'beef|steak|rindfleisch|hackfleisch|carne|boeuf|b\u0153uf|\u0644\u062d\u0645\u0629?'],
+  ['bacon', 'bacon|ham|speck|schinken|jam\u00f3n|jambon|lardons'],
+  ['potatoes', 'potato(?:es)?|kartoffel\\p{L}*|patatas?|papas|pommes? de terre|\u0628\u0637\u0627\u0637\u0627'],
+  ['butter', 'butter|mantequilla|beurre|\u0632\u0628\u062f\u0629'],
+  ['eggs', 'eggs?|omelett?es?|frittata|eier|ei|r\u00fchrei|huevos?|oeufs?|\u0153ufs?|\u0628\u064a\u0636'],
+].map(([name, words]) => [name, new RegExp(`(?<!\\p{L})(?:${words})(?!\\p{L})`, 'iu')]);
+
+/** Ideas for a dish that name a staple nobody saved, or one that is used up ("a simple pasta" in a home without pasta). */
+function notInTheLarder(decision, { text, rows }) {
+  if (!COOK_IDEAS.test(text) || !rows || decision.actions.some((a) => a.type !== 'none')) return null;
+  const atHome = [...rows.values()].filter((r) => r.count !== 0 && !isShoppingList(r.place)).map((r) => `${r.name} ${r.description ?? ''} ${(Array.isArray(r.tags) ? r.tags : []).join(' ')}`).join(' ; ');
+  if (!atHome) return null;
+  const missing = STAPLES.filter(([, words]) => words.test(decision.reply) && !words.test(atHome)).map(([name]) => name);
+  if (missing.length === 0) return null;
+  return `the reply names ${missing.join(', ')}, which they do not have at home. Suggest only dishes made of food that is in the CATALOG, and leave ${missing.join(', ')} out completely, do not even write that it is missing`;
+}
+
 /** What a valid answer may have got wrong, as a note for one second try, or null. */
 const secondLook = (decision, prepared) =>
   unaskedMove(decision.actions, prepared) ??
@@ -968,6 +1125,7 @@ const secondLook = (decision, prepared) =>
   savedElsewhere(decision.actions, prepared) ??
   soundsAlike(decision.actions, prepared) ??
   unclearThing(decision.actions, prepared) ??
+  notInTheLarder(decision, prepared) ??
   otherLanguage(decision, prepared);
 
 function parseMessage(msg, prepared) {
@@ -1131,6 +1289,12 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
       output_config: { effort: effortSetting, format: OUTPUT_FORMAT },
     };
     if (thinkingParam) params.thinking = thinkingParam;
+    // Dish ideas have to be checked against what is at home, and without thinking one answer in four named food that
+    // is not there (30 of 30 right with it, in about 4 s). Every other message is answered as fast as before.
+    if (effortSetting === 'low' && thinkingSetting === 'off' && COOK_IDEAS.test(prepared.text)) {
+      params.thinking = { type: 'adaptive' };
+      params.output_config.effort = 'medium';
+    }
     return params;
   }
 

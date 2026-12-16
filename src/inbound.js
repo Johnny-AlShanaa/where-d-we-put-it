@@ -265,13 +265,17 @@ export function createInboundProcessor({
   return async function processInbound(event, receivedAt = now()) {
     const msg = parseInbound(event);
     if (!msg.chatId || !msg.sender) return;
+    if (msg.isGroup) {
+      // Group chats come later. What people say to each other there is not for the bot: not stored, not in the live
+      // feed, not counted, and the log line holds no sender and no length.
+      log('[group] message ignored');
+      return;
+    }
     const who = pseudonym(msg.sender);
     log(turnLine({ who, direction: 'in', text: msg.text, media: msg.media.length }));
     // The operator's "admin" (and the link it gets back) stays out of the public feed even from the demo phone.
     record({ who, direction: 'in', ...turnContent(msg), public: !isAdminCommand(msg.text) && isMirrorSender(msg.sender) });
     ping(msg.sender);
-
-    if (msg.isGroup) return; // group chats come later
 
     // A voice message starts turning into text now, during the quiet time below (src/voice.js).
     voice?.prefetch(msg);

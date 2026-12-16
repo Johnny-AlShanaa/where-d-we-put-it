@@ -343,7 +343,7 @@ test('the page works without a number or a tracker, and the tracker slug is sani
 test('the page: tester, live mirror, how it works, privacy line, three chips, labels, and nothing external', async (t) => {
   const server = await startServer(t, undefined, { LINQ_NUMBER: '+14155550100' });
   const html = await (await server.page()).text();
-  for (const need of ['Try it here', 'Live from iMessage', 'How it works', "Where are the Christmas lights?", 'The drill is now in the garage', '¿Dónde están los pasaportes?']) {
+  for (const need of ['Try it here', 'Live from iMessage', 'How it works', "Where are the Christmas lights?", 'I lent the drill to Sam', 'Box 7 is in the garage, it has a tent', '¿Dónde están los pasaportes?']) {
     assert.ok(html.includes(need), need);
   }
   assert.ok(html.includes("fetch('/api/brain'") && html.includes("fetch('/api/turns'"));
@@ -361,12 +361,37 @@ test('the page: tester, live mirror, how it works, privacy line, three chips, la
   assert.ok(html.length < 45_000, `the page stays small (${html.length} bytes)`);
 });
 
+test('a HEAD request is answered like GET, without a body', async (t) => {
+  const server = await startServer(t, undefined, { LINQ_NUMBER: '+14155550100' });
+  for (const path of ['/', '/api/health', '/labels', '/box', '/home', '/brand/favicon.svg']) {
+    const res = await fetch(server.base + path, { method: 'HEAD' });
+    assert.equal(res.status, 200, path);
+    assert.equal(await res.text(), '');
+  }
+  assert.equal((await fetch(`${server.base}/nothing-here`, { method: 'HEAD' })).status, 404);
+  assert.equal((await fetch(`${server.base}/webhook`, { method: 'HEAD' })).status, 404, 'only what GET answers');
+});
+
 test('the page script parses, and the no-dash and no-brand rules hold for the page', async () => {
   const src = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
   const script = /<script>([\s\S]*)<\/script>/.exec(src)[1];
   assert.doesNotThrow(() => new vm.Script(script));
   assert.ok(!new RegExp(['cl', 'aude'].join(''), 'i').test(src), 'the AI brand word is not on the page');
   assert.ok(!/[\u2013\u2014]/.test(src));
+});
+
+test('the address of the sample dashboard in an answer becomes a link, and nothing else in it does', async () => {
+  const src = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const fn = /const SAMPLE = [\s\S]*?\n  const bubble = [\s\S]*?\n  \};/.exec(src)[0];
+  const node = (tag) => ({ tag, kids: [], append(...k) { this.kids.push(...k); } });
+  const run = (cls, text) => {
+    const log = { appendChild(d) { this.last = d; } };
+    vm.runInNewContext(`${fn}\nbubble(cls, text);`, { document: { createElement: node }, log, cls, text, String });
+    return log.last.kids.map((k) => (typeof k === 'string' ? k : { [k.tag]: k.href })).filter((k) => k !== '');
+  };
+  assert.deepEqual(run('bot', 'Open it at /home?demo=1 and press <b>Download</b>.'), ['Open it at ', { a: '/home?demo=1' }, ' and press <b>Download</b>.']);
+  assert.deepEqual(run('bot', 'See https://example.com'), ['See https://example.com']);
+  assert.deepEqual(run('me', 'what is /home?demo=1'), ['what is /home?demo=1']);
 });
 
 // ---- the owner's dashboard API over HTTP (docs/DASHBOARD_API.md) ----
