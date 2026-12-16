@@ -11,6 +11,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 import { foodPlaceCaption, isShoppingList, knownFoodPlace, namesFoodPlace } from './core/food.js';
+import { parseLoanPlace } from './core/loan.js';
 import { cleanPersonName, MAX_NAME_CHARS } from './core/names.js';
 import { baseLang, detectLang, isCommonWord, SUPPORTED_LANGS } from './lang.js';
 
@@ -301,7 +302,7 @@ function catalogSection(catalog) {
     [
       r.id,
       oneLine(r.name, 100) || '-',
-      oneLine(r.place, 100) || '-',
+      oneLine(r.place, 100) || 'no home place yet', // lent out before its place was known (src/core/loan.js)
       tagText(r.tags),
       oneLine(r.seasonal, 30) || '-',
       (oneLine(r.added_by_name, 40) || '-') + (r.mine === true ? ' (you)' : ''),
@@ -409,7 +410,7 @@ function prepare(input) {
     cat.text,
     photosLine(images, unreadable, labelled) + (images.length > 0 && !text ? NO_WORDS_NOTE : ''),
     ...aboutMe(input, text),
-    ...(photoOfFood ? foodPhotoNote(catalog, text, caption) : [...kitchenNote(input, text), ...ranOutNote(text)]),
+    ...(photoOfFood ? foodPhotoNote(catalog, text, caption) : [...kitchenNote(input, text), ...ranOutNote(text), ...loanNote(text)]),
     'MESSAGE:',
     `<message>\n${text || '(no text)'}\n</message>`,
   ].join('\n');
@@ -523,6 +524,50 @@ function ranOutNote(text) {
   return [
     'RAN OUT, only when MESSAGE says that food or a household supply is used up, empty or finished: set_count 0 for it, never delete_item or trace_item. ' +
       'When it is not in the CATALOG: add_items for it at the place "shopping list" (in the language of MESSAGE, or the KNOWN PLACE that means it), and say that it is on the list.',
+  ];
+}
+
+// A thing that is lent, handed over or with somebody, in the languages the app greets in. Wide on purpose: the note says
+// when it applies, and a message about something else only costs the note.
+const LOAN_WORDS = new RegExp(
+  [
+    String.raw`(?<!\p{L})(?:lent|lend(?:s|ing)?|loan(?:ed|ing)?|borrow(?:ed|s|ing)?|gave|give|given|giving|hand(?:ed|s)?|took|taken|(?:has|have|had) (?:the|my|our)|(?:is|are|was|were) with)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:leih\p{L}*|geliehen|ausgeliehen|verliehen|verlieh\p{L}*|borg\p{L}*|geborgt|gegeben|gab|gebe|mitgenommen|nahm|genommen|(?:hat|haben|hatte) (?:die|der|den|das|dem|unsere?n?|meine?n?)|(?:ist|sind|war|waren) bei)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:prest\p{L}*|llev\p{L}*|(?:di|dio|dimos|dieron) (?:el|la|los|las|mi|mis)|(?:tiene|tienen|tengo|tenía) (?:el|la|los|las|mi|mis|nuestr\p{L}*)|(?:está|están) (?:con|en casa de))(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:prêt\p{L}*|emprunt\p{L}*|donn[ée]s?|emmen\p{L}*|(?:a|ont|ai|avons) (?:le|la|les|mon|ma|mes|notre|nos)|(?:est|sont) chez)(?!\p{L})`,
+    String.raw`(?<!\p{L})و?(?:[أاإ]عا?ر\p{L}*|استعا?ر\p{L}*|سلّ?ف\p{L}*|[أا]عط\p{L}*|[أا]خذ\p{L}*|(?:عند|مع)\p{L}{0,2})(?!\p{L})`,
+  ].join('|'),
+  'iu',
+);
+// Taken FROM somebody ("I borrowed a ladder from Tom", "Tom lent me the ladder"): it is at home now, no lend of ours.
+const BORROWED_FROM = new RegExp(
+  [
+    String.raw`(?<!\p{L})(?:i|we)(?:'ve| have)? borrow\p{L}*|borrow\p{L}* \p{L}+['’]s|(?:lent|loaned|gave|handed) (?:me|us)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:mir|uns)(?: \p{L}+){0,6} (?:ausgeliehen|geliehen|geborgt)|(?:von|bei) \p{Lu}\p{L}*(?: \p{L}+){0,3} (?:ausgeliehen|geliehen|geborgt)`,
+    String.raw`(?<!\p{L})(?:pedí|pedimos|tomé|tomamos) prestad\p{L}*|(?:me|nos) (?:prestó|prestaron)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:j'ai|nous avons|on a) emprunt\p{L}*|(?:m'a|nous a|m'ont|nous ont) (?:prêt|donn)\p{L}*`,
+    String.raw`استعرت|استعرنا|أعارني|أعارنا`,
+  ].join('|'),
+  'iu',
+);
+
+/**
+ * "I lent my drill to Sam" when no drill is saved: the model refused ("I don't have a drill saved yet, so I can't note that
+ * Sam has it"). Said only when the message has a word about lending, taking or being with somebody. The place it asks for
+ * is turned into a holder in code (src/core/loan.js, cleanAction): the place column never holds a person.
+ */
+function loanNote(text) {
+  if (!LOAN_WORDS.test(text) || BORROWED_FROM.test(text)) return [];
+  return [
+    'LENT OR WITH A PERSON, when MESSAGE says that a thing is lent to, given to, taken by or with a PERSON, or that the member has it or took it. ' +
+      'First look in the CATALOG, in any language: a saved thing is a set_holder as always, never an add_items, also when MESSAGE uses another word or a shorter name for it ("the drill" or "la perceuse" is the saved "Cordless drill"). ' +
+      'A thing that is NOT in the CATALOG: never refuse and never ask first, save it at once with add_items, one for each person, at the place written exactly "held by: <the person who has it now>", ' +
+      'in the words of MESSAGE, whatever its language. The giver is not that person: "I lent my drill to Sam" and "Sam took my drill" are both add_items at "held by: Sam". ' +
+      '"held by: me" when the member has it themself ("I took the tent on a trip", "I have the drill"). ' +
+      'When MESSAGE also says where the thing belongs at home, that follows after a comma: "I lent the drill from the basement to Sam" is "held by: Sam, basement". ' +
+      'The reply says who has what in one short sentence. Without a home place after the comma it adds one short question where the thing belongs at home. With a home place after the comma the reply is only that sentence: no question and no question mark, not even to confirm the place. ' +
+      'Only a person has things: "with the laptop" is an ordinary place, saved as usual. ' +
+      'Not a lend: given away for good or sold (delete_item when it is in the CATALOG, else none), and taken from somebody else (it is at home: save it as usual).',
   ];
 }
 
@@ -723,7 +768,10 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
         const photo = cleanPhotoNumber(a.photo, `${where}.photo`);
         return { type: 'need_place', ...(photo ? { photo } : {}), items: cleanItems(a.items, where) };
       }
-      let place = reqPlace(a.place, `${where}.place`, 120);
+      // "held by: Sam" is no place but a holder (src/core/loan.js): the thing is saved with no home place yet, or with the one after the comma
+      const loan = typeof a.place === 'string' ? parseLoanPlace(a.place) : null;
+      if (loan && !loan.byMe && !loan.holder) throw invalid(`${where}.place "held by:" names no person. Write the person MESSAGE says has it, or "held by: me" when the member has it`);
+      let place = loan && !loan.place ? '' : reqPlace(loan ? loan.place : a.place, `${where}.place`, 120);
       if (typeof a.use_photo !== 'boolean') throw invalid(`${where}.use_photo must be a boolean`);
       // "The Christmas box is in the garage" sometimes comes back as "garage, Christmas box" with nothing in it: the box
       // the member named is the item. Any other empty list is an error.
@@ -737,7 +785,8 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
       // photo only counts together with use_photo true; the key is left out when it is null (old decisions have none)
       const photo = a.use_photo ? cleanPhotoNumber(a.photo, `${where}.photo`) : null;
       if (boxInItself(items, place, hasText, where)) return { type: 'need_place', ...(photo ? { photo } : {}), items };
-      return { type: 'add_items', place, use_photo: a.use_photo, ...(photo ? { photo } : {}), items };
+      const held = loan ? { held: { holder: loan.holder?.slice(0, MAX_HOLDER) ?? null, by_me: loan.byMe } } : {};
+      return { type: 'add_items', place, use_photo: a.use_photo, ...(photo ? { photo } : {}), ...held, items };
     }
     case 'need_place': {
       const photo = cleanPhotoNumber(a.photo, `${where}.photo`);
@@ -997,9 +1046,10 @@ function savedElsewhere(actions, { rows, said, images, hasText }) {
       for (const row of rows.values()) {
         if (normPlace(row.place) === normPlace(a.place) || actions.some((x) => x.item_id === row.id)) continue;
         const other = content(row.name);
-        const same = within(name, other) && within(other, name);
+        const same = within(name, other) && (a.held || within(other, name)); // lent: "the drill" is the saved "Cordless drill"
         const translated = !name.some((w) => other.some((o) => sameWord(o, w))) && within(other, tags);
         if (same || translated) {
+          if (a.held) return `"${oneLine(item.name, 40)}" looks like "${oneLine(row.name, 40)}" (id ${row.id}), which is saved already. When MESSAGE means that one, use set_holder for it (the place stays) and leave it out of add_items. Keep it in add_items only when it is clearly another one`;
           return `"${oneLine(item.name, 40)}" looks like "${oneLine(row.name, 40)}" (id ${row.id}), saved at "${oneLine(row.place, 60)}". When MESSAGE means that one, it is at the new place now: move_item for it, and leave it out of add_items. Keep it in add_items only when it is clearly another one`;
         }
       }

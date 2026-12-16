@@ -47,6 +47,7 @@ import {
   countItems,
   deleteItem,
   forgetAll,
+  getItem,
   getPending,
   insertPhoto,
   itemTrail,
@@ -802,6 +803,22 @@ export const COPY = {
     de: (who, date) => `${who} hat es seit ${date}.`,
     es: (who, date) => `${who} lo tiene desde el ${date}.`,
     fr: (who, date) => `${who} l'a depuis le ${date}.`,
+  },
+  trailNoPlace: {
+    // a thing lent out before its place was known: nothing to say about where it belongs
+    en: (name) => `I don't have a place saved for ${name} yet.`,
+    ar: (name) => `ما عندي مكان محفوظ لـ ${name} بعد.`,
+    de: (name) => `Für ${name} habe ich noch keinen Platz gespeichert.`,
+    es: (name) => `Todavía no tengo un lugar guardado para ${name}.`,
+    fr: (name) => `Je n'ai pas encore de place enregistrée pour ${name}.`,
+  },
+  whereHome: {
+    // asked in code when a thing was saved as lent (or came back) and the reply did not ask where it belongs
+    en: (names) => `Where is ${names} usually kept at home?`,
+    ar: (names) => `وين مكان ${names} المعتاد بالبيت؟`,
+    de: (names) => `Wo hast du ${names} zu Hause normalerweise?`,
+    es: (names) => `¿Dónde suele guardarse ${names} en casa?`,
+    fr: (names) => `Où range-t-on d'habitude ${names} à la maison ?`,
   },
   trailPut: {
     en: (who, date) => `${who} put it there on ${date}.`,
@@ -1595,7 +1612,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   let lentNow = 0;
   if (remindable) {
     try {
-      lentNow = scheduleLoans(db, { homeId: home.id, member, actions: decision?.actions, now });
+      lentNow = scheduleLoans(db, { homeId: home.id, member, actions: decision?.actions, itemIds: outcome.lent, now });
     } catch (err) {
       console.error('[agent] could not set a reminder:', err?.code || err?.name || 'Error');
     }
@@ -1618,6 +1635,11 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   let value = typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '';
   if (!value) value = call(COPY.done, lang);
+  // Lent out (or back) with no place at home known: the one question is where it belongs, unless the reply asks already.
+  if (outcome.unplaced.length > 0 && !asksSomething(value)) {
+    const said = baseLang(decision?.lang);
+    value += ` ${call(COPY.whereHome, SUPPORTED_LANGS.includes(said) ? said : lang, [...new Set(outcome.unplaced)].slice(0, 3).join(', '))}`;
+  }
   if (lentNow > 0) {
     const said = baseLang(decision?.lang);
     value += `\n\n${remindText('set', SUPPORTED_LANGS.includes(said) ? said : lang, lentNow, FIRST_AFTER_MS)}`;
@@ -1648,7 +1670,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // A photo of this message was saved with items: the bot puts a heart on it (src/native.js).
   if (outcome.saved && stored.size > 0) answer.savedPhoto = true;
   // After a save, with no question left open, a member without a name is asked for it (once): see withNameAsk.
-  if (outcome.saved && !group && !getPending(db, pkey, now)) {
+  if (outcome.saved && !group && !getPending(db, pkey, now) && outcome.unplaced.length === 0) {
     const brainLang = baseLang(decision?.lang);
     answer.wantsName = brainLang ?? lang;
   }
@@ -1919,7 +1941,7 @@ function traceReply(db, { home, member, ids, text, lang, now, brainLang }) {
     const trail = itemTrail(db, home.id, id);
     if (!trail) return [];
     const { item, last } = trail;
-    const lines = [call(COPY.trailPlace, useLang, item.name, item.place)];
+    const lines = [item.place ? call(COPY.trailPlace, useLang, item.name, item.place) : item.held_by ? '' : call(COPY.trailNoPlace, useLang, item.name)].filter(Boolean);
     if (item.held_by) lines.push(call(COPY.trailHeld, useLang, item.held_by, shortDate(item.held_since ?? item.updated_at, useLang, now)));
     if (last) {
       const when = shortDate(last.at, useLang, now);
@@ -1996,7 +2018,8 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
   if (actions.length > MAX_ACTIONS) throw new Error(`a decision holds at most ${MAX_ACTIONS} actions, got ${actions.length}`);
   const undo = undoGroup();
   const ctx = { db, home: home.id, member: member.id, undo, now };
-  const out = { applied: 0, failure: null, askForget: false, eraseDenied: false, deleteDenied: false, saved: false, storedPhotos: new Set() };
+  const out = { applied: 0, failure: null, askForget: false, eraseDenied: false, deleteDenied: false, saved: false, storedPhotos: new Set(), lent: [], unplaced: [] };
+  const noPlace = new Set(); // things lent out before their place was known (or back with none): the reply asks where they belong
   let added = false;
   let askedPlace = false;
   const waiting = []; // the items of every need_place action: one question, one pending row
@@ -2004,17 +2027,24 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
   for (const action of actions) {
     switch (action?.type) {
       case 'add_items': {
+        // saved as lent: "with person: Sam" became a holder in the brain (src/core/loan.js); the member's own name when they have it
+        const holder = action.held ? (action.held.by_me ? memberName(db, member) : action.held.holder) : null;
         const result = addItems(db, {
           ...ctx,
           place: action.place,
           items: action.items,
           photoId: photoFor(action, photos),
+          holder,
         });
         if (result.items.length > 0) {
           out.applied++;
           added = true;
           out.saved = true;
-          for (const item of result.items) if (item.photo_id) out.storedPhotos.add(item.photo_id);
+          for (const item of result.items) {
+            if (item.photo_id) out.storedPhotos.add(item.photo_id);
+            if (holder) noPlace.add(item.id);
+            if (holder && !action.held.by_me) out.lent.push(item.id);
+          }
         } else {
           out.failure ??= 'tryAgain';
         }
@@ -2041,10 +2071,13 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
       case 'rename_item':
         step(out, renameItem(db, { ...ctx, itemId: action.item_id, newName: action.new_name }));
         break;
-      case 'set_holder':
+      case 'set_holder': {
         // by_me: the member's own name, the same one the catalog shows as "added by"; a null holder ends the mark
-        step(out, setHolder(db, { ...ctx, itemId: action.item_id, holder: action.by_me ? memberName(db, member) : action.holder }));
+        const result = setHolder(db, { ...ctx, itemId: action.item_id, holder: action.by_me ? memberName(db, member) : action.holder });
+        step(out, result);
+        if (result) noPlace.add(result.id);
         break;
+      }
       case 'set_count':
         step(out, setCount(db, { ...ctx, itemId: action.item_id, count: action.count }));
         break;
@@ -2093,6 +2126,8 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
     if (pending?.kind === 'need_place') clearPending(db, pendingKey);
   }
   commitUndo(db, { home: home.id, member: member.id, group: undo, now });
+  // what still has no place at home after all of it (a later move_item of the same decision gives one)
+  out.unplaced = [...noPlace].map((id) => getItem(db, home.id, id)).filter((item) => item && !item.place).map((item) => item.name);
   return out;
 }
 

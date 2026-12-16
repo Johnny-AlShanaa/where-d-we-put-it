@@ -122,6 +122,8 @@ const OTHER_ARGS = {
   listCount: [4],
   trailPlace: ['Cordless drill', 'garage, top shelf'],
   trailHeld: ['Maria', '3 Dec'],
+  trailNoPlace: ['Cordless drill'],
+  whereHome: ['Cordless drill'],
   trailPut: ['Omar', '12 Nov'],
   trailMoved: ['Omar', '12 Nov', 'basement'],
   trailPutYou: ['12 Nov'],

@@ -72,16 +72,18 @@ function clearLoan(db, row, { sentToo = false } = {}) {
  * A thing was lent in this message (`set_holder` with somebody else as the holder, dated `now`): the first reminder is set
  * for 14 days later, for the member who said it. Not for "I have it" (by_me), not when the holder is the member's own
  * name, not for a thing that already was lent before (its date is older than `now`: loans from before this feature
- * and "Sam has it" said twice get nothing), and not for a member who switched reminders off.
+ * and "Sam has it" said twice get nothing), and not for a member who switched reminders off. `itemIds`: things that were saved
+ * as lent in this message (an add_items with a holder, src/core/loan.js), which have no set_holder of their own.
  * @returns {number} how many reminders were set
  */
-export function scheduleLoans(db, { homeId, member, actions, now }) {
+export function scheduleLoans(db, { homeId, member, actions, itemIds = [], now }) {
   if (remindersOff(db, member.id)) return 0;
   const me = norm(memberName(db, member));
   const ids = new Set(
     (Array.isArray(actions) ? actions : [])
       .filter((a) => a?.type === 'set_holder' && !a.by_me && typeof a.holder === 'string' && a.holder.trim())
-      .map((a) => a.item_id),
+      .map((a) => a.item_id)
+      .concat(itemIds),
   );
   let set = 0;
   for (const id of ids) {

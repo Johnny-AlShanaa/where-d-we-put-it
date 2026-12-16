@@ -147,6 +147,34 @@ const TRACK_HOME = [
   item('t8', 'Ladder', 'garage, left side', ['ladder'], null, 'Omar', 3, { held_by: 'Maria', held_days: 3 }),
 ];
 
+// Things that are lent out before they are saved ("I lent my drill to Sam" with no drill saved). A home without a drill, a tent or
+// a ladder, with a laptop and a toaster saved; LOAN_UNPLACED is the same home right after the lend: the drill is with Sam and has
+// no home place yet (an empty place, as catalog() gives it).
+const LOAN_HOME = [
+  item('l1', 'Christmas lights', 'garage, top shelf', ['christmas', 'lights'], 'christmas', 'Sara', 20),
+  item('l2', 'Passports', 'desk, top drawer', ['passports', 'documents', 'travel'], null, 'Sara', 60),
+  item('l3', 'Old toaster', 'kitchen, high cupboard', ['toaster', 'appliance'], null, 'Sara', 5),
+  item('l4', 'Laptop', 'office, desk', ['laptop', 'computer'], null, 'Omar', 30),
+  item('l5', 'Winter tires', 'garage, left side', ['tires', 'winter', 'car'], 'winter', 'Omar', 40),
+];
+const LOAN_UNPLACED = [item('u1', 'drill', '', ['drill', 'tool'], null, 'Sara', 0, { held_by: 'Sam', held_days: 0 }), ...LOAN_HOME];
+const LENT_BACK = { summary: 'Saved drill, with Sam' };
+/** Every add_items with somebody holding the thing: { holder, name, place } (holder 'me' for the member). */
+const lentOf = (d) => d.actions.filter((a) => a.type === 'add_items' && a.held).map((a) => ({ holder: a.held.by_me ? 'me' : a.held.holder, names: a.items.map((i) => i.name), place: a.place }));
+/** The decision lends exactly these things (each: holder regexp or 'me', name regexp, place as in placeMatches, default none) and does nothing else. */
+const lends = (...wanted) => (d) => {
+  const got = lentOf(d);
+  const problems = got.length === wanted.length ? [] : [`${got.length} things lent, expected ${wanted.length}`];
+  for (const w of wanted) {
+    const hit = got.find((g) => (w.holder === 'me' ? g.holder === 'me' : w.holder.test(g.holder ?? '')) && g.names.some((n) => w.name.test(n)));
+    if (!hit) problems.push(`nothing lent like ${w.name} with ${w.holder}`);
+    else if (!placeMatches(w.place ?? '', hit.place)) problems.push(`${w.name} has the home place "${hit.place}"`);
+  }
+  return problems;
+};
+/** Nobody is made the holder of a new thing, and no set_holder: the member said something that is no lend. */
+const noLend = (d) => [...(lentOf(d).length ? ['a thing was saved as lent'] : []), ...(d.actions.some((a) => a.type === 'set_holder') ? ['set_holder'] : [])];
+
 const CHARGERS = [
   item('c1', 'Phone charger', 'hallway, drawer', ['charger', 'phone'], null, 'Sara', 9),
   item('c2', 'Laptop charger', 'living room, desk', ['charger', 'laptop'], null, 'Omar', 14),
@@ -609,6 +637,134 @@ const CASES = [
     expect: { only: ['set_count'], lang: 'en', counts: { t4: 0 } },
   },
 
+  // ---- a thing that is lent before it was saved ----
+  {
+    label: 'LOAN 1 I lent my drill to Sam, no drill saved: saved with Sam, no place, one question',
+    catalog: LOAN_HOME, text: 'I lent my drill to Sam',
+    expect: { only: ['add_items'], lang: 'en', reply: [/sam/i, /\?/], replyNot: [/can't|cannot|don't have a drill/i], custom: lends({ holder: /^sam$/i, name: /drill/i }) },
+  },
+  {
+    label: 'LOAN 2 I gave the tent to Maria and the big ladder to Tom: two things, two people',
+    catalog: LOAN_HOME, text: 'I gave the tent to Maria and the big ladder to Tom',
+    expect: { only: ['add_items'], lang: 'en', reply: [/maria/i, /tom/i], custom: lends({ holder: /^maria$/i, name: /tent/i }, { holder: /^tom$/i, name: /ladder/i }) },
+  },
+  {
+    label: 'LOAN 3 DE Ich habe Jonas die Bohrmaschine geliehen',
+    catalog: LOAN_HOME, text: 'Ich habe Jonas die Bohrmaschine geliehen',
+    expect: { only: ['add_items'], lang: 'de', reply: [/jonas/i], custom: lends({ holder: /^jonas$/i, name: /bohrmaschine/i }) },
+  },
+  {
+    label: 'LOAN 4 ES Le presté el taladro a Pedro',
+    catalog: LOAN_HOME, text: 'Le prest\u00e9 el taladro a Pedro',
+    expect: { only: ['add_items'], lang: 'es', reply: [/pedro/i], custom: lends({ holder: /^pedro$/i, name: /taladro/i }) },
+  },
+  {
+    label: "LOAN 5 FR J'ai prêté la perceuse à Marie",
+    catalog: LOAN_HOME, text: "J'ai pr\u00eat\u00e9 la perceuse \u00e0 Marie",
+    expect: { only: ['add_items'], lang: 'fr', reply: [/marie/i], custom: lends({ holder: /^marie$/i, name: /perceuse/i }) },
+  },
+  {
+    label: 'LOAN 6 AR أعرت المثقاب لسام',
+    catalog: LOAN_HOME, text: '\u0623\u0639\u0631\u062a \u0627\u0644\u0645\u062b\u0642\u0627\u0628 \u0644\u0633\u0627\u0645',
+    expect: { only: ['add_items'], lang: 'ar', custom: lends({ holder: /^(\u0633\u0627\u0645|sam)$/i, name: /drill|\u0645\u062b\u0642\u0627\u0628|\u062f\u0631\u0644|\u062d\u0641\u0627\u0631/i }) },
+  },
+  {
+    label: 'LOAN 7 the place is in the message: I lent the drill from the basement to Sam',
+    catalog: LOAN_HOME, text: 'I lent the drill from the basement to Sam',
+    expect: { only: ['add_items'], lang: 'en', replyNot: [/\?/], custom: lends({ holder: /^sam$/i, name: /drill/i, place: /^basement$/ }) },
+  },
+  {
+    label: 'LOAN 8 I lent my drill to my brother: the holder is free text',
+    catalog: LOAN_HOME, text: 'I lent my drill to my brother',
+    expect: { only: ['add_items'], lang: 'en', custom: lends({ holder: /brother/i, name: /drill/i }) },
+  },
+  {
+    label: 'LOAN 9 DE Die Bohrmaschine ist bei Jonas',
+    catalog: LOAN_HOME, text: 'Die Bohrmaschine ist bei Jonas',
+    expect: { only: ['add_items'], lang: 'de', custom: lends({ holder: /^jonas$/i, name: /bohrmaschine/i }) },
+  },
+  {
+    label: 'LOAN 10 I took the camping stove on a trip, nothing saved: the member has it',
+    catalog: LOAN_HOME, text: 'I took the camping stove on a trip',
+    expect: { only: ['add_items'], lang: 'en', custom: lends({ holder: 'me', name: /stove/i }) },
+  },
+  {
+    label: 'LOAN 11 I have the drill, nothing saved: the member has it',
+    catalog: LOAN_HOME, text: 'I have the drill',
+    expect: { only: ['add_items'], lang: 'en', custom: lends({ holder: 'me', name: /drill/i }) },
+  },
+  {
+    label: 'LOAN 12 I took the passports on a trip, passports saved: set_holder as always',
+    catalog: LOAN_HOME, text: 'I took the passports on a trip',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 'l2', byMe: true }] },
+  },
+  {
+    label: 'LOAN 13 I lent the laptop to Sam, laptop saved: set_holder, the place stays',
+    catalog: LOAN_HOME, text: 'I lent the laptop to Sam',
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 'l4', holder: /^sam$/i, byMe: false }] },
+  },
+  {
+    label: 'LOAN 14 NEGATIVE I borrowed a ladder from Tom: not a lend to Tom',
+    catalog: LOAN_HOME, text: 'I borrowed a ladder from Tom',
+    expect: { lang: 'en', forbid: ['set_holder', 'delete_item'], custom: (d) => [...noLend(d), ...d.actions.flatMap((a) => (a.type === 'add_items' && /tom/i.test(a.place) ? [`a place with Tom: ${a.place}`] : []))] },
+  },
+  {
+    label: 'LOAN 15 NEGATIVE I gave the old toaster away: gone for good, never a loan',
+    catalog: LOAN_HOME, text: 'I gave the old toaster away',
+    expect: { only: ['delete_item'], lang: 'en', deletes: ['l3'], custom: noLend },
+  },
+  {
+    label: 'LOAN 16 NEGATIVE we sold the tent, no tent saved: nothing is lent and nothing saved',
+    catalog: LOAN_HOME, text: 'we sold the tent',
+    expect: { only: ['none'], lang: 'en', custom: noLend },
+  },
+  {
+    label: 'LOAN 17 NEGATIVE the camera charger is with the laptop: a place, no holder',
+    catalog: LOAN_HOME, text: 'the camera charger is with the laptop',
+    expect: { only: ['add_items', 'none'], lang: 'en', custom: (d) => [...noLend(d), ...d.actions.filter((a) => a.type === 'add_items' && !/laptop|office, desk/i.test(a.place)).map((a) => `place "${a.place}" is not the laptop or its place`)] },
+  },
+  {
+    label: 'LOAN 18 NEGATIVE DE Ich habe mir die Leiter von Tom geliehen: borrowed from him',
+    catalog: LOAN_HOME, text: 'Ich habe mir die Leiter von Tom geliehen',
+    expect: { lang: 'de', forbid: ['set_holder', 'delete_item'], custom: (d) => [...noLend(d), ...d.actions.flatMap((a) => (a.type === 'add_items' && /tom/i.test(a.place) ? [`a place with Tom: ${a.place}`] : []))] },
+  },
+  {
+    label: 'LOAN 19 after the lend: "in the basement" gives the drill its place, no second drill, nobody gives it back',
+    catalog: LOAN_UNPLACED, text: 'in the basement', lastAction: LENT_BACK,
+    expect: {
+      only: ['move_item', 'add_items'], lang: 'en', forbid: ['set_holder'],
+      custom: (d) => d.actions.flatMap((a) => (a.type === 'move_item' ? (a.item_id === 'u1' && /basement/i.test(a.new_place) ? [] : [`move_item ${a.item_id} to "${a.new_place}"`]) : /basement/i.test(a.place) && a.items.length === 1 && /drill/i.test(a.items[0].name) ? [] : [`add_items at "${a.place}"`])),
+    },
+  },
+  {
+    label: 'LOAN 20 DE after the lend: "im Keller"',
+    catalog: LOAN_UNPLACED.map((c) => (c.id === 'u1' ? { ...c, name: 'Bohrmaschine' } : c)), text: 'im Keller', lastAction: { summary: 'Saved Bohrmaschine, with Sam' },
+    expect: {
+      only: ['move_item', 'add_items'], lang: 'de', forbid: ['set_holder'],
+      custom: (d) => d.actions.flatMap((a) => (a.type === 'move_item' ? (a.item_id === 'u1' && /keller/i.test(a.new_place) ? [] : [`move_item ${a.item_id} to "${a.new_place}"`]) : /keller/i.test(a.place) && a.items.length === 1 && /bohrmaschine/i.test(a.items[0].name) ? [] : [`add_items at "${a.place}"`])),
+    },
+  },
+  {
+    label: 'LOAN 21 where is the drill (Sam has it, no place): who and since when, never a marker word',
+    catalog: LOAN_UNPLACED, text: 'where is the drill?',
+    expect: { only: ['none'], lang: 'en', reply: [/sam/i], replyNot: [/with person/i] },
+  },
+  {
+    label: 'LOAN 22 the drill is back (no place known): the mark ends, nothing else is invented',
+    catalog: LOAN_UNPLACED, text: 'the drill is back', lastAction: LENT_BACK,
+    expect: { only: ['set_holder'], lang: 'en', holders: [{ id: 'u1', holder: null }] },
+  },
+  {
+    label: 'LOAN 23 who has our things: the lent drill is listed',
+    catalog: LOAN_UNPLACED, text: 'who has our things?',
+    expect: { only: ['none'], lang: 'en', reply: [/drill/i, /sam/i], replyNot: [/with person/i] },
+  },
+  {
+    label: 'LOAN 24 the drill is back, in the basement: the mark ends and it has a place',
+    catalog: LOAN_UNPLACED, text: 'the drill is back, I put it in the basement', lastAction: LENT_BACK,
+    expect: { only: ['set_holder', 'move_item'], lang: 'en', holders: [{ id: 'u1', holder: null }], holdersOptional: true, moves: { u1: /^basement$/ } },
+  },
+
   // The bare word "undo" is run in code now; these two check what the model does when it still gets one.
   {
     label: 'UNDO 1 the bare word, last action was a move',
@@ -999,9 +1155,10 @@ function describeAction(a) {
   switch (a.type) {
     case 'add_items':
     case 'need_place': {
+      const held = a.held ? `, lent to ${a.held.by_me ? 'ME' : JSON.stringify(a.held.holder)}` : '';
       const items = a.items.map((i) => i.name + (i.seasonal ? ` [${i.seasonal}]` : '') + (i.count !== undefined ? ` x${i.count}` : '')).join(', ');
       return a.type === 'add_items'
-        ? `add_items(place="${a.place}", photo=${a.photo ?? a.use_photo}: ${items})`
+        ? `add_items(place="${a.place}", photo=${a.photo ?? a.use_photo}${held}: ${items})`
         : `need_place(${items})`;
     }
     case 'move_item': return `move_item(${a.item_id} -> "${a.new_place}")`;

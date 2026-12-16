@@ -38,7 +38,7 @@ export function createHomeSource({ fetch: request = (...args) => globalThis.fetc
     async move(key, place, from) {
       const res = await call(`/items/${encodeURIComponent(key)}`, { method: 'PATCH', body: from === undefined ? { place } : { place, from } });
       if (res.ok) return { ok: true };
-      if (res.status === 409) return { conflict: (await res.json()).place };
+      if (res.status === 409) return { conflict: (await res.json()).place || 'no place yet' };
       if (res.status === 404) return { gone: true };
       throw new Error(`move ${res.status}`);
     },

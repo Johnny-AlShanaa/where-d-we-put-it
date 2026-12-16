@@ -129,7 +129,7 @@ export async function collectHomeList(db, homeId, { dataDir } = {}) {
     count: r.count ?? null,
     photo: r.photo_id ? (named.get(r.photo_id) ?? null) : null,
   }));
-  const places = new Set(items.map((i) => fold(i.place)));
+  const places = new Set(items.map((i) => fold(i.place)).filter(Boolean)); // a thing with no place yet is no place
   return {
     homeName: home?.name ?? null,
     items,

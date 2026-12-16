@@ -170,7 +170,7 @@ export function places(db, homeId) {
     .all(homeId);
   for (const { place } of rows) {
     const key = asciiFold(String(place));
-    if (seen.has(key)) continue;
+    if (!key || seen.has(key)) continue; // a thing lent before its place was known has none (src/core/loan.js)
     seen.add(key);
     out.push(place);
   }
@@ -249,7 +249,7 @@ function setPlace(db, homeId, itemId, place, memberId, now) {
   const item = getItem(db, homeId, itemId);
   if (!item) return null;
   db.prepare('UPDATE items SET place = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(seal(db, 'items.place', place), now, itemId, homeId);
-  writeHistory(db, { itemId, action: 'move', from: item.place, to: place, memberId, now });
+  writeHistory(db, { itemId, action: 'move', from: item.place || null, to: place || null, memberId, now });
   return item;
 }
 
@@ -345,10 +345,17 @@ const list = (names) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and
 /**
  * The same thing saved again at the same place ("the drill is in the cellar" twice, a second photo of the same box) is
  * one entry, not two: the newer photo and number win, a description only fills an empty one, and it is at its place, so
- * nobody has it any more and it is not used up (a count of 0 becomes "not counted"). Returns the inverse ops.
+ * nobody has it any more and it is not used up (a count of 0 becomes "not counted"). A thing that was lent before its place
+ * was known (no place yet) takes the place it is saved at now and keeps whoever has it; `holder` (saved again as lent)
+ * says who has it now. Returns the inverse ops.
  */
-function saveAgain(db, homeId, before, { photo, count, description }, now) {
+function saveAgain(db, homeId, before, { photo, count, description, place, holder, memberId }, now) {
   const ops = [];
+  const adopted = Boolean(place) && !before.place;
+  if (adopted) {
+    setPlace(db, homeId, before.id, place, memberId, now);
+    ops.push({ op: 'set_place', item_id: before.id, place: '' });
+  }
   if (photo && photo !== before.photo_id) {
     setPictured(db, homeId, before.id, photo, now);
     ops.push({ op: 'set_photo', item_id: before.id, photo_id: before.photo_id ?? null });
@@ -362,8 +369,9 @@ function saveAgain(db, homeId, before, { photo, count, description }, now) {
     setDescribed(db, homeId, before.id, description, now);
     ops.push({ op: 'set_description', item_id: before.id, description: '' });
   }
-  if (before.held_by) {
-    setHeld(db, homeId, before.id, { holder: null, since: null }, now);
+  const holds = holder ?? (adopted ? before.held_by : null);
+  if (normPlace(holds) !== normPlace(before.held_by)) {
+    setHeld(db, homeId, before.id, { holder: holds, since: now }, now);
     ops.push(holderOp(before));
   }
   if (ops.length > 0) return ops;
@@ -376,41 +384,46 @@ function saveAgain(db, homeId, before, { photo, count, description }, now) {
  * are refused as a whole (an empty result), never cut. A thing that is already saved under the same name at the same
  * place is updated (saveAgain), so the same sentence or the same box photographed twice never makes a second entry.
  * What was used up there ("Eggs", count 0) is also found as "egg", a food also under its name in another script, and what was on a shopping list is bought: off the list.
+ * `holder`: somebody has the things right now, since `now` (a thing lent before it was saved, src/core/loan.js); `place` may
+ * then be empty ("no home place yet"), and a thing saved without a place that is saved again with one takes it.
  * `undo`: pass an undoGroup() to batch several changes into one undo step; without it every call
  * records its own undo step.
  * @returns {{items: object[], summary: string}} items is empty when nothing valid was given
  */
-export function addItems(db, { home, member, place, items, photoId = null, undo = null, now = Date.now() }) {
+export function addItems(db, { home, member, place, items, photoId = null, holder = null, undo = null, now = Date.now() }) {
   const homeId = idOf(home);
   const memberId = idOf(member);
   const where = text(place, 200);
+  const who = cleanHolder(holder);
   const given = Array.isArray(items) ? items : [];
   if (given.length > MAX_ITEMS_PER_ADD) return { items: [], summary: '' }; // refused whole: a cut list would make the reply claim more than was saved
   const clean = given.map(cleanItem).filter(Boolean);
-  if (!where || clean.length === 0) return { items: [], summary: '' };
+  if ((!where && !who) || clean.length === 0) return { items: [], summary: '' };
 
   return transaction(db, () => {
     const photo = photoId && getPhoto(db, homeId, photoId) ? photoId : null;
     const insert = db.prepare(
-      `INSERT INTO items (id, home_id, name, description, place, tags, seasonal, photo_id, added_by, created_at, updated_at, count)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO items (id, home_id, name, description, place, tags, seasonal, photo_id, added_by, created_at, updated_at, count, held_by, held_since)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const here = new Map(); // what is saved at this place already, by name
     const usedUp = new Map(); // and what was there and is used up, by kind of food
     const food = []; // in a fridge or pantry: to find a food that is saved under its name in another language
     const toBuy = new Map(); // what is on a shopping list
+    const unplaced = new Map(); // and what has no place yet (lent before it was saved)
     for (const row of db.prepare('SELECT * FROM items WHERE home_id = ? AND deleted_at IS NULL ORDER BY updated_at, rowid').all(homeId)) {
       if (normPlace(row.place) === normPlace(where)) {
         here.set(normPlace(row.name), row.id);
         if (row.count === 0) usedUp.set(foodKey(row.name), row.id);
         if (namesFoodPlace(where)) food.push(rowToItem(row));
-      } else if (isShoppingList(row.place)) toBuy.set(foodKey(row.name), row.id);
+      } else if (!row.place) unplaced.set(normPlace(row.name), row.id);
+      else if (isShoppingList(row.place)) toBuy.set(foodKey(row.name), row.id);
     }
     const ops = [];
     const saved = clean.map((c) => {
-      const known = here.get(normPlace(c.name)) ?? usedUp.get(foodKey(c.name)) ?? food.find((f) => sameFoodTranslated(f, c))?.id;
+      const known = here.get(normPlace(c.name)) ?? usedUp.get(foodKey(c.name)) ?? food.find((f) => sameFoodTranslated(f, c))?.id ?? unplaced.get(normPlace(c.name));
       if (known) {
-        ops.push(...saveAgain(db, homeId, getItem(db, homeId, known), { photo, count: c.count, description: c.description }, now));
+        ops.push(...saveAgain(db, homeId, getItem(db, homeId, known), { photo, count: c.count, description: c.description, place: where, holder: who, memberId }, now));
         return known;
       }
       const id = crypto.randomUUID();
@@ -429,22 +442,25 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
         now,
         now,
         c.count,
+        seal(db, 'items.held_by', who),
+        who ? now : null,
       );
-      writeHistory(db, { itemId: id, action: 'add', to: where, memberId, now });
+      writeHistory(db, { itemId: id, action: 'add', to: where || null, memberId, now });
       return id;
     });
     for (const id of isShoppingList(where) ? [] : new Set(clean.map((c) => toBuy.get(foodKey(c.name))))) {
       if (id && setDeleted(db, homeId, id, memberId, now)) ops.push({ op: 'restore', item_id: id });
     }
     const ids = [...new Set(saved)];
-    const summary = `Saved ${list(ids.map((id) => getItem(db, homeId, id).name))} in ${where}`;
+    const names = list(ids.map((id) => getItem(db, homeId, id).name));
+    const summary = `Saved ${names}${where ? ` in ${where}` : ''}${who ? `, with ${who}` : ''}`;
     track(db, { home: homeId, member: memberId, undo, now }, ops, summary);
     return { items: ids.map((id) => getItem(db, homeId, id)), summary };
   });
 }
 
 /** Move an item to a new place. Returns the updated item, or null if it is not an item of this home. */
-export function moveItem(db, { home, member, itemId, newPlace, undo = null, now = Date.now() }) {
+export function moveItem(db, { home, member, itemId, newPlace, back = false, undo = null, now = Date.now() }) {
   const homeId = idOf(home);
   const memberId = idOf(member);
   const place = text(newPlace, MAX_PLACE_CHARS);
@@ -452,11 +468,13 @@ export function moveItem(db, { home, member, itemId, newPlace, undo = null, now 
   return transaction(db, () => {
     const before = setPlace(db, homeId, itemId, place, memberId, now);
     if (!before) return null;
-    const summary = `Moved ${before.name} from ${before.place} to ${place}`;
+    const summary = before.place ? `Moved ${before.name} from ${before.place} to ${place}` : `Set the place of ${before.name} to ${place}`;
     const ops = [{ op: 'set_place', item_id: itemId, place: before.place }];
     // Putting a thing somewhere is how it comes back: whoever had it does not any more. (move_place does not do
-    // this: moving the box a thing belongs in changes nothing about who is holding it.)
-    if (before.held_by) {
+    // this: moving the box a thing belongs in changes nothing about who is holding it. Nor does the first place of a thing
+    // that was lent before its place was known: that says where it belongs, not that it came back, unless `back` is set:
+    // somebody carried it there by hand on the live map.)
+    if (before.held_by && (before.place || back)) {
       setHeld(db, homeId, itemId, { holder: null, since: null }, now);
       ops.push(holderOp(before));
     }
@@ -542,7 +560,7 @@ export function setHolder(db, { home, member, itemId, holder, undo = null, now =
     if (!before) return null;
     if (normPlace(before.held_by) !== normPlace(who)) {
       setHeld(db, homeId, itemId, { holder: who, since: now }, now);
-      const summary = who ? `Marked ${before.name} as with ${who}` : `Marked ${before.name} as back at ${before.place}`;
+      const summary = who ? `Marked ${before.name} as with ${who}` : `Marked ${before.name} as back${before.place ? ` at ${before.place}` : ''}`;
       track(db, { home: homeId, member: memberId, undo, now }, [holderOp(before)], summary);
     }
     return getItem(db, homeId, itemId);
@@ -607,7 +625,7 @@ export function itemTrail(db, homeId, itemId) {
   const last = historyFor(db, itemId)
     .filter((h) => h.action === 'add' || h.action === 'move')
     .at(-1);
-  const found = last && normPlace(last.to_place) === normPlace(item.place);
+  const found = last && item.place && normPlace(last.to_place) === normPlace(item.place);
   return { item, last: found ? { action: last.action, by: names.get(last.by_member) ?? null, by_member: last.by_member, at: last.at, from: last.from_place ?? null } : null };
 }
 

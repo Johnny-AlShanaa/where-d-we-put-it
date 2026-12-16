@@ -19,11 +19,14 @@ const spotFor = (item) => (item.held_by ? 'door' : roomOf(item.place));
 const inRoom = (id) => (id === 'elsewhere' ? 'somewhere else' : `in the ${roomName(id).toLowerCase()}`);
 const told = (item) => (item.held_by ? `${item.name}: with ${item.held_by} now` : `${item.name}: ${inRoom(roomOf(item.place))} now`);
 
+/** The line under a name: who has it and where it belongs. A thing lent before it was saved has no place yet. */
+const whereabouts = ({ place, held_by: who }) => (who ? `with ${who}${place ? `, belongs: ${place}` : ''}` : place || 'no place yet');
+
 function Tag({ item, found, held, onOpen, onPress }) {
   const className = ['tag', found && 'is-found', held && 'is-held'].filter(Boolean).join(' ');
   return (
     <button type="button" className={className} data-tag={item.id} onClick={onOpen} onPointerDown={(e) => onPress(e, item)}
-      aria-label={item.held_by ? `${item.name}, with ${item.held_by}` : `${item.name}, ${item.place}`}>
+      aria-label={`${item.name}, ${item.held_by ? `with ${item.held_by}` : item.place || 'no place yet'}`}>
       <span className="paper">
         <span className="hole" />
         <span className="word">{item.name}</span>
@@ -74,7 +77,7 @@ function Panel({ room, items, first, onMove, onClose }) {
           {items.map((item) => (
             <li key={item.id}>
               <div className="line">
-                <div><strong>{item.name}</strong><small>{item.held_by ? `with ${item.held_by}, belongs: ${item.place}` : item.place}</small></div>
+                <div><strong>{item.name}</strong><small>{whereabouts(item)}</small></div>
                 <button type="button" className="quiet-btn" aria-expanded={open === item.id} onClick={() => setOpen(open === item.id ? null : item.id)}>Move</button>
               </div>
               {open === item.id && (

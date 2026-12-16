@@ -275,8 +275,9 @@ test('web sandbox turns never reach the public mirror or the user counter, and t
   const out = server.output();
   assert.match(out, /\[turn\] who=u_[0-9a-f]{10} dir=in len=\d+ media=0/);
   assert.match(out, /\[demo\] who=u_[0-9a-f]{10} len=\d+ ms=\d+/);
+  const words = out.replace(/\bu_[0-9a-f]{10}\b/g, 'u_'); // a random pseudonym can have "415" in it by chance
   for (const leak of ['wallet', 'sofa', '4155550123', '415', 'ZEBRA', 'Christmas lights?', 'drill is now']) {
-    assert.ok(!out.includes(leak), `the console must not contain "${leak}"`);
+    assert.ok(!words.includes(leak), `the console must not contain "${leak}"`);
   }
   assert.ok(!/\[(in|out)\]/.test(out), 'the old line format is gone');
 });

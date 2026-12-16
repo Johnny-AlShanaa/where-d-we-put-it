@@ -245,7 +245,7 @@ export function moveHomeItem(db, { homeId, ownerId, itemId, place, from, now = D
     const item = getItem(db, homeId, itemId);
     if (!item) return { ok: false, reason: 'not_found' };
     if (from !== undefined && from !== item.place) return { ok: false, reason: 'place_changed', place: item.place };
-    const moved = moveItem(db, { home: homeId, member: ownerId, itemId, newPlace: place, now });
+    const moved = moveItem(db, { home: homeId, member: ownerId, itemId, newPlace: place, back: true, now });
     return moved ? { ok: true, place: moved.place } : { ok: false, reason: 'not_found' };
   });
 }
