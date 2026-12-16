@@ -359,7 +359,8 @@ test('the page: tester, live mirror, how it works, privacy line, three chips, la
   // no external fonts, scripts, styles or images (the optional u.js tag is not in this page without a slug)
   assert.deepEqual(html.match(/(?:src|href)="https?:\/\/[^"]*"/g) ?? [], []);
   assert.ok(!/@import|url\(https?:/.test(html));
-  assert.ok(html.length < 45_000, `the page stays small (${html.length} bytes)`);
+  // 45 KB until the house picture section came (its markup, styles and the reader of its stream are about 19 KB)
+  assert.ok(html.length < 65_000, `the page stays small (${html.length} bytes)`);
 });
 
 test('a HEAD request is answered like GET, without a body', async (t) => {

@@ -132,10 +132,10 @@ test('buildHouseDocument: the data goes in place of the marker, once; a page wit
 test('the real page (public/house-picture.html) has the marker exactly once, no network address and no em or en dash', async () => {
   const page = await readFile(new URL('../public/house-picture.html', import.meta.url), 'utf8');
   assert.equal(page.split(HOUSE_MARKER).length, 2);
-  assert.equal(/\b(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(page.replace(/xmlns="[^"]*"/g, '')), false, 'the page asks the network for nothing');
+  assert.equal(/\b(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(page.replace(/http:\/\/www\.w3\.org\/[\w/]+/g, '')), false, 'the page asks the network for nothing');
   assert.equal(/[\u2013\u2014]/.test(page), false);
   assert.equal(page.toLowerCase().includes(['cl', 'aude'].join('')), false);
-  assert.match(page, /dataset\.ready\s*=\s*'1'/, 'the page says when it is drawn');
+  assert.match(page, /dataset\.ready\s*=\s*["']1["']/, 'the page says when it is drawn');
   const doc = buildHouseDocument(collectHouse(family().db, 'none', { now: T0 }));
   assert.ok(doc.includes('window.__HOUSE__ = {'));
 });

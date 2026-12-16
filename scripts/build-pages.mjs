@@ -1,4 +1,6 @@
-// Builds the pages that are written in JSX into one file each: web/labels/ -> public/labels.html, web/map/ -> public/map.html.
+// Builds the pages that are written in JSX into one file each: web/labels/ -> public/labels.html, web/map/ -> public/map.html,
+// web/house-picture/ -> public/house-picture.html (the picture of the home that Chrome draws in a sandbox: it has no network
+// there, so its font and logo are put into the file itself).
 // The results are committed, so the server needs no build step. Run it after every change in web/ or public/qr.mjs:
 //   npm run build:pages
 import { build } from 'esbuild';
@@ -7,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const PAGES = ['labels', 'map'];
+export const PAGES = ['labels', 'map', 'house-picture'];
 
 /** @param {string} name a folder in web/ @returns {Promise<string>} the whole page */
 export async function buildPage(name) {
@@ -24,7 +26,7 @@ export async function buildPage(name) {
     charset: 'ascii',
     legalComments: 'none',
     alias: { react: 'preact/compat', 'react-dom/client': 'preact/compat/client' },
-    loader: { '.jsx': 'jsx' },
+    loader: { '.jsx': 'jsx', '.woff2': 'dataurl', '.svg': 'dataurl' }, // a font or a drawing a page imports travels inside it
   });
   const text = (ext) => out.outputFiles.find((f) => f.path.endsWith(ext)).text.trim();
   const js = text('.js').replace(/<\/(script)/gi, '<\\/$1'); // the code sits inside a script element

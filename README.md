@@ -205,7 +205,7 @@ src/demo.js         web tester homes
 src/demo-guard.js   web tester switch and rate limits
 src/brand.js        /brand/ static files and the public base URL
 public/index.html   companion page
-web/map/, web/labels/  source of the live map and the label maker, built into public/ by npm run build:pages
+web/map/, web/labels/, web/house-picture/  source of the live map, the label maker and the house picture, built into public/ by npm run build:pages
 docs/ARCHITECTURE.md  module contract and data model
 docs/LUXOR.md       what runs in the sandbox, setup, limits, how to verify a run
 docs/PRIVACY.md     what is stored, what is encrypted and how, retention, who else sees data

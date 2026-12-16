@@ -196,6 +196,46 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .cap { font: 700 var(--text-label)/var(--lh-label) var(--font-label); letter-spacing: 0.04em; color: var(--ink-soft); margin: 0 6px 3px; }
 .empty { flex: 1; display: grid; place-items: center; text-align: center; margin-top: 14px; padding: 22px 18px; border: 1px dashed var(--field-line); border-radius: 14px; color: var(--ink-soft); font-size: 0.94rem; }
 
+/* the house picture: one press starts a real machine, and what it reports is all that shows */
+#live + .draw { padding-top: 0; }
+.dr { display: grid; gap: 20px; grid-template-areas: "run" "pic" "rec"; }
+.dr.still { grid-template-areas: "pic"; }
+.dr-run { grid-area: run; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.dr-act { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.dr-go { flex: none; min-height: 52px; padding: 0 26px; font-size: 1.0625rem; border-radius: 14px; }
+.dr-go[aria-disabled="true"] { opacity: 0.55; cursor: progress; }
+.dr-hint { flex: 1 1 15rem; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); }
+/* the lines of one run have their place before the first one comes, so nothing below moves while they come in */
+.dr-log { display: grid; grid-template-rows: 1fr auto; min-height: 17.5rem; padding: 6px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.dr-log.idle { display: none; } /* on a phone the picture sits right under the button until the first press */
+.dr-idle { place-self: center; max-width: 21rem; text-align: center; font-size: 0.94rem; color: var(--ink-soft); }
+.dr-steps { list-style: none; align-self: start; margin: 0; padding: 0; }
+.dr-steps li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 10px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); font-size: 0.94rem; line-height: 1.375rem; }
+.dr-steps li:first-child { border-top: 0; }
+.dr-steps li::before { content: ""; justify-self: center; align-self: start; width: 6px; height: 11px; margin-top: 3px; border: solid var(--spruce); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.dr-steps li.run::before, .dr-steps li.stop::before, .dr-steps li.bad::before { width: 10px; height: 10px; margin-top: 6px; border: 0; border-radius: 50%; transform: none; background: var(--tag); }
+.dr-steps li.stop::before, .dr-steps li.bad::before { background: none; border: 2px solid var(--ink-soft); }
+.dr-steps .v { min-width: 4.4rem; text-align: right; font: 700 var(--text-small)/1.375rem var(--font-label); white-space: nowrap; }
+.dr-steps li.run .v::after { content: "running"; font-weight: 400; color: var(--ink-soft); }
+.dr-steps li.stop .v::after { content: "stopped"; font-weight: 400; color: var(--ink-soft); }
+.dr-steps li.bad span:first-child { grid-column: 2 / -1; }
+.dr-pic { grid-area: pic; justify-self: center; width: 100%; max-width: 400px; margin: 0; }
+.dr-open { display: block; width: 100%; aspect-ratio: 4 / 5; padding: 0; border: 0; border-radius: 20px; overflow: hidden; background: #BFCFD3; cursor: zoom-in; box-shadow: var(--shadow-lg); }
+.dr-open img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.dr.wait .dr-open img { opacity: 0.35; }
+.dr-pic figcaption { margin-top: 12px; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); overflow-wrap: anywhere; }
+.dr-rec { grid-area: rec; align-self: start; padding: 16px 18px; border: 1px dashed var(--field-line); border-radius: 16px; background: var(--surface); font: var(--text-small)/1.3125rem var(--font-label); }
+.dr-rec h3 { font: 700 var(--text-label)/var(--lh-label) var(--font-label); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 8px; }
+.dr-rec dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 16px; margin: 0; }
+.dr-rec dt { color: var(--ink-soft); }
+.dr-rec dd { margin: 0; overflow-wrap: anywhere; }
+.dr-rec .gone { position: relative; margin-top: 10px; padding: 10px 0 0 22px; border-top: 1px dashed var(--field-line); font-weight: 700; color: var(--spruce); }
+.dr-rec .gone::before { content: ""; position: absolute; left: 4px; top: 14px; width: 6px; height: 11px; border: solid var(--spruce); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.dr-big { max-width: calc(100vw - 16px); max-height: none; padding: 10px 10px 12px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); }
+.dr-big::backdrop { background: rgba(7, 13, 16, 0.78); }
+.dr-big img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 110px); max-height: calc(100dvh - 110px); border-radius: 14px; }
+.dr-big form { justify-content: center; margin-top: 10px; }
+
 /* privacy, closing panel, footer */
 .plist li { padding: 18px 0 20px 34px; border-top: 1px solid var(--line); }
 .plist li::before { left: 7px; top: 22px; width: 7px; height: 13px; }
@@ -214,6 +254,11 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   .feats { grid-template-columns: repeat(2, 1fr); }
   .panel { padding: 48px; }
 }
+@media (min-width: 760px) {
+  .dr { grid-template-columns: minmax(0, 1fr) minmax(0, 340px); grid-template-rows: auto 1fr; grid-template-areas: "run pic" "rec pic"; gap: 20px 40px; }
+  .dr.still { grid-template-columns: minmax(0, 340px); grid-template-rows: auto; grid-template-areas: "pic"; }
+  .dr-log.idle { display: grid; }
+}
 @media (min-width: 900px) {
   .nav { display: flex; }
   h1 { font-size: 3.25rem; line-height: 3.5rem; }
@@ -230,6 +275,9 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   .cols { grid-template-columns: 1.15fr 1fr; gap: 22px; }
   .card { padding: 24px; }
   .log { height: 320px; }
+  .dr { grid-template-columns: minmax(0, 1fr) 400px; gap: 22px 56px; }
+  .dr-log { min-height: 16.25rem; }
+  .dr.still { grid-template-columns: 400px; }
   .plist { grid-template-columns: 1fr 1fr; column-gap: 56px; }
   .panel::after { content: ""; position: absolute; right: 40px; top: 50%; width: 190px; height: 190px; margin-top: -95px; background: url(/brand/logo/mark-dark.svg) center / contain no-repeat; }
 }
@@ -246,6 +294,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   @keyframes dot { 50% { transform: translateY(-4px); opacity: 0.5; } }
   .live:not(.off) i { animation: glow 1.6s ease-in-out infinite; }
   @keyframes glow { 50% { opacity: 0.45; } }
+  .dr-steps li.run::before { animation: glow 1.1s ease-in-out infinite; }
+  .dr-open img { transition: opacity 0.3s ease; }
 }
 /* on paper everything shows, even the parts not scrolled to yet */
 @media print {
@@ -419,6 +469,37 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
         </section>
       </div>
     </div>
+  </section>
+
+  <section class="sec draw" id="draw" aria-labelledby="draw-h">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="kicker">The house picture</p>
+        <h2 id="draw-h">A real machine draws your home</h2>
+        <p class="sub">Text &ldquo;show me the house&rdquo; in iMessage and a Linux machine starts in a Luxor sandbox, lets Chrome draw your home and is deleted again. It exists only for that one picture. The PDF home list and voice messages run the same way.</p>
+      </div>
+      <div class="dr still rv" id="draw-box">
+        <div class="dr-run" id="draw-run" hidden>
+          <div class="dr-act">
+            <button type="button" class="send dr-go" id="draw-go">Draw this house</button>
+            <p class="dr-hint">Watch it happen for the sample home. Moved something above? It is in the picture.</p>
+          </div>
+          <div class="dr-log idle" id="draw-log">
+            <p class="dr-idle" id="draw-idle">Nothing is running. One press starts a real machine, just for this picture.</p>
+            <ol class="dr-steps" id="draw-steps" aria-live="polite" aria-relevant="additions" aria-label="What the machine reports"></ol>
+          </div>
+        </div>
+        <figure class="dr-pic">
+          <button type="button" class="dr-open" id="draw-open" aria-label="Open the picture large"><img id="draw-img" src="/brand/house-picture.webp" alt="The sample home as a drawn house, cut open: every saved thing is a paper tag in its room, from the attic down to the basement and out to the garage." width="1080" height="1350" loading="lazy"></button>
+          <figcaption id="draw-cap">The sample home as it starts out. Press the picture to see it large.</figcaption>
+        </figure>
+        <div class="dr-rec" id="draw-rec" hidden></div>
+      </div>
+    </div>
+    <dialog class="dr-big" id="draw-big" aria-label="The house picture, large">
+      <img id="draw-bigimg" alt="" width="1080" height="1350">
+      <form method="dialog"><button class="chip">Close</button></form>
+    </dialog>
   </section>
 
   <section class="sec band" id="privacy" aria-labelledby="priv-h">
@@ -649,6 +730,251 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   setInterval(poll, 5000);
   document.addEventListener('visibilitychange', poll);
   poll();
+
+  // ---- the house picture: one press, and a real machine draws this sample home ----
+  // house-run:start (needs no page: test/house-page.test.mjs runs these on streams cut in odd places)
+  const secs = (ms) => (typeof ms === 'number' && ms >= 0 && ms < 6e5 ? (ms / 1000).toFixed(2) + ' s' : '');
+  const plain = (v, max) => (typeof v === 'string' && v.length <= max && /^[\x21-\x7E]+( [\x21-\x7E]+)*$/.test(v) ? v : '');
+  const whole = (v, max) => (Number.isInteger(v) && v > 0 && v <= max ? v : 0);
+  const KINDS = { 'image/jpeg': 'JPEG', 'image/png': 'PNG', 'image/webp': 'WebP' };
+
+  /** A stream of JSON lines that can be cut anywhere: push the text as it comes, get one object per finished line. */
+  function jsonLines(onLine) {
+    let rest = '';
+    const take = (line) => {
+      if (!line.trim()) return;
+      try {
+        const o = JSON.parse(line);
+        if (o && typeof o === 'object' && !Array.isArray(o)) onLine(o);
+      } catch (e) { /* half a line, or not ours: it says nothing */ }
+    };
+    return {
+      push(text) {
+        const lines = (rest + text).split('\n');
+        rest = lines.pop();
+        lines.forEach(take);
+      },
+      end() {
+        take(rest);
+        rest = '';
+      },
+    };
+  }
+
+  /** What the machine has said so far. Only a value of the kind we expect is kept: nothing here is guessed or filled in. */
+  function learn(facts, e) {
+    const f = Object.assign({}, facts);
+    const keep = (key, value) => { if (value) f[key] = value; };
+    if (e.step === 'start' && Number.isInteger(e.items) && e.items >= 0 && e.items < 1e5) f.items = e.items;
+    if (e.step === 'ready') {
+      keep('readyTime', secs(e.ms));
+      keep('sandbox', plain(e.session, 80));
+      keep('kernel', plain(e.kernel, 60));
+      keep('cores', whole(e.cores, 4096));
+      keep('memory', whole(e.memory_mb, 1e7));
+    }
+    if (e.step === 'chrome') keep('chrome', plain(e.version, 40));
+    if (e.step === 'drawn') keep('drawTime', secs(e.ms));
+    if (e.step === 'picture' && Object.prototype.hasOwnProperty.call(KINDS, e.type) && typeof e.data === 'string' && e.data.length > 100 && /^[A-Za-z0-9+/]+={0,2}$/.test(e.data)) {
+      f.picture = 'data:' + e.type + ';base64,' + e.data;
+      f.kind = KINDS[e.type];
+      keep('size', whole(e.width, 20000) && whole(e.height, 20000) ? e.width + ' × ' + e.height : '');
+    }
+    if (e.step === 'closed') {
+      f.gone = true;
+      keep('goneTime', secs(e.ms));
+      keep('total', secs(e.total_ms));
+    }
+    return f;
+  }
+
+  const waitWords = (sec) => {
+    if (!(sec > 0)) return '';
+    if (sec <= 90) return 'in about a minute';
+    if (sec < 5400) return 'in about ' + Math.round(sec / 60) + ' minutes';
+    const hours = Math.round(sec / 3600);
+    return 'in about ' + hours + (hours === 1 ? ' hour' : ' hours');
+  };
+  /** One calm sentence for everything that can keep a picture from coming. `retry`: the seconds of a Retry-After header. */
+  function trouble(kind, retry) {
+    const again = waitWords(retry) ? ' Try again ' + waitWords(retry) + '.' : ' Please try again later.';
+    switch (kind) {
+      case 'session': return 'This sample home has had its pictures for now.' + again;
+      case 'ip': return 'A lot of pictures were drawn from your network just now.' + again;
+      case 'day': return 'Every picture planned for today has been drawn. Please come back tomorrow.';
+      case 'limit': return 'That is a lot of pictures for now.' + again;
+      case 'not_configured': return 'The picture machine is not connected here right now, so nothing ran.';
+      case 'off': return 'This demo is switched off right now, so nothing ran.';
+      case 'offline': return 'We could not reach the server, so nothing ran. Please try again.';
+      case 'busy': return 'All machines are busy with other pictures right now, so nothing was drawn. Please try again in a moment.';
+      case 'timeout': return 'The machine took too long, so this run was given up. Please try again.';
+      case 'cut': return 'The connection broke before the run was over. Please try again.';
+      case 'picture': return 'The picture did not arrive in one piece. Please try again.';
+      default: return 'This run failed before the picture was done. Please try again.';
+    }
+  }
+
+  /** The line one step of the stream puts on the page ({ state: 'run' | 'ok' | 'bad', text, value }), null for a step we do not know. */
+  function lineOf(e, f) {
+    switch (e.step) {
+      case 'start': return { state: 'run', text: 'Starting a Linux machine' };
+      case 'ready': return { state: 'ok', text: 'Machine ready' + (f.kernel ? ': ' + f.kernel : ''), value: f.readyTime };
+      case 'chrome': return { state: 'run', text: (f.chrome ? 'Chrome ' + f.chrome : 'Chrome') + ' is drawing' };
+      case 'drawn': return { state: 'ok', text: 'House drawn', value: f.drawTime };
+      case 'picture': return f.picture ? { state: 'ok', text: 'Picture arrived', value: f.size } : { state: 'bad', text: trouble('picture') };
+      case 'closed': return { state: 'ok', text: 'Machine deleted', value: f.goneTime };
+      case 'error': return { state: 'bad', text: trouble(e.code === 'busy' || e.code === 'timeout' ? e.code : 'failed') };
+      default: return null;
+    }
+  }
+
+  /** The receipt: one row for every value the machine gave, no row for a value it did not give. */
+  function receiptOf(f) {
+    const times = [['start', f.readyTime], ['drawing', f.drawTime], ['delete', f.goneTime]].filter((t) => t[1]).map((t) => t.join(' ')).join(', ');
+    const things = 'items' in f ? f.items + (f.items === 1 ? ' thing' : ' things') : '';
+    return [
+      ['Sandbox', f.sandbox],
+      ['Kernel', f.kernel],
+      ['Machine', [f.cores && f.cores + (f.cores === 1 ? ' core' : ' cores'), f.memory && f.memory + ' MB memory'].filter(Boolean).join(', ')],
+      ['Chrome', f.chrome],
+      ['Picture', f.picture ? [[f.size, f.kind].filter(Boolean).join(' '), things].filter(Boolean).join(', ') : ''],
+      ['Steps', times],
+      ['Total', f.total],
+    ].filter((row) => row[1]);
+  }
+  // house-run:end
+
+  const drawBox = $('draw-box'), drawGo = $('draw-go'), drawSteps = $('draw-steps'), drawRec = $('draw-rec');
+  const drawImg = $('draw-img'), drawBig = $('draw-big'), drawBigImg = $('draw-bigimg');
+  const piece = (tag, text, cls) => {
+    const node = document.createElement(tag);
+    node.textContent = text || '';
+    if (cls) node.className = cls;
+    return node;
+  };
+  // One line per step, added once and never rewritten: a screen reader hears each step exactly once.
+  const stepLine = (line) => {
+    const li = piece('li', '', line.state);
+    li.append(piece('span', line.text));
+    if (line.state !== 'bad') li.append(piece('span', line.value, 'v'));
+    drawSteps.append(li);
+  };
+  // a step that was running is over as soon as the machine says anything else
+  const settle = (state) => drawSteps.querySelectorAll('.run').forEach((li) => { li.className = state; });
+
+  function showPicture(f) {
+    drawImg.src = f.picture;
+    drawImg.alt = 'The sample home as the machine just drew it: a house, cut open, with every saved thing as a paper tag in its room.';
+    $('draw-cap').textContent = 'Drawn just now' + (f.chrome ? ' by Chrome ' + f.chrome : '') + (f.sandbox ? ' in sandbox ' + f.sandbox : '') + '. Press the picture to see it large.';
+    drawBox.classList.remove('wait');
+  }
+
+  function showReceipt(f) {
+    const dl = document.createElement('dl');
+    for (const [name, value] of receiptOf(f)) dl.append(piece('dt', name), piece('dd', value));
+    drawRec.replaceChildren(piece('h3', 'Receipt'), dl);
+    if (f.gone) drawRec.append(piece('p', 'Machine deleted', 'gone')); // only when the machine itself said so
+    drawRec.hidden = false;
+  }
+
+  let drawing = false;
+  function drawHouse() {
+    if (drawing) return;
+    drawing = true;
+    drawGo.setAttribute('aria-disabled', 'true');
+    drawBox.classList.add('wait');
+    $('draw-idle').hidden = true;
+    $('draw-log').classList.remove('idle');
+    drawRec.hidden = true;
+    drawSteps.textContent = '';
+    let facts = {}, heard = false, failed = false;
+    const fail = (kind, retry) => {
+      failed = true;
+      settle('stop');
+      stepLine({ state: 'bad', text: trouble(kind, retry) });
+    };
+    const lines = jsonLines((e) => {
+      facts = learn(facts, e);
+      const line = lineOf(e, facts);
+      if (!line) return;
+      heard = true;
+      if (line.state === 'bad') failed = true;
+      settle(line.state === 'bad' ? 'stop' : 'ok');
+      stepLine(line);
+      if (e.step === 'picture' && facts.picture) showPicture(facts);
+    });
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 90000);
+    fetch('/api/demo/house', { method: 'POST', headers: { 'X-Demo-Session': session, 'Content-Type': 'application/json' }, body: '{}', cache: 'no-store', signal: ctl.signal })
+      .then((res) => {
+        if (res.status === 429) {
+          return res.json().catch(() => ({})).then((body) => {
+            throw { kind: ['session', 'ip', 'day'].includes(body && body.scope) ? body.scope : 'limit', retry: Number(res.headers.get('Retry-After')) };
+          });
+        }
+        if (res.status === 503) throw { kind: 'not_configured' };
+        if (res.status === 404) throw { kind: 'off' };
+        if (!res.ok || !res.body) throw { kind: 'failed' };
+        // the lines come in pieces of any size: a piece can end in the middle of a line, or of a letter
+        const reader = res.body.getReader(), decoder = new TextDecoder();
+        const pump = () => reader.read().then(({ done, value }) => {
+          if (done) {
+            lines.push(decoder.decode());
+            lines.end();
+            return null;
+          }
+          lines.push(decoder.decode(value, { stream: true }));
+          return pump();
+        });
+        return pump();
+      })
+      .then(() => {
+        if (!failed && !facts.picture) fail('cut'); // it ended without a picture and without a word why
+      })
+      .catch((err) => {
+        if (failed) return;
+        fail(err && err.kind ? err.kind : err && err.name === 'AbortError' ? 'timeout' : heard ? 'cut' : 'offline', err && err.retry);
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        settle('ok');
+        if (facts.picture) showReceipt(facts);
+        drawBox.classList.remove('wait');
+        drawGo.removeAttribute('aria-disabled');
+        drawing = false;
+      });
+  }
+  drawGo.addEventListener('click', drawHouse);
+
+  $('draw-open').addEventListener('click', () => {
+    if (!drawBig.showModal) return;
+    drawBigImg.src = drawImg.currentSrc || drawImg.src;
+    drawBigImg.alt = drawImg.alt;
+    drawBig.showModal();
+  });
+  drawBig.addEventListener('click', (e) => {
+    if (e.target === drawBig) drawBig.close(); // a press beside the picture closes it too
+  });
+
+  // The button shows only where the picture machine is switched on. Asked once, when the visitor gets near.
+  const askHouse = () => {
+    fetch('/api/demo/home', { headers: { 'X-Demo-Session': session }, cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d || d.house_ready !== true) return;
+        $('draw-run').hidden = false;
+        drawBox.classList.remove('still');
+      })
+      .catch(() => {});
+  };
+  if ('IntersectionObserver' in window) {
+    const near = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      near.disconnect();
+      askHouse();
+    }, { rootMargin: '900px 0px' });
+    near.observe($('draw'));
+  } else askHouse();
 })();
 </script>
 </body>

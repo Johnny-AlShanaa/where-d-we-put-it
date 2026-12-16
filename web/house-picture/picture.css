@@ -1,0 +1,75 @@
+/* The picture of a home: the house of the live map (web/map/House.css) on a fixed sheet. Chrome photographs it at
+   exactly 1080 x 1350, and it is looked at on a phone, so everything is one and a half times the size of the map and
+   the tags are bigger still. The sheet is 720 x 900; main.jsx shares it out (fit.mjs) and hands the numbers over as
+   --p-... variables. Nothing moves: the first painted frame is the final one. */
+:root {
+  --card: #FFFDF8; --ink: #14232B; --teal: #0B5754; --amber: #F2B134; --muted: #4C5B62; --tag: #FFF3CF; --line: #DCD5C6; --sky: #BFCFD3;
+  /* The sandbox has Noto and Liberation; the others are for a look at the page on a desk. */
+  --font: "Noto Sans", "Noto Sans Arabic", "Liberation Sans", "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+}
+@font-face { font-family: "Bricolage Grotesque"; font-weight: 700; font-display: block; src: url(../../public/brand/fonts/BricolageGrotesque-Bold-subset.woff2) format("woff2"); }
+* { box-sizing: border-box; }
+html, body { width: 1080px; height: 1350px; margin: 0; overflow: hidden; background: var(--sky); }
+body { color: var(--ink); font: 15px/1.3 var(--font); }
+.pic { position: relative; width: 720px; height: 900px; overflow: hidden; transform: scale(1.5); transform-origin: 0 0; }
+.pic *, .pic *::before, .pic *::after { animation: none !important; transition: none !important; }
+/* The ruler that main.jsx measures names with: same letters as on a tag, outside the scaled sheet. */
+.ruler { position: absolute; left: 0; top: 0; visibility: hidden; white-space: pre; font-weight: 700; letter-spacing: 0; }
+.ruler.for-title { font-family: "Bricolage Grotesque", var(--font); letter-spacing: -.02em; }
+
+/* ---- the sheet: title, house, basement, yard, foot ---- */
+.pic .h-scene { width: 720px; height: 900px; border-radius: 0; }
+.pic .h-plot {
+  --h-eave: 18px; --h-roof: var(--p-roof); --h-rt: 16px; --h-ltop: var(--p-sign); --h-atop: var(--p-string);
+  --h-art: var(--p-art); --h-min: 0px; --h-keep: 0px; --h-chim: 44px;
+  height: 900px; padding: var(--p-top) 0 var(--p-foot);
+  grid-template-columns: var(--p-yard-cols);
+  grid-template-rows: auto var(--p-base) var(--p-yard);
+  grid-template-areas: "house house house house house" "base base base base base" "garage car garden else door";
+}
+.pic .h-foot, .pic .h-hill, .pic .h-cloud2, .pic .h-halo { display: none; }
+.pic .h-moon { transform: translate(664px, 50px) scale(.92); }
+.pic .h-cloud { display: inline; transform: translate(28px, 34px); }
+.pic .h-floors { grid-template-columns: var(--p-cols); grid-template-rows: var(--p-floors); grid-auto-rows: auto; }
+.pic .h-more { grid-template-columns: var(--p-cols6); grid-template-rows: var(--p-extra); grid-auto-rows: auto; }
+.pic .h-xr.h-w6 { grid-column: span 6; }
+.pic .h-xr.h-w3 { grid-column: span 3; }
+.pic .h-xr.h-w2 { grid-column: span 2; }
+.pic .h-room { min-height: 0; padding: calc(var(--h-pt, 0px) + 27px) 5px 0; }
+.pic .h-label { top: calc(var(--h-pt, 0px) + 6px); font-size: 12.5px; }
+.pic .h-xr .h-label { max-width: calc(100% - 18px); }
+.pic .h-attic .h-label { top: var(--h-ltop); font-size: 11.5px; letter-spacing: .05em; } /* a little tighter: a narrow sign sits higher under the ridge */
+.pic .h-room.h-attic { padding: 0; }
+.pic .h-attic .h-art { height: min(80px, 46%); }
+.pic .h-basement { margin-bottom: 10px; --h-art: calc(var(--p-base) * .74); }
+.pic .h-basement .h-content { justify-content: center; } /* over the logs and the sled, the lowest things down there */
+.pic .h-garage { --h-art: calc(var(--p-yard) * .66); }
+.pic .h-car { --h-art: calc(var(--p-yard) * .5); }
+.pic .h-garden { --h-art: calc(var(--p-yard) * .8); }
+.pic .h-elsewhere { --h-art: calc(var(--p-yard) * .58); }
+.pic .h-door { min-height: 0; --h-art: calc(var(--p-yard) * .72); }
+.pic .h-door .h-art { left: 0; right: auto; width: 100%; }
+.pic .h-garden .h-l { width: 62%; }
+.pic .h-garden .h-r { width: 46%; }
+
+.title { position: absolute; z-index: 5; left: 0; right: 0; top: 16px; margin: 0; text-align: center; font-family: "Bricolage Grotesque", var(--font); font-weight: 700; letter-spacing: -.02em; line-height: 1.08; white-space: nowrap; }
+.title span { display: block; }
+.foot { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 22px; background: #F5F2EA; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; line-height: 1; white-space: nowrap; }
+.foot img { display: block; flex: none; height: 21px; width: auto; }
+.foot p { margin: 0; }
+.foot b { color: var(--ink); font-weight: 700; }
+.foot i { margin: 0 .55em; font-style: normal; opacity: .6; }
+
+/* ---- the tags: the paper tags of the map, bigger. Sizes are in em so that a tag with a long name can be a little smaller. ---- */
+.tag { position: relative; z-index: 1; display: inline-block; flex: none; max-width: 100%; padding: 9px 0 0; vertical-align: top; text-align: center; font-weight: 700; line-height: 1.15; white-space: nowrap; filter: drop-shadow(0 2px 1.5px #14232B38); }
+.tag::before { content: ""; position: absolute; left: 50%; top: 0; width: 1.5px; height: 15px; margin-left: -.75px; background: #8A6A3B; }
+.paper { display: block; padding: .62em .56em .3em; background: var(--tag); clip-path: polygon(.5em 0, calc(100% - .5em) 0, 100% .5em, 100% 100%, 0 100%, 0 .5em); }
+.hole { position: absolute; left: 50%; top: calc(9px + .17em); width: .32em; height: .32em; margin-left: -.16em; border-radius: 50%; background: #8A6A3B; }
+.name { display: flex; align-items: center; justify-content: center; gap: .36em; }
+.word, .word span { display: block; }
+.qty { flex: none; padding: .16em .44em .14em; border-radius: 1em; background: var(--ink); color: var(--tag); font-size: .7em; line-height: 1.1; }
+.tag small { display: block; margin-top: .14em; color: var(--muted); font-size: .74em; font-weight: 400; line-height: 1.15; }
+.more { position: relative; z-index: 1; display: inline-block; flex: none; align-self: flex-start; margin-top: calc(9px + .25em); padding: .32em .75em .3em; border-radius: 1.2em; background: #14232BD9; color: var(--card); font-size: .8em; font-weight: 700; line-height: 1.15; white-space: nowrap; vertical-align: top; }
+.pic .h-content { align-items: flex-start; }
+.pic .h-attic .h-content > * { margin: 0 3px 2px; }
+.pic .h-attic .h-content > .more { margin-top: calc(9px + .25em); }

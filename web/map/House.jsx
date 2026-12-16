@@ -541,16 +541,18 @@ const WINDOW = (
   </svg>
 );
 
-// kind, name and the layout classes (more) are only given for the rooms the home adds.
-function Room({ id, kind = id, name, more, style, stateOf, children }) {
+// A free name: spacing and capitals only for Latin letters, they break scripts that join.
+const labelClass = (name) => (/[^\u0000-\u024F]/.test(name) ? 'h-label h-raw' : 'h-label');
+
+// kind, name and the layout classes (more) are only given for the rooms the home adds; label is the sign of a room the house always has.
+function Room({ id, kind = id, name, label = NAMES[id], more, style, stateOf, children }) {
   const s = stateOf?.(id) ?? {};
   const cls = ['h-room', `h-${kind}`, more, OUTSIDE.has(id) && 'h-out', s.lit && 'h-lit', s.dim && 'h-dim', s.active && 'h-active', s.target && 'h-target'].filter(Boolean).join(' ');
   const content = <div className="h-content">{children?.(id)}</div>;
   return (
     <div className={cls} data-room={id} style={style}>
       <div className="h-wall" aria-hidden="true">{ART[kind]}{more && WINDOW}<i className="h-shade" /></div>
-      {/* A free name: spacing and capitals only for Latin letters, they break scripts that join. */}
-      {more ? <span className={/[^\u0000-\u024F]/.test(name) ? 'h-label h-raw' : 'h-label'} dir="auto">{name}</span> : <span className="h-label">{NAMES[id]}</span>}
+      {more ? <span className={labelClass(name)} dir="auto">{name}</span> : <span className={labelClass(label)}>{label}</span>}
       {/* Under the roof the tags flow between two floats that have the shape of the slopes. */}
       {id === 'attic' ? <div className="h-flow"><i className="h-slope" /><i className="h-slope h-slope-r" />{content}</div> : content}
     </div>
@@ -599,10 +601,11 @@ const Soil = () => (
 );
 
 /**
- * @param {{ stateOf?: (id: string) => { lit?: boolean, dim?: boolean, active?: boolean, target?: boolean }, extra?: { id: string, name: string, kind?: string }[], children?: (id: string) => any }} props
+ * @param {{ stateOf?: (id: string) => { lit?: boolean, dim?: boolean, active?: boolean, target?: boolean }, extra?: { id: string, name: string, kind?: string }[], names?: Record<string, string>, children?: (id: string) => any }} props
+ *   names: the signs of the rooms in another language (the house picture); a room that is not in it keeps its English one.
  */
-export default function House({ stateOf, extra, children }) {
-  const room = (id) => <Room id={id} stateOf={stateOf}>{children}</Room>;
+export default function House({ stateOf, extra, names, children }) {
+  const room = (id) => <Room id={id} label={names?.[id]} stateOf={stateOf}>{children}</Room>;
   // Extra rooms: up to three share one storey under the roof, from four there are two storeys (2 + 2, 3 + 2, 3 + 3).
   const more = (extra ?? []).slice(0, 6);
   const n = more.length, top = n > 3 ? Math.ceil(n / 2) : n, storeys = n > 3 ? 2 : Math.min(n, 1), rows = Math.ceil(n / 2);
