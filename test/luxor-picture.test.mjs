@@ -55,13 +55,13 @@ test('a picture from the snapshot: one VM, one question to the machine, one Chro
   };
   const { r, lines } = renderer(client, { now: clock.now });
   const rec = steps();
-  const out = await r.renderPicture({ html: HTML, width: 1080, height: 1350, onStep: rec.onStep });
+  const out = await r.renderPicture({ html: HTML, width: 1080, height: 1320, onStep: rec.onStep });
 
   // the picture is what the machine drew, and its size and type come from its own bytes
   assert.deepEqual([...out.image], [...fakeJpeg()]);
   assert.equal(out.mime, 'image/jpeg');
   assert.equal(out.width, 1080);
-  assert.equal(out.height, 1350);
+  assert.equal(out.height, 1320);
 
   // one VM from the snapshot, named and tagged, ending by itself if it could not be closed
   assert.equal(client.created.length, 1);
@@ -103,7 +103,7 @@ test('a picture from the snapshot: one VM, one question to the machine, one Chro
     fromSnapshot: true,
   });
   assert.deepEqual(r.load(), { active: 0, waiting: 0 });
-  assert.match(lines.at(-1), /^\[luxor\] house ok session=sbx_test_1 chrome=131\.0\.6778\.85 ready=900ms draw=1640ms close=250ms total=2790ms bytes=4000 image\/jpeg 1080x1350$/);
+  assert.match(lines.at(-1), /^\[luxor\] house ok session=sbx_test_1 chrome=131\.0\.6778\.85 ready=900ms draw=1640ms close=250ms total=2790ms bytes=4000 image\/jpeg 1080x1320$/);
   assert.doesNotMatch(lines.join('\n'), /SECRET-MARKER/, 'no document text in the log');
 });
 
@@ -143,7 +143,7 @@ test('when the machine has no ImageMagick the PNG is read, and its type and size
   const out = await renderer(client).r.renderPicture({ html: HTML });
   assert.equal(out.mime, 'image/png');
   assert.equal(out.width, 1080);
-  assert.equal(out.height, 1350);
+  assert.equal(out.height, 1320);
   assert.deepEqual(client.reads.map((x) => x.path), [`${HOUSE_DIR}/house.png`]);
 });
 
@@ -156,9 +156,9 @@ test('the size is read from the picture, not assumed', async () => {
 
 test('the Chrome command: new headless, no sandbox, exact window, a hard time limit, a throwaway profile and no network for the page', async () => {
   const client = fakeLuxor();
-  await renderer(client).r.renderPicture({ html: HTML, width: 1080, height: 1350 });
+  await renderer(client).r.renderPicture({ html: HTML, width: 1080, height: 1320 });
   const script = client.exec.find((e) => isShot(e.script)).script;
-  for (const part of ['--headless=new', '--no-sandbox', '--hide-scrollbars', '--window-size=1080,1350', '--virtual-time-budget=4000', '--force-device-scale-factor=1', '--user-data-dir=/home/tenki/house-profile', '--host-resolver-rules="MAP * ~NOTFOUND"', '--screenshot=/home/tenki/house.png', 'file:///home/tenki/house.html', 'timeout ']) {
+  for (const part of ['--headless=new', '--no-sandbox', '--hide-scrollbars', '--window-size=1080,1320', '--virtual-time-budget=4000', '--force-device-scale-factor=1', '--user-data-dir=/home/tenki/house-profile', '--host-resolver-rules="MAP * ~NOTFOUND"', '--screenshot=/home/tenki/house.png', 'file:///home/tenki/house.html', 'timeout ']) {
     assert.ok(script.includes(part), part);
   }
   assert.match(script, /quality 88/, 'a JPEG is made when ImageMagick is there');
@@ -190,7 +190,7 @@ test('onPicture has the picture before the VM is closed; onStep and onPicture ca
   assert.deepEqual(log.map((x) => x.at), ['ready', 'chrome', 'drawn', 'picture', 'closed']);
   assert.equal(log.find((x) => x.at === 'picture').closed, 0, 'the picture is handed over while the VM is still open');
   assert.equal(log.find((x) => x.at === 'closed').closed, 1, 'closed is said after the VM answered that it is closed');
-  assert.deepEqual(log.find((x) => x.at === 'picture'), { at: 'picture', closed: 0, bytes: 4000, mime: 'image/jpeg', width: 1080, height: 1350 });
+  assert.deepEqual(log.find((x) => x.at === 'picture'), { at: 'picture', closed: 0, bytes: 4000, mime: 'image/jpeg', width: 1080, height: 1320 });
   assert.deepEqual(client.closed, ['sbx_test_1']);
 });
 
@@ -270,8 +270,8 @@ test('when the VM cannot be created there is nothing to close, the error is type
 
 test('a picture that is not a picture is a failure: nothing written, text, too short, or too large', async () => {
   const text = new TextEncoder().encode('<html>not a picture, but long enough to pass the size check</html>'.repeat(10));
-  const huge = fakeJpeg(1080, 1350, 9 * 1024 * 1024);
-  for (const picture of [null, text, new Uint8Array(10), fakeJpeg(1080, 1350, 100), huge]) {
+  const huge = fakeJpeg(1080, 1320, 9 * 1024 * 1024);
+  for (const picture of [null, text, new Uint8Array(10), fakeJpeg(1080, 1320, 100), huge]) {
     const client = fakeLuxor({ picture });
     const rec = steps();
     await assert.rejects(renderer(client).r.renderPicture({ html: HTML, onStep: rec.onStep }), (err) => err.code === 'RENDER_FAILED', String(picture?.length));
@@ -359,13 +359,13 @@ test('bad input is refused before any VM is started', async () => {
 });
 
 test('imageInfo reads the real header of a PNG or a JPEG and nothing else', () => {
-  assert.deepEqual(imageInfo(fakePng(1080, 1350)), { mime: 'image/png', width: 1080, height: 1350 });
-  assert.deepEqual(imageInfo(fakeJpeg(1080, 1350)), { mime: 'image/jpeg', width: 1080, height: 1350 });
+  assert.deepEqual(imageInfo(fakePng(1080, 1320)), { mime: 'image/png', width: 1080, height: 1320 });
+  assert.deepEqual(imageInfo(fakeJpeg(1080, 1320)), { mime: 'image/jpeg', width: 1080, height: 1320 });
   assert.deepEqual(imageInfo(fakeJpeg(3, 70000 % 65536)), { mime: 'image/jpeg', width: 3, height: 4464 });
 
   // a progressive JPEG (frame marker FFC2) after a comment segment and a table segment
-  const progressive = new Uint8Array([0xff, 0xd8, 0xff, 0xfe, 0x00, 0x05, 0x61, 0x62, 0x63, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc2, 0x00, 0x11, 0x08, 0x05, 0x46, 0x04, 0x38, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0, 0, 0, 0]);
-  assert.deepEqual(imageInfo(progressive), { mime: 'image/jpeg', width: 1080, height: 1350 });
+  const progressive = new Uint8Array([0xff, 0xd8, 0xff, 0xfe, 0x00, 0x05, 0x61, 0x62, 0x63, 0xff, 0xdb, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc2, 0x00, 0x11, 0x08, 0x05, 0x28, 0x04, 0x38, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0, 0, 0, 0]);
+  assert.deepEqual(imageInfo(progressive), { mime: 'image/jpeg', width: 1080, height: 1320 });
 
   assert.equal(imageInfo(null), null);
   assert.equal(imageInfo('JPEG'), null);

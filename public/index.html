@@ -220,7 +220,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .dr-steps li.stop .v::after { content: "stopped"; font-weight: 400; color: var(--ink-soft); }
 .dr-steps li.bad span:first-child { grid-column: 2 / -1; }
 .dr-pic { grid-area: pic; justify-self: center; width: 100%; max-width: 400px; margin: 0; }
-.dr-open { display: block; width: 100%; aspect-ratio: 4 / 5; padding: 0; border: 0; border-radius: 20px; overflow: hidden; background: #BFCFD3; cursor: zoom-in; box-shadow: var(--shadow-lg); }
+.dr-open { display: block; width: 100%; aspect-ratio: 9 / 11; padding: 0; border: 0; border-radius: 20px; overflow: hidden; background: #BFCFD3; cursor: zoom-in; box-shadow: var(--shadow-lg); }
 .dr-open img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .dr.wait .dr-open img { opacity: 0.35; }
 .dr-pic figcaption { margin-top: 12px; font-size: var(--text-small); line-height: var(--lh-small); color: var(--ink-soft); overflow-wrap: anywhere; }
@@ -490,14 +490,14 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
           </div>
         </div>
         <figure class="dr-pic">
-          <button type="button" class="dr-open" id="draw-open" aria-label="Open the picture large"><img id="draw-img" src="/brand/house-picture.webp" alt="The sample home as a drawn house, cut open: every saved thing is a paper tag in its room, from the attic down to the basement and out to the garage." width="1080" height="1350" loading="lazy"></button>
+          <button type="button" class="dr-open" id="draw-open" aria-label="Open the picture large"><img id="draw-img" src="/brand/house-picture.webp" alt="The sample home as a drawn house, cut open: every saved thing is a paper tag in its room, from the attic down to the basement and out to the garage." width="1080" height="1320" loading="lazy"></button>
           <figcaption id="draw-cap">The sample home as it starts out. Press the picture to see it large.</figcaption>
         </figure>
         <div class="dr-rec" id="draw-rec" hidden></div>
       </div>
     </div>
     <dialog class="dr-big" id="draw-big" aria-label="The house picture, large">
-      <img id="draw-bigimg" alt="" width="1080" height="1350">
+      <img id="draw-bigimg" alt="" width="1080" height="1320">
       <form method="dialog"><button class="chip">Close</button></form>
     </dialog>
   </section>

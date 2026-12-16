@@ -143,9 +143,10 @@ test('tags are packed widest first into the fewest rows, and every tag hangs exa
 
 // ---- the sheet ----
 
-test('the sheet is exactly 1080 x 1350, and the whole house is on it whatever the home looks like', () => {
+test('the sheet is exactly 1080 x 1320, and the whole house is on it whatever the home looks like', () => {
   assert.equal(SHEET.width * SHEET.scale, 1080);
-  assert.equal(SHEET.height * SHEET.scale, 1350);
+  assert.equal(SHEET.height * SHEET.scale, 1320);
+  assert.ok(SHEET.height / SHEET.width < 1.225, 'an iPhone cuts off whatever is higher than that in the chat');
   const homes = [{}, { counts: { kitchen: 8 } }, { counts: { attic: 9, kitchen: 20, basement: 12, garage: 7, door: 3 } }, { titleHeight: 64, counts: { living: 8 } }];
   for (const storeys of [0, 1, 2]) {
     for (const home of homes) {
@@ -184,6 +185,19 @@ test('a full room gets more of the sheet, and more things never make its band sm
   }
   const garage = frame({ counts: { garage: 5 } });
   assert.ok(garage.yardCols[YARD.indexOf('garage')] > empty.yardCols[YARD.indexOf('garage')], 'a part of the yard grows with its things');
+});
+
+test('a really full kitchen takes height from the bands with nothing in them, and width from its neighbours', () => {
+  const empty = frame();
+  const fridge = frame({ counts: { kitchen: 28, hall: 1, elsewhere: 3 } });
+  assert.ok(fridge.floors[1] >= 250, `six rows of small tags: ${fridge.floors[1]}`);
+  for (const [now, was, what] of [[fridge.roof, empty.roof, 'roof'], [fridge.floors[0], empty.floors[0], 'upper storey'], [fridge.base, empty.base, 'basement']]) assert.ok(now < was && now >= 94, `${what}: ${now}, ${was} before`);
+  assert.ok(fridge.cols[1] / fridge.cols[0] > 1.8 && fridge.cols[1] / fridge.cols[0] <= 2, 'up to twice as wide as a room next to it');
+  // a band that holds something keeps its height
+  const both = frame({ counts: { kitchen: 28, attic: 1, office: 1, basement: 1, car: 1 } });
+  assert.ok(both.roof >= 158 && both.floors[0] >= 150 && both.base >= 108 && both.yard >= 120, JSON.stringify(both));
+  // nothing gets lower as long as there is enough for everybody
+  assert.ok(frame({ counts: { kitchen: 3 } }).roof >= 158);
 });
 
 test('a long sign of a part of the yard gets the room it needs, and an impossible one changes nothing', () => {
@@ -354,7 +368,7 @@ const STREAM = [
   { step: 'ready', ms: 980, session: 'sbx_3f9a61c2', kernel: 'Linux 6.18.67', cores: 2, memory_mb: 1964 },
   { step: 'chrome', version: '159.0.8154.58' },
   { step: 'drawn', ms: 1610 },
-  { step: 'picture', type: 'image/jpeg', width: 1080, height: 1350, data: PICTURE },
+  { step: 'picture', type: 'image/jpeg', width: 1080, height: 1320, data: PICTURE },
   { step: 'closed', ms: 300, total_ms: 4900 },
 ];
 
@@ -389,7 +403,7 @@ test('every step of the stream becomes one line with the numbers the machine gav
     { state: 'ok', text: 'Machine ready: Linux 6.18.67', value: '0.98 s' },
     { state: 'run', text: 'Chrome 159.0.8154.58 is drawing' },
     { state: 'ok', text: 'House drawn', value: '1.61 s' },
-    { state: 'ok', text: 'Picture arrived', value: '1080 \u00D7 1350' },
+    { state: 'ok', text: 'Picture arrived', value: '1080 \u00D7 1320' },
     { state: 'ok', text: 'Machine deleted', value: '0.30 s' },
   ]);
   assert.deepEqual(run.receipt, [
@@ -397,13 +411,13 @@ test('every step of the stream becomes one line with the numbers the machine gav
     ['Kernel', 'Linux 6.18.67'],
     ['Machine', '2 cores, 1964 MB memory'],
     ['Chrome', '159.0.8154.58'],
-    ['Picture', '1080 \u00D7 1350 JPEG, 14 things'],
+    ['Picture', '1080 \u00D7 1320 JPEG, 14 things'],
     ['Steps', 'start 0.98 s, drawing 1.61 s, delete 0.30 s'],
     ['Total', '4.90 s'],
   ]);
   assert.equal(run.facts.picture, `data:image/jpeg;base64,${PICTURE}`);
   assert.equal(run.facts.gone, true);
-  assert.equal(play([{ step: 'start', items: 1 }, STREAM[4]]).receipt[0][1], '1080 \u00D7 1350 JPEG, 1 thing');
+  assert.equal(play([{ step: 'start', items: 1 }, STREAM[4]]).receipt[0][1], '1080 \u00D7 1320 JPEG, 1 thing');
   assert.deepEqual(play([{ step: 'hello' }, { nothing: 1 }, {}]), { facts: {}, lines: [], receipt: [] }, 'a step we do not know shows nothing');
 });
 
@@ -454,9 +468,9 @@ test('nothing is made up: a value that is missing or of the wrong kind leaves it
 test('only a real picture is shown: the three kinds a browser draws, as base64 and nothing else', async () => {
   const { play } = await houseRun();
   for (const [type, kind] of [['image/jpeg', 'JPEG'], ['image/png', 'PNG'], ['image/webp', 'WebP']]) {
-    const run = play([{ step: 'picture', type, width: 1080, height: 1350, data: PICTURE }]);
+    const run = play([{ step: 'picture', type, width: 1080, height: 1320, data: PICTURE }]);
     assert.equal(run.facts.picture, `data:${type};base64,${PICTURE}`);
-    assert.deepEqual(run.receipt, [['Picture', `1080 \u00D7 1350 ${kind}`]]);
+    assert.deepEqual(run.receipt, [['Picture', `1080 \u00D7 1320 ${kind}`]]);
   }
   assert.deepEqual(play([{ step: 'picture', type: 'image/jpeg', data: `${PICTURE}==` }]).lines, [{ state: 'ok', text: 'Picture arrived' }]);
   const bad = [
@@ -465,7 +479,7 @@ test('only a real picture is shown: the three kinds a browser draws, as base64 a
     { type: 'image/jpeg', data: `data:image/jpeg;base64,${PICTURE}` }, { type: 'image/jpeg', data: [PICTURE] }, { type: 'constructor', data: PICTURE },
   ];
   for (const picture of bad) {
-    const run = play([{ step: 'picture', width: 1080, height: 1350, ...picture }]);
+    const run = play([{ step: 'picture', width: 1080, height: 1320, ...picture }]);
     assert.equal(run.facts.picture, undefined, JSON.stringify(picture).slice(0, 60));
     assert.deepEqual(run.lines, [{ state: 'bad', text: 'The picture did not arrive in one piece. Please try again.' }]);
     assert.deepEqual(run.receipt, []);
@@ -519,8 +533,8 @@ test('the section on the front page: the button, the words, and the way it asks 
   assert.match(section, /<div class="dr-run" id="draw-run" hidden>/);
   assert.match(section, /<div class="dr still rv" id="draw-box">/);
   assert.match(html, /if \(!d \|\| d\.house_ready !== true\) return;\n\s+\$\('draw-run'\)\.hidden = false;/);
-  assert.match(section, /<img id="draw-img" src="\/brand\/house-picture\.webp" alt="[^"]{40,}" width="1080" height="1350" loading="lazy">/, 'the place of the picture is kept from the start');
-  assert.match(html, /\.dr-open \{[^}]*aspect-ratio: 4 \/ 5;/);
+  assert.match(section, /<img id="draw-img" src="\/brand\/house-picture\.webp" alt="[^"]{40,}" width="1080" height="1320" loading="lazy">/, 'the place of the picture is kept from the start');
+  assert.match(html, /\.dr-open \{[^}]*aspect-ratio: 9 \/ 11;/);
   // one line per step for a screen reader, a real button for the picture, a real dialog for the large one
   assert.match(section, /<ol class="dr-steps" id="draw-steps" aria-live="polite" aria-relevant="additions" aria-label="[^"]+"><\/ol>/);
   assert.match(section, /<button type="button" class="dr-open" id="draw-open" aria-label="Open the picture large">/);

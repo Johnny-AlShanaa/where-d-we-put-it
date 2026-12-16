@@ -2,8 +2,12 @@
 // how the sheet is shared out between the storeys. The page measures text with the real fonts and passes that in as
 // `measure`, so everything here can be tested with a ruler of its own.
 
-/** The picture is drawn on a sheet of 720 x 900 and shown one and a half times as big: exactly 1080 x 1350. */
-export const SHEET = { width: 720, height: 900, scale: 1.5 };
+/**
+ * The picture is drawn on a sheet of 720 x 880 and shown one and a half times as big: exactly 1080 x 1320. Not taller: an
+ * iPhone shows a picture in the chat up to 1.225 times as high as it is wide and cuts off the rest at the bottom (measured on
+ * a real one, where a sheet of 1080 x 1350 lost half of its last line).
+ */
+export const SHEET = { width: 720, height: 880, scale: 1.5 };
 const ELLIPSIS = '…';
 
 const letters = (text) => (typeof Intl !== 'undefined' && Intl.Segmenter ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment) : Array.from(text));
@@ -78,13 +82,16 @@ export function packRows(widths, room, gap = 0) {
 
 const clamp = (x, low, high) => Math.min(high, Math.max(low, x));
 const TAG_ROW = 44; // a tag at its normal size with the string above it
+const SMALL_ROW = 34; // the same for the smallest tags, which a really full room uses: about four in a row
+const MOST_ROWS = 8;
 // Per band: the least height for 0, 1 and 2 extra storeys, how many normal tags one row of it holds, what its sign and
-// its furniture take (`own`), and its share (`part`) of the height nobody needs.
+// its furniture take (`own`), its share (`part`) of the height nobody needs, and how low it goes (`lean`) when nothing is in
+// it while another room is too full.
 const BANDS = {
-  roof: { least: [158, 140, 122], own: 72, part: 1 },
-  storey: { least: [150, 118, 100], perRow: 1.5, own: 70, part: 1.2 },
-  base: { least: [108, 98, 88], perRow: 4.5, own: 60, part: 0.5 },
-  yard: { least: [120, 108, 96], perRow: 1.2, own: 58, part: 0.7 },
+  roof: { least: [158, 140, 122], lean: 130, own: 72, part: 1 },
+  storey: { least: [150, 118, 100], lean: 112, perRow: 1.5, own: 70, part: 1.2 },
+  base: { least: [108, 98, 88], lean: 94, perRow: 4.5, own: 60, part: 0.5 },
+  yard: { least: [120, 108, 96], lean: 106, perRow: 1.2, own: 58, part: 0.7 },
 };
 const WALLS = { top: 16, foot: 36, floors: 11, storey: 5, soil: 10 }; // what no band can have: margins, walls and floors
 const EAGER = 0.85; // how much of what a full room is short of it really gets: the house keeps its shape
@@ -107,6 +114,11 @@ export function underRidge({ roof, width = SHEET.width, sign }) {
 
 /** How many rows of tags a part needs, never counted beyond `most`: more than that is told as "+3 more". */
 const rowsFor = (things, perRow, most = 4) => Math.min(most, Math.ceil(things / perRow));
+/** What the tags of one room need in height: rows of normal tags, and more but lower rows of small ones when there are many. */
+function tagsHeight(things, perRow) {
+  const rows = Math.ceil(things / perRow);
+  return rows <= 4 ? rows * TAG_ROW : Math.max(4 * TAG_ROW, Math.min(MOST_ROWS, Math.ceil(things / 4)) * SMALL_ROW);
+}
 /** The attic is a triangle: its first row holds one tag, every row below holds more. */
 const atticRows = (things) => (things > 4 ? 3 : things > 1 ? 2 : things > 0 ? 1 : 0);
 
@@ -126,7 +138,7 @@ export function frame({ storeys = 0, perStorey = [], counts = {}, titleHeight = 
   const n = (id) => Math.max(0, counts[id] ?? 0);
   const most = (...ids) => Math.max(...ids.map(n));
   const top = WALLS.top + Math.round(titleHeight) + 6;
-  const storey = (key, things) => ({ key, ...BANDS.storey, rows: rowsFor(things, BANDS.storey.perRow) });
+  const storey = (key, things) => ({ key, ...BANDS.storey, rows: rowsFor(things, BANDS.storey.perRow), tags: tagsHeight(things, BANDS.storey.perRow) });
   const bands = [
     { key: 'roof', ...BANDS.roof, rows: atticRows(n('attic')) },
     ...Array.from({ length: s }, (_, i) => storey('extra', perStorey[i] ?? 0)),
@@ -137,27 +149,38 @@ export function frame({ storeys = 0, perStorey = [], counts = {}, titleHeight = 
   ];
   const fixed = top + WALLS.foot + WALLS.floors + WALLS.storey * s + WALLS.soil;
   const room = SHEET.height - fixed;
-  let spare = room - bands.reduce((sum, b) => sum + b.least[s], 0);
+  const least = bands.map((b) => b.least[s]);
+  let spare = room - least.reduce((a, b) => a + b, 0);
   // 1. what a band is short of for its tags
-  const short = bands.map((b) => Math.max(0, b.own + b.rows * TAG_ROW - b.least[s]) * EAGER);
+  const short = bands.map((b, i) => Math.max(0, b.own + (b.tags ?? b.rows * TAG_ROW) - least[i]) * EAGER);
   const asked = short.reduce((a, b) => a + b, 0);
+  // ... and when the sheet has not that much to give, the bands with nothing in them get lower for it
+  const slack = bands.map((b, i) => (b.rows ? 0 : Math.max(0, least[i] - b.lean)));
+  const free = slack.reduce((a, b) => a + b, 0);
+  const taken = Math.min(1, Math.max(0, asked - spare) / Math.max(1, free));
+  slack.forEach((x, i) => {
+    const less = Math.floor(x * taken);
+    least[i] -= less;
+    spare += less;
+  });
   const given = short.map((x) => Math.floor(asked > spare ? (x * spare) / asked : x));
   spare -= given.reduce((a, b) => a + b, 0);
   // 2. the rest goes to every band by its part
   const parts = bands.reduce((sum, b) => sum + b.part, 0);
-  const heights = bands.map((b, i) => b.least[s] + given[i] + Math.floor((spare * b.part) / parts));
+  const heights = bands.map((b, i) => least[i] + given[i] + Math.floor((spare * b.part) / parts));
   heights[bands.findLastIndex((b) => b.key === 'floors')] += room - heights.reduce((a, b) => a + b, 0); // what rounding left over
 
-  // Sideways: a column with a full room is up to a third wider than its neighbours, a part of the yard grows with its things.
-  const cols = [most('bedroom', 'living'), most('bathroom', 'kitchen'), most('office', 'hall')].map((x) => 1 + 0.07 * clamp(x - 2, 0, 5));
+  // Sideways: a column with a full room is up to a third wider than its neighbours, one with a really full room (a kitchen after
+  // a photo of the fridge) up to twice as wide; a part of the yard grows with its things.
+  const cols = [most('bedroom', 'living'), most('bathroom', 'kitchen'), most('office', 'hall')].map((x) => 1 + 0.07 * clamp(x - 2, 0, 5) + 0.05 * clamp(x - 8, 0, 12));
   // Every part is at least as wide as its drawing and its sign; what is left goes mostly to the parts that hold things.
   const sum = (list) => list.reduce((a, b) => a + b, 0);
   const signed = YARD.map((id) => Math.max(YARD_LEAST[id], Math.ceil((Number(signs[id]) || 0) + SIGN_AIR)));
-  const least = sum(signed) <= SHEET.width ? signed : YARD.map((id) => YARD_LEAST[id]); // signs nobody can make room for
-  const yardSpare = SHEET.width - sum(least);
+  const parted = sum(signed) <= SHEET.width ? signed : YARD.map((id) => YARD_LEAST[id]); // signs nobody can make room for
+  const yardSpare = SHEET.width - sum(parted);
   const weight = YARD.map((id) => (n(id) ? 1 + Math.min(n(id), 5) : 0.5));
   const total = sum(weight);
-  const yardCols = least.map((x, i) => x + Math.floor((yardSpare * weight[i]) / total));
+  const yardCols = parted.map((x, i) => x + Math.floor((yardSpare * weight[i]) / total));
   yardCols[YARD.indexOf('garden')] += SHEET.width - yardCols.reduce((a, b) => a + b, 0);
 
   const of = (key) => heights.filter((_, i) => bands[i].key === key);

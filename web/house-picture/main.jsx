@@ -1,5 +1,5 @@
 // The picture of a home that arrives in iMessage ("show me the house"): the house of the live map with every saved thing in
-// its room, as one still sheet. Chrome in a Luxor sandbox opens this page and photographs it at 1080 x 1350; the server puts
+// its room, as one still sheet. Chrome in a Luxor sandbox opens this page and photographs it at 1080 x 1320; the server puts
 // the home into window.__HOUSE__ before (src/house-picture.js). No network, no controls, nothing that moves.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -13,9 +13,9 @@ import './picture.css';
 
 // How a room is tried: the size of its tags and whether they stay above the furniture. The first that holds every tag wins:
 // big and clear of the furniture, else big over the furniture, else smaller.
-const SIZES = [20, 18, 16, 14, 12.5];
+const SIZES = [20, 18, 16, 14, 12.5, 11.5];
 const STEPS = [...SIZES.slice(0, 3).map((size) => [size, true]), ...SIZES.map((size) => [size, false])];
-const SMALL = [16, 14, 12.5, 11.5]; // what one long name may go down to on its own, before it is cut
+const SMALL = [16, 14, 12.5, 11.5, 10.5]; // what one long name may go down to on its own, before it is cut
 const px = (list) => list.map((x) => `${x}px`).join(' ');
 const el = (tag, className, ...children) => {
   const node = document.createElement(tag);
