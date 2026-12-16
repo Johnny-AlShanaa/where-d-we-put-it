@@ -87,7 +87,8 @@ export function turnContent(msg) {
 /**
  * Merge the parts of one batch into the single message the agent sees: text parts joined with a
  * line break in arrival order (empty ones skipped), photos in arrival order, and eventId, chatId,
- * sender, service and isGroup from the first part. One part is returned as it is.
+ * sender, service and isGroup from the first part. `messageId` is the message with the words (the one a reply belongs
+ * to), else the first; `photoMessageId` the one with the first photo. One part is returned as it is.
  * @param {object[]} parts parsed messages (see parseInbound), at least one
  */
 export function mergeParts(parts) {
@@ -97,6 +98,9 @@ export function mergeParts(parts) {
     ...first,
     text: parts.map((p) => p.text).filter(Boolean).join('\n'),
     media: parts.flatMap((p) => p.media ?? []),
+    messageId: (parts.find((p) => p.text) ?? first).messageId ?? null,
+    photoMessageId: parts.find((p) => p.media?.length > 0)?.messageId ?? null,
+    mentionsMe: parts.some((p) => p.mentionsMe === true),
   };
 }
 

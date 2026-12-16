@@ -6,6 +6,14 @@ import {
   parseInbound,
   sendToChat,
   isAttachmentNotReady,
+  startTyping,
+  stopTyping,
+  react,
+  sendPoll,
+  shareContactCard,
+  getChat,
+  createGroupChat,
+  nameGroupChat,
   SEND_TRANSIENT_DELAYS_MS,
   SEND_MAX_RETRY_AFTER_MS,
   SEND_BUDGET_MS,
@@ -90,6 +98,31 @@ test('parses the older message.received shape', () => {
   assert.equal(m.chatId, 'chat_2');
   assert.equal(m.sender, '+10000000001');
   assert.equal(m.text, 'hi');
+});
+
+test('the message id and a mention of our line are read from both shapes', () => {
+  const now = parseInbound({
+    data: {
+      id: 'msg_1',
+      chat: { id: 'chat_1', is_group: true },
+      sender_handle: { handle: '+10000000000' },
+      parts: [{ type: 'text', value: 'Tag, where is the drill?', mentions: [{ handle: '+10000000009', is_me: true, range: [0, 3] }] }],
+    },
+  });
+  assert.equal(now.messageId, 'msg_1');
+  assert.equal(now.mentionsMe, true);
+  assert.equal(now.isGroup, true);
+
+  const older = parseInbound({
+    data: {
+      chat_id: 'chat_2',
+      from: '+10000000001',
+      message: { id: 'msg_2', parts: [{ type: 'text', value: 'hi Anna', mentions: [{ handle: '+10000000002', is_me: false, range: [3, 7] }] }] },
+    },
+  });
+  assert.equal(older.messageId, 'msg_2');
+  assert.equal(older.mentionsMe, false, 'somebody else was named');
+  assert.equal(parseInbound({ data: { chat_id: 'c', from: '+10000000001', message: { parts: [{ type: 'text', value: 'x', mentions: null }] } } }).mentionsMe, false);
 });
 
 // ---- sending: errors carry status and body, error 2007 is retried ----
@@ -314,4 +347,58 @@ test('the log line of a retry has the status and the count, never the message', 
   const lines = console.warn.mock.calls.map((c) => c.arguments.join(' '));
   assert.ok(lines.some((l) => /send failed \(503\)/.test(l)));
   assert.ok(!lines.some((l) => l.includes('passport')));
+});
+
+// ---- native touches: one request each, with exactly what the Linq docs ask for ----
+
+test('a reply can be attached to the message it answers', async (t) => {
+  const state = mockLinq(t, [ok]);
+  await sendToChat('c1', [{ type: 'text', value: 'hi' }], { replyTo: 'msg_1' });
+  assert.deepEqual(state.bodies[0].message.reply_to, { message_id: 'msg_1', part_index: 0 });
+  await sendToChat('c1', [{ type: 'text', value: 'hi' }]);
+  assert.equal('reply_to' in state.bodies[1].message, false);
+});
+
+test('typing, tapback, poll, contact card and group chat requests', async (t) => {
+  const calls = [];
+  mockLinq(t, [ok]);
+  const inner = globalThis.fetch;
+  globalThis.fetch = (url, init) => {
+    calls.push(`${init.method} ${new URL(url).pathname.replace('/api/partner/v3', '')}`);
+    return inner(url, init);
+  };
+  const bodyOf = async (run) => {
+    let sent;
+    const f = globalThis.fetch;
+    globalThis.fetch = (url, init) => {
+      sent = init.body ? JSON.parse(init.body) : null;
+      return f(url, init);
+    };
+    await run();
+    globalThis.fetch = f;
+    return sent;
+  };
+
+  assert.equal(await bodyOf(() => startTyping('c 1')), null);
+  assert.equal(await bodyOf(() => stopTyping('c 1')), null);
+  assert.deepEqual(await bodyOf(() => react('m1', 'love')), { operation: 'add', type: 'love' });
+  const poll = await bodyOf(() => sendPoll('c1', ['Phone charger', 'Laptop charger']));
+  assert.deepEqual(poll.poll.options, [{ text: 'Phone charger' }, { text: 'Laptop charger' }]);
+  assert.match(poll.poll.idempotency_key, /^[0-9a-f-]{36}$/);
+  assert.equal(await bodyOf(() => shareContactCard('c1')), null);
+  await getChat('c1');
+  const group = await bodyOf(() => createGroupChat({ from: '+10000000009', to: ['+10000000000', '+10000000001'], text: 'Hello' }));
+  assert.deepEqual([group.from, group.to, group.message.parts], ['+10000000009', ['+10000000000', '+10000000001'], [{ type: 'text', value: 'Hello' }]]);
+  assert.deepEqual(await bodyOf(() => nameGroupChat('g1', { name: 'Home' })), { display_name: 'Home' });
+
+  assert.deepEqual(calls, [
+    'POST /chats/c%201/typing',
+    'DELETE /chats/c%201/typing',
+    'POST /messages/m1/reactions',
+    'POST /chats/c1/polls',
+    'POST /chats/c1/share_contact_card',
+    'GET /chats/c1',
+    'POST /chats',
+    'PUT /chats/g1',
+  ]);
 });

@@ -160,14 +160,16 @@ function resend(err) {
  * once or twice after a short wait (see resend), as long as the whole send stays under `budgetMs`.
  * @param {string} chatId
  * @param {object[]} parts
- * @param {{retryDelayMs?: number, maxRetries?: number, sleep?: (ms: number) => Promise<void>,
+ * @param {{replyTo?: string | null, retryDelayMs?: number, maxRetries?: number, sleep?: (ms: number) => Promise<void>,
  *          transientDelaysMs?: number[], budgetMs?: number, now?: () => number}} [opts]
+ *   replyTo: the id of a message in this chat; ours is shown attached to it (an iMessage inline reply).
  *   sleep, the delays and the clock are injectable so tests do not wait.
  */
 export async function sendToChat(
   chatId,
   parts,
   {
+    replyTo = null,
     retryDelayMs = SEND_RETRY_DELAY_MS,
     maxRetries = SEND_MAX_RETRIES,
     sleep = sleepMs,
@@ -183,7 +185,9 @@ export async function sendToChat(
   let transient = 0;
   for (;;) {
     try {
-      return await linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/messages`, { message: { parts, idempotency_key: key } });
+      return await linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/messages`, {
+        message: { parts, idempotency_key: key, ...(replyTo ? { reply_to: { message_id: replyTo, part_index: 0 } } : {}) },
+      });
     } catch (err) {
       if (hasMedia && notReady < maxRetries && isAttachmentNotReady(err)) {
         notReady++;
@@ -208,12 +212,15 @@ export async function sendToChat(
 /**
  * Pull the fields we need out of a message.received event.
  * Handles both webhook versions (2026-02-03 and 2025-01-01).
+ * `messageId` is the message itself (to react to it or to reply to it); `mentionsMe` is true when somebody named our
+ * line with an iMessage mention, which only exists in group chats.
  */
 export function parseInbound(event) {
   const d = event?.data ?? {};
   const parts = d.parts ?? d.message?.parts ?? [];
   return {
     eventId: event?.event_id,
+    messageId: d.id ?? d.message?.id ?? null,
     chatId: d.chat?.id ?? d.chat_id,
     isGroup: Boolean(d.chat?.is_group ?? d.is_group),
     sender: d.sender_handle?.handle ?? d.from_handle?.handle ?? d.from,
@@ -223,10 +230,72 @@ export function parseInbound(event) {
       .map((p) => p.value)
       .join('\n')
       .trim(),
+    mentionsMe: parts.some((p) => Array.isArray(p?.mentions) && p.mentions.some((m) => m?.is_me === true)),
     media: parts
       .filter((p) => p.type === 'media')
       .map((p) => ({ id: p.id, url: p.url, mime: p.mime_type, size: p.size_bytes, filename: p.filename })),
   };
+}
+
+// Native iMessage touches. Each one is a single request with no retry: they are extras, so the caller ignores a failure.
+
+/** Show the typing dots in a chat. They end with our next message, or by themselves after about 85 seconds. */
+export async function startTyping(chatId) {
+  await linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/typing`);
+}
+
+/** Take the typing dots away without sending a message. */
+export async function stopTyping(chatId) {
+  await linqFetch('DELETE', `/chats/${encodeURIComponent(chatId)}/typing`);
+}
+
+/** Put a tapback on a message: love, like, dislike, laugh, emphasize or question. */
+export async function react(messageId, type) {
+  await linqFetch('POST', `/messages/${encodeURIComponent(messageId)}/reactions`, { operation: 'add', type });
+}
+
+/**
+ * Send a poll into an existing chat. It has no question of its own: send that as a text first.
+ * @param {string} chatId
+ * @param {string[]} options at least two texts
+ * @returns {Promise<object>} the poll envelope of Linq (message_id and the options with their ids)
+ */
+export async function sendPoll(chatId, options) {
+  return linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/polls`, {
+    poll: { options: options.map((text) => ({ text })), idempotency_key: crypto.randomUUID() },
+  });
+}
+
+/** Offer our contact card (name and picture) in a chat where we already sent something. */
+export async function shareContactCard(chatId) {
+  await linqFetch('POST', `/chats/${encodeURIComponent(chatId)}/share_contact_card`);
+}
+
+/** A chat with its participants: {id, is_group, handles: [{handle, is_me, status, service}]}. */
+export async function getChat(chatId) {
+  return linqFetch('GET', `/chats/${encodeURIComponent(chatId)}`);
+}
+
+/**
+ * Open a group chat. The first message may hold no link. The same people give the existing group again, unless it was
+ * given a name.
+ * @param {{from: string, to: string[], text: string}} group
+ * @returns {Promise<object>} Linq's answer, with the new chat and its first message
+ */
+export async function createGroupChat({ from, to, text }) {
+  return linqFetch('POST', '/chats', {
+    from,
+    to,
+    message: { parts: [{ type: 'text', value: text }], idempotency_key: crypto.randomUUID() },
+  });
+}
+
+/** Give a group chat its name and picture (a public https address). */
+export async function nameGroupChat(chatId, { name, iconUrl = null }) {
+  await linqFetch('PUT', `/chats/${encodeURIComponent(chatId)}`, {
+    display_name: name,
+    ...(iconUrl ? { group_chat_icon: iconUrl } : {}),
+  });
 }
 
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;

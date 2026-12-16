@@ -419,3 +419,14 @@ test('nothing to say (an acknowledgement): no send, no out line, and the next me
   await s.processInbound(event([text('where is the tape?')]), 1);
   assert.equal(s.delivered.length, 1);
 });
+
+test('mergeParts: the message with the words, the one with the photo, and a mention in any part', () => {
+  const photo = { eventId: 'e1', messageId: 'm_photo', chatId: 'c', sender: 's', text: '', media: [{ id: 'a' }], mentionsMe: false };
+  const words = { eventId: 'e2', messageId: 'm_words', chatId: 'c', sender: 's', text: 'Tag, garage', media: [], mentionsMe: true };
+  for (const parts of [[photo, words], [words, photo]]) {
+    const merged = mergeParts(parts);
+    assert.equal(merged.messageId, 'm_words');
+    assert.equal(merged.photoMessageId, 'm_photo');
+    assert.equal(merged.mentionsMe, true);
+  }
+});

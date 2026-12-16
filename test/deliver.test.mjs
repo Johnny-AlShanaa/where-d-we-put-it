@@ -63,3 +63,24 @@ test('when the photo send got no answer at all (network), no second, different m
   await assert.rejects(() => deliverReply('c1', withPhotos, { send, warn: () => {} }), /fetch failed/);
   assert.equal(sent.length, 1, 'no text-only fallback: the reply with photos may be on its way');
 });
+
+test('replyTo is passed on, and a refused one is left out instead of losing the answer', async () => {
+  const sent = [];
+  const refuse = async (chatId, parts, opts) => {
+    sent.push({ parts, replyTo: opts?.replyTo ?? null });
+    if (opts?.replyTo) throw Object.assign(new Error('Linq POST -> 400'), { status: 400 });
+    return { ok: true };
+  };
+  const warnings = [];
+  const result = await deliverReply('c1', withPhotos, { replyTo: 'msg_1', send: refuse, warn: (line) => warnings.push(line) });
+  assert.deepEqual(result, { mediaSent: 2, textOnlyFallback: false }, 'the photos are still there');
+  assert.deepEqual(sent.map((s) => s.replyTo), ['msg_1', null]);
+  assert.equal(warnings.length, 1);
+  assert.doesNotMatch(warnings[0], /passport/);
+
+  // A send whose fate is open (a 5xx) is not repeated without it: that could deliver the answer twice.
+  const open = async () => {
+    throw Object.assign(new Error('Linq POST -> 500'), { status: 500 });
+  };
+  await assert.rejects(deliverReply('c1', [{ type: 'text', value: 'x' }], { replyTo: 'msg_1', send: open, warn: () => assert.fail('no second send') }));
+});
