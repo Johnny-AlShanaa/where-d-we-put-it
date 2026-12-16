@@ -162,6 +162,7 @@ test('the list of encrypted columns holds every column with user content, and ea
     join_requests: ['chat_id', 'hint'],
     home_groups: ['chat_id'],
     homes: ['name'],
+    move_boxes: ['name', 'room', 'back'],
     pending: ['payload'],
     undo_log: ['inverse', 'summary'],
     turns: ['text'],

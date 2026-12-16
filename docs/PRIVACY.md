@@ -19,6 +19,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 |---|---|---|
 | Item names, descriptions, places, tags, season | SQLite database `DATA_DIR/app.db` | Encrypted field by field (needs `DATA_KEY`) |
 | Place history of an item (from and to) | database | Encrypted |
+| The boxes of a move (`move_boxes`): the name of a box, its room, and what it needs to take one step back | database | Encrypted (`name`, `room`, `back`). The state (planned, packed, arrived, unpacked), the fragile mark, the version, who changed it last (a member id) and the times are plain, like ids and times elsewhere. The things in a box are ordinary items and protected as such |
 | Who has an item right now ("With Maria"), as the member said it or their own name | database | Encrypted (`items.held_by`) |
 | Who a thing is kept secret from (a present for Mia): who keeps it and the members it is hidden from | database | Encrypted (`items.secret`). The last secret day (`items.secret_until`) is a plain date. A secret is hidden from the people it names in every answer, page and list, and never shown in the family group or on the public turns |
 | Names of homes, display names of members, hints ("last 2 digits"), chat ids | database | Encrypted |
@@ -82,11 +83,12 @@ The companion web page has a live feed backed by `GET /api/turns`. It shows only
 | Dashboard links and sessions | 15 minutes and 2 hours |
 | Web tester sample homes | 24 hours, in memory only |
 | Items, places, history, photos | Until you delete them, or say "forget everything" |
+| The boxes of a move | Until the move is ended on the page, the box is taken out of it, or you say "forget everything" (the things in the boxes are ordinary items, see above) |
 | A photo that nothing uses (a message that failed after its photos were stored, a photo the answer did not use, a broken picture, a question that ran out) | Removed, file and record, right after that message, and by a clean-up at start and every 6 hours for what is at least an hour old. A photo stays while an item (a deleted one too, because undo brings it back), an open question or an undo step still points to it |
 
 A member's name is used where the home shows who saved a thing: in answers, the dashboard, the home list PDF and the messages to the owner (for example "Tom (***14) wants to join", which is masked without a name). It is asked for once, can be ignored, and the owner can correct or clear it in the dashboard. Whoever may erase the home is the owner's choice (off by default for everybody else), and the owner is told by name when somebody else did.
 
-"Forget everything" (the bot asks yes or no first, and for a voice message it asks you to type the YES, so a mishearing cannot delete a home) deletes the home's items, their history, their photos (the files too), open questions and undo steps. Deleted values are overwritten in the database file (`secure_delete`), and a photo file is removed from disk.
+"Forget everything" (the bot asks yes or no first, and for a voice message it asks you to type the YES, so a mishearing cannot delete a home) deletes the home's items, their history, their photos (the files too), the boxes of a move, open questions and undo steps. Deleted values are overwritten in the database file (`secure_delete`), and a photo file is removed from disk.
 
 ## Who else sees your data
 

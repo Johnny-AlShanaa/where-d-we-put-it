@@ -69,6 +69,7 @@ import { asksSomething, rememberQuestion, takeQuestion } from './core/last-quest
 import { FIRST_AFTER_MS, openReminderQuestion, scheduleLoans } from './core/reminders.js';
 import { remindText } from './core/remind-copy.js';
 import { reminderCommand } from './reminders.js';
+import { moveCommand } from './move.js';
 import { alikeOptions, alikeThings, MAX_ASKED } from './core/alike.js';
 import { MAX_POLL_OPTIONS, pollOptions } from './core/poll-options.js';
 import { isOpenGroupCommand } from './core/groups.js';
@@ -1698,6 +1699,11 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const remindAnswer = remindable && pending === null && mediaParts.length === 0 ? reminderCommand(db, { home, member, text, now }) : null;
   if (remindAnswer) return reply(remindAnswer);
 
+  // "box 3 arrived", "which boxes are missing?": the boxes of a move, answered here (src/move.js). Only in a home that has a move,
+  // for a sentence that is exactly that, and when nothing waits for an answer; anything else goes on to the model.
+  const moveAnswer = !questionOpen && mediaParts.length === 0 ? moveCommand(db, { home, member, text, now }) : null;
+  if (moveAnswer) return reply(moveAnswer.text);
+
   // "show me the house": the drawn home as a picture, answered here and never by the model (src/house-picture.js). Not with
   // photos and not while a question is open (the words may answer it). A saved thing named in the sentence ("House map")
   // keeps it with the model. In the family group it is a private thing, like the list: everybody reads along there.
@@ -2213,6 +2219,9 @@ export async function askInGroup(msg, deps, { home, text, asker }) {
   const now = clock(deps);
   const lang = detectLang(text) ?? homeLang(db, home.id);
   const question = takeQuestion(asker, now);
+  // "which boxes are missing?" and "is box 3 here?" in the moving-day list: anybody may ask (names of boxes and rooms only), changing a box is for the people of the home.
+  const moved = question ? null : moveCommand(db, { home, member: null, text, now, canChange: false });
+  if (moved) return reply(moved.refused ? call(COPY.groupMembersOnly, moved.lang) : moved.text);
   // Nobody in the group is told apart from the others, so no secret is shown here (viewer null).
   const input = { text, catalog: catalog(db, home.id, null, undefined, now), places: places(db, home.id, null, now), defaultLang: lang };
   if (question) input.pending = { kind: 'question', payload: question };

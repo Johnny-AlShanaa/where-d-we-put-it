@@ -421,6 +421,7 @@ dialog { color: var(--ink); }
         </div>
         <p class="meta"><a id="map-link" href="/map">See your home as a live map</a></p>
         <p class="meta"><a id="labels-link" href="/labels#my-boxes">Print labels for your boxes</a></p>
+        <p class="meta"><a id="move-link" href="/move">Plan a move, box by box</a></p>
         <p class="meta" id="thing-count" aria-live="polite"></p>
         <div id="thing-list"></div>
         <p class="meta foot-note">To wipe everything, text <code>forget everything</code> to the bot.</p>
@@ -1495,6 +1496,7 @@ dialog { color: var(--ink); }
       if (MODE === 'demo') {
         $('map-link').href = '/map?demo=1';
         $('labels-link').href = '/labels?demo=1#my-boxes';
+        $('move-link').href = '/move?demo=1';
       }
       $('banner-text').textContent = MODE === 'demo'
         ? 'Sample home. Changes here are not real and reset within a day.'

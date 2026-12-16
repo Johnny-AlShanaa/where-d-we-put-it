@@ -306,8 +306,12 @@ function touchesHidden(db, homeId, inverse, viewer, now) {
   const members = lazyMembers(db, homeId);
   const get = db.prepare('SELECT * FROM items WHERE id = ? AND home_id = ?');
   return (Array.isArray(ops) ? ops : []).some((op) => {
-    const row = typeof op?.item_id === 'string' ? get.get(op.item_id, homeId) : null;
-    return Boolean(row) && !canSee(members, rowToItem(row), viewer, now);
+    // a step of a box of the move (set_box) lists the things it moved in `moves`
+    const ids = [op?.item_id, ...(Array.isArray(op?.moves) ? op.moves.map((m) => m?.item_id) : [])];
+    return ids.some((id) => {
+      const row = typeof id === 'string' ? get.get(id, homeId) : null;
+      return Boolean(row) && !canSee(members, rowToItem(row), viewer, now);
+    });
   });
 }
 
@@ -420,6 +424,43 @@ const holderOp = (item) => ({ op: 'set_holder', item_id: item.id, holder: item.h
 /** The inverse op that puts back what was kept secret about an item (nothing, when it was no secret). */
 const keptOp = (item) => ({ op: 'set_secret', item_id: item.id, secret: item.secret ?? null, until: item.secret_until ?? null });
 
+const BOX_STATES = ['planned', 'packed', 'arrived', 'unpacked'];
+
+/**
+ * Take back one step of a box of the move (src/core/move.js): the things it moved go back to where they were, and the box
+ * to the state, room and `back` record it had before (its version goes up, like with every change). Like every undo it puts
+ * things back wherever they are now. Null when there was nothing to put back (the box and the things are gone).
+ * @returns {{name: string, home_id: string, secret?: object, secret_until?: string} | null} an item-like for the line that says
+ *   what was undone: the name of the box, carrying the secret of a thing it moved (if one is still kept) so that the caller
+ *   neither names the box to somebody who must not know nor puts the answer on the public mirror
+ */
+function restoreBox(db, homeId, op, memberId, now) {
+  let touched = false;
+  const members = lazyMembers(db, homeId);
+  let kept = null;
+  for (const m of Array.isArray(op.moves) ? op.moves : []) {
+    const before = typeof m?.item_id === 'string' && typeof m.place === 'string' ? setPlace(db, homeId, m.item_id, m.place, memberId, now) : null;
+    if (!before) continue;
+    touched = true;
+    if (!kept && stillSecret(members, before, now)) kept = before;
+  }
+  const box = db.prepare('SELECT id FROM move_boxes WHERE id = ? AND home_id = ?').get(String(op.box_id), homeId);
+  if (box && BOX_STATES.includes(op.state) && typeof op.room === 'string' && op.room) {
+    db.prepare('UPDATE move_boxes SET state = ?, room = ?, back = ?, version = version + 1, by_member = ?, updated_at = ? WHERE id = ? AND home_id = ?').run(
+      op.state,
+      seal(db, 'move_boxes.room', op.room),
+      seal(db, 'move_boxes.back', typeof op.back === 'string' ? op.back : null),
+      memberId,
+      now,
+      box.id,
+      homeId,
+    );
+    touched = true;
+  }
+  if (!touched) return null;
+  return { name: text(op.name, 120), home_id: homeId, ...(kept ? { secret: kept.secret, secret_until: kept.secret_until } : {}) };
+}
+
 /**
  * Revert the member's last action. The inverse ops run newest first.
  * In the group chat (viewer null) a step that touched a secret is neither shown nor undone: it stays for the private chat,
@@ -460,6 +501,7 @@ export function undoLast(db, { home, member, viewer = AS_MEMBER, now = Date.now(
       else if (op.op === 'set_photo') done = setPictured(db, homeId, op.item_id, op.photo_id && getPhoto(db, homeId, op.photo_id) ? op.photo_id : null, now);
       else if (op.op === 'set_secret') done = setKept(db, homeId, op.item_id, op.secret, op.until, now);
       else if (op.op === 'touch') done = rawItem(db, homeId, op.item_id); // saved again as it was: nothing to put back
+      else if (op.op === 'set_box') done = restoreBox(db, homeId, op, memberId, now); // one step of a box of the move, with the things it moved
       if (done) applied++;
       if (done && (stillSecret(members, done, now) || stillSecret(members, after(op.item_id) ?? done, now))) secret = true;
       // a thing that is hidden from the member is put back like the rest but never named
@@ -915,6 +957,7 @@ export function forgetAll(db, home) {
       .map((r) => r.path);
     db.prepare('DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE home_id = ?)').run(homeId);
     db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
+    db.prepare('DELETE FROM move_boxes WHERE home_id = ?').run(homeId); // a move in progress is part of what the home remembers
     // media.js creates photo_uploads (the Linq attachment cache) lazily: it may not exist yet.
     const cache = db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'photo_uploads'").get();
     if (cache) db.prepare('DELETE FROM photo_uploads WHERE photo_id IN (SELECT id FROM photos WHERE home_id = ?)').run(homeId);
@@ -926,3 +969,6 @@ export function forgetAll(db, home) {
     return paths;
   });
 }
+
+/** What src/core/move.js needs of the place and row rules above, so that a box of the move reads and moves things exactly like `movePlace`. */
+export { normPlace, rawItem, rowToItem, setPlace, splitPlace };

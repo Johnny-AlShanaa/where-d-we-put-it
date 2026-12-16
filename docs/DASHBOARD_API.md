@@ -40,6 +40,8 @@ There is no way to log in with a password, and no way to extend a session: the o
 | 400 | `cannot_remove_owner` | `DELETE` of the owner member |
 | 400 | `invalid_place` | `PATCH` of an item: `place` is missing, empty or over 200 characters, or `from` is not a string |
 | 400 | `invalid_session` | demo only: no valid session id |
+| 400 | `invalid_room` | moving day: `room` of a box is missing, empty or not a string (a long one is cut to 60 characters) |
+| 400 | `invalid_things` | moving day: `things` or `add` is not a list of at most 40 strings |
 | 401 | `invalid_token` | the magic link token is unknown, used, expired or malformed (all the same answer) |
 | 401 | `unauthorized` | no session, session expired, or the owner left the home. The server also clears the cookie |
 | 403 | `owner_only` | the session's member is no longer the owner of the home |
@@ -49,6 +51,10 @@ There is no way to log in with a password, and no way to extend a session: the o
 | 409 | `place_changed` | `PATCH` of an item: it is not at `from` any more; the answer also has `"place"`, where it is now |
 | 409 | `nothing_to_undo` | `POST /api/home/undo`: there is no last change |
 | 409 | `nothing_saved` | `POST /api/home/export` of a home with no things |
+| 409 | `name_taken` | `POST /move/boxes`: a box of the move already has that name (capitals and extra spaces do not matter) |
+| 409 | `too_many` | `POST /move/boxes`: the move already has 100 boxes |
+| 409 | `changed` | `PATCH` or `DELETE` of a box: somebody changed it since the page read it (its `version` is not the one sent); nothing was changed, the answer also has `"box"`, the box as it is now |
+| 409 | `not_allowed` | `PATCH` or `DELETE` of a box: that step is not possible now (more than one state at a time, a thing added to an unpacked box, a thing that is not in the box, removing a box that has arrived); nothing was changed, the answer also has `"box"` |
 | 413 | `body_too_large` | body over 20,000 bytes |
 | 415 | `unsupported_media_type` | a state-changing request without `Content-Type: application/json` |
 | 429 | `too_many_requests` | rate limit; the `Retry-After` header has the seconds. On `export` the answer also has `"scope"`: `home`, `session`, `ip` or `day` |
@@ -76,6 +82,11 @@ There is no way to log in with a password, and no way to extend a session: the o
 | POST | `/api/home/undo` | take back the owner's last change |
 | GET | `/api/home/photos/:id` | the photo of an item (`:id` is the item id) |
 | POST | `/api/home/export` | the home list as a PDF, made in a Luxor sandbox (section 6) |
+| GET | `/api/home/move` | moving day: the boxes of the move and the boxes already saved (section 6) |
+| POST | `/api/home/move/boxes` | add a box |
+| PATCH | `/api/home/move/boxes/:id` | change a box: its state, room, fragile mark, things (checked against its `version`) |
+| DELETE | `/api/home/move/boxes/:id` | take a box out of the move (only while planned or packed) |
+| DELETE | `/api/home/move` | the move is over: the boxes are gone, the things keep their places |
 
 Demo twin (section 8), only when the server runs with `DEMO_API=1`:
 
@@ -94,6 +105,11 @@ Demo twin (section 8), only when the server runs with `DEMO_API=1`:
 | GET | `/api/demo/home/photos/:id` (always 404, the sandbox has no photos) |
 | POST | `/api/demo/home/reset` |
 | POST | `/api/demo/home/export` (2 an hour per session) |
+| GET | `/api/demo/home/move` (the first read of a sample home makes its sample move) |
+| POST | `/api/demo/home/move/boxes` |
+| PATCH | `/api/demo/home/move/boxes/:id` |
+| DELETE | `/api/demo/home/move/boxes/:id` |
+| DELETE | `/api/demo/home/move` |
 
 ## 4. Session
 
@@ -264,6 +280,34 @@ Success: `200`, `Content-Type: application/pdf`, `Content-Disposition: attachmen
 
 Errors are JSON as usual: `409 nothing_saved` (empty home, nothing is counted), `429 too_many_requests` with `scope` and `Retry-After` (3 lists an hour per home; `day` means the daily cap of the whole app, `LUXOR_DAILY_CAP`, is used up), `503 not_configured` (no `LUXOR_API_KEY`), `503 busy` (`Retry-After: 20`), `504 render_timeout`, `502 render_failed`. There is never a made-up file: when the sandbox cannot make the PDF the answer is one of these errors. Show your own plain text for each. The demo twin has the same answers with its own limits (section 8).
 
+### Moving day: `/api/home/move` (page: `GET /move`)
+
+The boxes of a move. A box goes `planned`, `packed`, `arrived`, `unpacked`, and its things follow it: when it arrives they are at `<room>, <box name>`, when it is unpacked they are at `<room>`, so "where are the plates?" answers the box before and the kitchen after. It is the same rule as the chat words ("box 3 arrived"), so a page and a chat message can never disagree. Nobody's `held_by` changes. A box is a row of its own (`move_boxes`); its things are the saved things whose place ends in the box's name, so a thing texted into "Box 3" is in the box without any bookkeeping.
+
+**`GET /api/home/move`** answers `200`:
+
+```json
+{
+  "boxes": [
+    { "id": "<uuid>", "name": "Box 1", "room": "Kitchen", "state": "arrived", "fragile": true,
+      "things": [{ "id": "<item id>", "name": "plates" }], "version": 3, "by": "Anna", "mine": false, "at": 1790000000000 }
+  ],
+  "found": [{ "name": "Box 2", "place": "attic", "things": 2 }]
+}
+```
+
+`boxes` are in natural order of the name ("Box 2" before "Box 10"). `things` are only what the owner may see (a secret kept from them is not listed and not counted); an unpacked box has `things: []` because its things are now simply in the room. `by` is the name of the member who changed the box last (or `null`), `mine` is true when that was the reader, `at` the time of that change in milliseconds. `found` are the boxes the home had saved before the move (a place like "attic, box 2" with things in it) that are not part of the move yet, with the number of things, so the page can offer to take them along: add a box with the same `name` and it takes them with it.
+
+**`POST /api/home/move/boxes`** adds a box. Body `{"room": "Kitchen", "name"?: "Fine china", "fragile"?: true, "things"?: ["plates", "glasses"]}`. `room` is needed (60 characters at most, longer is cut). Without `name` the box is the next free "Box N" (free among the boxes and the saved things and places too). Names are unique in the move, however they are written. `things` (at most 40) are saved at the box. Answer `201 {"box": {...}}`. Errors: `400 invalid_room`, `invalid_name`, `invalid_things`, `invalid_body`; `409 name_taken`, `409 too_many` (100 boxes).
+
+**`PATCH /api/home/move/boxes/:id`** changes one box. Body `{"version": <the version the page saw>, ...}` plus any of `state`, `room`, `fragile`, `add` (a list of things to save in the box) and `remove` (the id of a thing of the box to delete). `version` is always needed (`400 invalid_body` without it). One request is all or nothing and is one version step. A state is one step forward or one step back; the same state as now is ignored; two steps in one request are `409 not_allowed`. One step back puts back only the things that are still where that step put them (a thing somebody moved since is left alone). A new `room` of a box that has arrived moves its things along. Answer `200 {"box": {...}}`. Another `version` is `409 {"error": "changed", "box": {...}}`: nothing was changed, show the box as it is and let the person decide. `404 not_found` for an id that is not in this home.
+
+**`DELETE /api/home/move/boxes/:id`** with `{"version": n}` takes the box out of the move, only while it is `planned` or `packed` (else `409 not_allowed`). Its things stay where they are. Answer `200 {"ok": true}`; `409 changed` as above.
+
+**`DELETE /api/home/move`** ends the move: every box is gone and the things keep the places they have. Answer `200 {"ok": true}`.
+
+The chat can take the last box step back with the word "undo" (one step for everything one message moved); the page's own changes are not in "undo". The sample home (section 8) gets its sample move the first time `GET /api/demo/home/move` is read.
+
 ## 7. States the UI must show
 
 1. **Loading**, then the dashboard.
@@ -289,6 +333,7 @@ Only when the server runs with `DEMO_API=1`; otherwise every `/api/demo/home...`
 - Which home: the web tester's session id (the one that `POST /api/brain` already uses, kept in the page's `localStorage`). Send it in the `X-Demo-Session` header, or as `?session=<id>` (for example for an `<img>`). The id must match `^[A-Za-z0-9_-]{8,40}$`, else `400 invalid_session`. The dashboard and the web tester share that home, so what the tester saves shows in `items`.
 - The home is made on first use and holds 8 sample items (no photos), the visitor as owner, one sample member (`Anna`, German), one invite, and three sample join requests: one `pending`, one `expired`, one `locked`. Nobody is behind them. Approve and deny only change the state (`notified` is `{"requester": false, "owner": false}`); a `pending` sample request that ran out is renewed on the next read, so the state can always be shown. `POST /api/demo/home/reset` throws the home away and builds it again; it answers with the same body as `GET /api/demo/home`.
 - Nothing is ever sent to a phone. Homes disappear 24 hours after they were made.
+- The sample move: the first `GET /api/demo/home/move` of a sample home makes eight boxes (Box 1 to Box 8 in all four states, two of them fragile, made by the visitor and `Anna` minutes apart). A name the sample home already uses (it keeps things in "attic, box 2") is skipped for the next free number, so the sample "Box 2" is called "Box 9" and `found` offers the saved "Box 2". The move is made once per home: after `DELETE /api/demo/home/move` it does not come back, after `POST /api/demo/home/reset` the next read makes a fresh one. The sample move is not in anybody's "undo".
 - `languages[]` always leaves out the codes of `HIDDEN_LANGS`, even when a sample member uses one. The validation of invites and member languages is unchanged: any of the five codes is still accepted.
 - `house_ready` (the demo snapshot only, the real one has no such field): `true` when `POST /api/demo/house` can run (a Luxor key and snapshot are set and `LUXOR_HOUSE_DAILY_CAP` is not 0). When `false`, hide the "Draw this house" button. That route is not part of the dashboard API: it answers one JSON line per step (`application/x-ndjson`) and is described in `docs/LUXOR.md` and `docs/ARCHITECTURE.md`.
 - The export button (`POST /api/demo/home/export`) runs a real Luxor sandbox for the sample home's items. Its own limits: 2 lists an hour per session, 6 an hour per address, and the shared daily cap. The sample home has no photos.

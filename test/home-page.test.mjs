@@ -147,7 +147,7 @@ test('home.html holds no address of another host', () => {
   // what it does point at: its own server only
   const attrs = [...html.matchAll(/\s(?:src|href|action)="([^"]*)"/g)].map((m) => m[1]);
   assert.ok(attrs.length > 0);
-  for (const value of attrs) assert.match(value, /^(?:#[\w-]+|\/|\/map|\/labels#my-boxes|data:,)$/, `attribute value ${value}`);
+  for (const value of attrs) assert.match(value, /^(?:#[\w-]+|\/|\/map|\/labels#my-boxes|\/move|data:,)$/, `attribute value ${value}`);
   const cssUrls = [...html.matchAll(/url\(([^)]*)\)/g)].map((m) => m[1]);
   assert.deepEqual(cssUrls, ['/brand/fonts/BricolageGrotesque-Bold-subset.woff2'], 'the only file it loads: our own headline font');
   const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)?.[1] ?? '';

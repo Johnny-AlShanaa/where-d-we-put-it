@@ -253,6 +253,11 @@ async function mapPage(req, res) {
   await pageWithNumber(res, 'map.html', publicBaseUrl(process.env.PUBLIC_URL, req.headers)); // the share picture needs a full address
 }
 
+/** public/move.html: moving day, the boxes of a move (built from web/move/), with the visitor's own login or the sample home. */
+async function movePage(req, res) {
+  await pageWithNumber(res, 'move.html', publicBaseUrl(process.env.PUBLIC_URL, req.headers));
+}
+
 async function pageWithNumber(res, file, base = '') {
   const number = (process.env.LINQ_NUMBER || '').replace(/[^\d+]/g, '');
   const html = (await readFile(path.join(PUBLIC_DIR, file), 'utf8')).replaceAll('{{LINQ_NUMBER}}', number).replaceAll('{{BASE_URL}}', base);
@@ -357,6 +362,7 @@ const server = http.createServer(async (req, res) => {
     if (route === 'GET /box') return await boxPage(res);
     if (route === 'GET /labels') return await labelsPage(res);
     if (route === 'GET /map') return await mapPage(req, res);
+    if (route === 'GET /move') return await movePage(req, res);
     // The operator's page (the token is in the # part too). With the feature off it is a plain 404 like any other path.
     if (route === 'GET /admin' && adminApi.enabled()) return await adminPage(res);
 

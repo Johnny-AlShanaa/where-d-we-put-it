@@ -18,6 +18,8 @@ Text a photo of a box and where it went: "Christmas lights, garage, top shelf". 
 - **With an iPhone:** open [the page](https://where-d-we-put-it-production.up.railway.app) and tap "Text START". Any first message works.
 - **Without one:** the same page has a chat with a sample home.
 - **The live map:** open [the sample home](https://where-d-we-put-it-production.up.railway.app/map?demo=1), type "the drill is in the car now" and watch the tag fly. Then try "the lego is in the kids' room": the house has no kids' room yet, so it grows one.
+- **A real machine at work:** on the page, press "Draw this house" and watch a Linux sandbox start, draw the sample home and disappear.
+- **Moving day:** open [the sample move](https://where-d-we-put-it-production.up.railway.app/move?demo=1), check a box in at the door, then type "which boxes are missing?".
 
 Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 
@@ -60,6 +62,14 @@ Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Aw
 | A photo of the fridge and one of the pantry, then "what can I cook?" or "what am I missing for pancakes?" | Answers from the food you have, with a short recipe, and leaves out what is used up |
 | "we're out of milk", "what do we need to buy?", "bought the sugar" | Keeps one shopping list for the whole family |
 
+**Moving house**
+
+| You send | It does |
+|---|---|
+| "box 3 arrived", "boxes 3 and 5 are here" | Checks the boxes in, says which room they go to and which ones are still missing. The boxes are planned on the page `/move`, where everybody who carries sees the same list |
+| "is box 3 here?", "which boxes are missing?" | The true state, also in the family group |
+| "where are the plates?" | Box 1 while it is on the way, the kitchen once it is unpacked |
+
 **The family**
 
 | You send | It does |
@@ -78,7 +88,7 @@ In iMessage it also behaves like a person: typing dots while it works, a heart o
 
 - **Linq** carries everything: private chats, the family group, photos, voice messages, files, reactions, typing, the contact card. Every webhook is checked for its signature before anything else happens.
 - **Luxor** runs the heavy jobs, each in a fresh isolated sandbox that is closed right after: headless Chrome turns the home list into a PDF and draws the picture of the house, and an open speech model turns a voice message into words. The audio is never stored. What runs there and how to check a run: [`docs/LUXOR.md`](docs/LUXOR.md).
-- **Shelled** made the first version of the label maker (`/labels`) and of the live map (`/map`). Both were then fitted to the real data here.
+- **Shelled** made the first version of the label maker (`/labels`), of the live map (`/map`) and of the moving-day page (`/move`: three views, four states per box, a check-in at the door). All three were then fitted to the real data here.
 - One small, fast language model reads each message and answers with a checked decision. Node 22 and SQLite do the rest.
 
 ## How it works
@@ -115,7 +125,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | Route | What |
 |---|---|
 | `GET /` | Companion page: one-tap "Text START" button, web tester, live mirror |
-| `GET /map`, `GET /labels` | The live home map and the label maker. With `?demo=1` the map always shows the sample home |
+| `GET /map`, `GET /labels`, `GET /move` | The live home map, the label maker and moving day. With `?demo=1` they show the sample home |
 | `GET /brand/*` | Logo, icons, font and colour tokens from `public/brand` (`src/brand.js`): svg, png, woff2, css and txt only |
 | `GET /api/health` | Health check |
 | `GET /api/turns` | Last 5 turns of the `MIRROR_NUMBERS` senders only, redacted. Nothing when the list is empty |
@@ -205,10 +215,11 @@ src/demo.js         web tester homes
 src/demo-guard.js   web tester switch and rate limits
 src/brand.js        /brand/ static files and the public base URL
 public/index.html   companion page
-web/map/, web/labels/, web/house-picture/  source of the live map, the label maker and the house picture, built into public/ by npm run build:pages
+src/core/move.js    moving day: the boxes of a move and the rules between their states
+web/map/, web/labels/, web/move/, web/house-picture/  source of the live map, the label maker, moving day and the house picture, built into public/ by npm run build:pages
 docs/ARCHITECTURE.md  module contract and data model
 docs/LUXOR.md       what runs in the sandbox, setup, limits, how to verify a run
 docs/PRIVACY.md     what is stored, what is encrypted and how, retention, who else sees data
 ```
 
-Three dependencies at run time: the model SDK, the Luxor sandbox SDK and `sharp` for photos. No framework on the server. `/map` and `/labels` are small Preact pages, built ahead of time into one file each.
+Three dependencies at run time: the model SDK, the Luxor sandbox SDK and `sharp` for photos. No framework on the server. `/map`, `/labels` and `/move` are small Preact pages, built ahead of time into one file each.

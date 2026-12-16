@@ -709,7 +709,7 @@ test('a read of items with no viewer fails instead of leaking', () => {
 test('a new query on the items table is noticed: every file that has one is listed with its number of queries', () => {
   // Every read of items that reaches a person goes through canSee (src/core/items.js and src/core/dashboard.js). The queries
   // counted here are the ones that do that, or that never show a thing (counts for the admin, a sweep of photos, the rename of a
-  // holder, a lend check that is filtered afterwards). A new query changes a number and fails here: add it only after asking
+  // holder, a lend check that is filtered afterwards, the boxes of a move, whose things are filtered by canSee before a person is told). A new query changes a number and fails here: add it only after asking
   // whether what it reads can reach a person, and if so give it a viewer.
   const root = fileURLToPath(new URL('../src', import.meta.url));
   const hits = {};
@@ -724,7 +724,7 @@ test('a new query on the items table is noticed: every file that has one is list
     }
   };
   walk(root);
-  assert.deepEqual(hits, { 'core/admin.js': 3, 'core/dashboard.js': 2, 'core/homes.js': 5, 'core/items.js': 16, 'core/photo-sweep.js': 1, 'core/reminders.js': 1 });
+  assert.deepEqual(hits, { 'core/admin.js': 3, 'core/dashboard.js': 2, 'core/homes.js': 5, 'core/items.js': 16, 'core/move.js': 1, 'core/photo-sweep.js': 1, 'core/reminders.js': 1 });
   for (const file of ['agent.js', 'brain.js', 'group.js', 'home-api.js', 'home-list.js', 'home-export.js', 'server.js', 'inbound.js']) assert.equal(hits[file], undefined, `${file} reads items only through src/core/items.js`);
 });
 

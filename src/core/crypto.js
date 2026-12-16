@@ -39,6 +39,7 @@ export const ENCRYPTED_COLUMNS = Object.freeze({
   pending: Object.freeze(['payload']),
   undo_log: Object.freeze(['inverse', 'summary']),
   turns: Object.freeze(['text']),
+  move_boxes: Object.freeze(['name', 'room', 'back']),
 });
 
 /** The meta row that proves which key the data was sealed with (a known marker, sealed). */

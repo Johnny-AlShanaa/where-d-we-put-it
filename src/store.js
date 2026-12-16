@@ -237,6 +237,24 @@ const SCHEMA = `
     member_id TEXT PRIMARY KEY,
     at INTEGER NOT NULL
   );
+
+  -- Moving day (src/core/move.js): the boxes of a move in progress. What is in a box is not stored here: it is every
+  -- saved thing whose place ends in the box's name. name, room and back are sealed with the key (back: JSON, which
+  -- things were where before the last forward steps, so that a step can be taken back). Created by SCHEMA (idempotent).
+  CREATE TABLE IF NOT EXISTS move_boxes (
+    id TEXT PRIMARY KEY,
+    home_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    room TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('planned', 'packed', 'arrived', 'unpacked')),
+    fragile INTEGER NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1,
+    by_member TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    back TEXT
+  );
+  CREATE INDEX IF NOT EXISTS move_boxes_home ON move_boxes (home_id);
 `;
 
 /** Column names of a table. */

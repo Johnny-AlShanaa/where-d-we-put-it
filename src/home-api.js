@@ -35,6 +35,7 @@ import {
   setHomeMemberRights,
 } from './core/dashboard.js';
 import { MAX_PLACE_CHARS, undoLast } from './core/items.js';
+import { addBox, changeBox, finishMove, listMove, removeBox } from './core/move.js';
 import { detectType } from './media.js';
 import { readPhotoBytes } from './core/photo-files.js';
 import { SESSION_RE } from './demo.js';
@@ -57,6 +58,12 @@ const ROUTES = [
   { method: 'DELETE', pattern: /^\/items\/([^/]+)$/, name: 'itemRemove' },
   { method: 'PATCH', pattern: /^\/items\/([^/]+)$/, name: 'itemMove' },
   { method: 'POST', pattern: /^\/undo$/, name: 'undo' },
+  // moving day (src/core/move.js)
+  { method: 'GET', pattern: /^\/move$/, name: 'moveRead' },
+  { method: 'DELETE', pattern: /^\/move$/, name: 'moveFinish' },
+  { method: 'POST', pattern: /^\/move\/boxes$/, name: 'moveAdd' },
+  { method: 'PATCH', pattern: /^\/move\/boxes\/([^/]+)$/, name: 'moveChange' },
+  { method: 'DELETE', pattern: /^\/move\/boxes\/([^/]+)$/, name: 'moveRemove' },
   { method: 'GET', pattern: /^\/photos\/([^/]+)$/, name: 'photo' },
   { method: 'POST', pattern: /^\/reset$/, name: 'reset', demoOnly: true },
   { method: 'POST', pattern: /^\/export$/, name: 'export' },
@@ -274,6 +281,46 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
     undo(ctx, res) {
       const done = undoLast(db, { home: ctx.homeId, member: ctx.memberId, viewer: ctx.memberId, now: now() });
       return done.ok ? respond(res, 200, { ok: true }) : fail(res, 409, 'nothing_to_undo');
+    },
+
+    // ---- moving day: the boxes of a move (src/core/move.js; the rules and the version check are there) ----
+
+    /** The boxes and the boxes already saved in the home. The sample home gets its sample move the first time it is read. */
+    moveRead(ctx, res) {
+      if (demo) sandbox.seedMove(ctx.homeId, ctx.memberId);
+      respond(res, 200, listMove(db, { home: ctx.homeId, viewer: ctx.memberId, now: now() }));
+    },
+
+    moveAdd(ctx, res, _req, body) {
+      const done = addBox(db, { home: ctx.homeId, member: ctx.memberId, name: body.name, room: body.room, fragile: body.fragile, things: body.things, now: now() });
+      if (done.ok) return respond(res, 201, { box: done.box });
+      return fail(res, done.reason === 'name_taken' || done.reason === 'too_many' ? 409 : 400, done.reason);
+    },
+
+    /** One change of one box. `version` is the one the page saw: another version means nothing was changed and the box as it is comes back. */
+    moveChange(ctx, res, _req, body, [id]) {
+      if (!UUID_RE.test(id)) return fail(res, 404, 'not_found');
+      const { version, ...patch } = body;
+      const done = changeBox(db, { home: ctx.homeId, member: ctx.memberId, boxId: id, version, patch, now: now() });
+      if (done.ok) return respond(res, 200, { box: done.box });
+      if (done.reason === 'not_found') return fail(res, 404, 'not_found');
+      if (done.box) return respond(res, 409, { error: done.reason, box: done.box });
+      return fail(res, 400, done.reason);
+    },
+
+    moveRemove(ctx, res, _req, body, [id]) {
+      if (!UUID_RE.test(id)) return fail(res, 404, 'not_found');
+      const done = removeBox(db, { home: ctx.homeId, member: ctx.memberId, boxId: id, version: body.version, now: now() });
+      if (done.ok) return respond(res, 200, { ok: true });
+      if (done.reason === 'not_found') return fail(res, 404, 'not_found');
+      if (done.box) return respond(res, 409, { error: done.reason, box: done.box });
+      return fail(res, 400, done.reason);
+    },
+
+    /** The move is over: the boxes are gone, the things keep the places they have. */
+    moveFinish(ctx, res) {
+      finishMove(db, { home: ctx.homeId });
+      respond(res, 200, { ok: true });
     },
 
     async photo(ctx, res, _req, _body, [id]) {

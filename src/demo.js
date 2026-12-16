@@ -14,6 +14,8 @@ import { insertRequest, JOIN_TTL_MS, LOCK_MS } from './core/joins.js';
 import { addItems, undoGroup } from './core/items.js';
 import { asksForHouseIn } from './core/house-ask.js';
 import { handleInbound, HELP_RE, isDashboardCommand, parseJoin } from './agent.js';
+import { seedSampleMove } from './demo-move.js';
+import { hasMove } from './core/move.js';
 
 export const SESSION_RE = /^[A-Za-z0-9_-]{8,40}$/;
 export const DEMO_HOME_TTL_MS = 24 * 60 * 60 * 1000;
@@ -120,6 +122,7 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
   const deps = { db, brain: sandboxBrain, media: NO_PHOTOS, hash, now, uploadsEnabled: false, voiceOn };
   const busy = new Map(); // sender hash -> requests in flight: that home is not purged under them
   let lastPurge = 0;
+  const moveSeeded = new Set(); // the homes whose sample move was made
 
   /** Seed one demo home (about eight items). The seed is not an action: "undo" never reverts it. */
   function seed(home, member) {
@@ -218,6 +221,19 @@ export function createDemoSandbox({ brain, now = Date.now, db = openDb(':memory:
       db.prepare(`UPDATE join_requests SET created_at = ?, expires_at = ? WHERE home_id = ? AND status = 'pending' AND expires_at <= ?`).run(t, t + JOIN_TTL_MS, homeId, t);
     },
     homeCount: () => db.prepare('SELECT COUNT(*) AS n FROM homes').get().n,
+
+    /**
+     * The sample move (eight boxes) of a home, made the first time its move page is read and never before. Once is once: a
+     * move that was ended on the page does not come back (`moveSeeded` is in memory, like the sample home itself).
+     */
+    seedMove(homeId, ownerId) {
+      if (moveSeeded.has(homeId)) return;
+      if (moveSeeded.size > 4 * maxHomes) for (const id of moveSeeded) if (!db.prepare('SELECT 1 AS found FROM homes WHERE id = ?').get(id)) moveSeeded.delete(id);
+      moveSeeded.add(homeId);
+      if (hasMove(db, homeId)) return;
+      const people = db.prepare('SELECT id, display_name FROM members WHERE home_id = ?').all(homeId); // display_name is sealed with a data key: look in code
+      transaction(db, () => seedSampleMove(db, { homeId, ownerId, annaId: people.find((m) => m.display_name === 'Anna')?.id ?? null, now: now() }));
+    },
 
     /**
      * Answer one web message. Never throws for a normal brain failure: the agent turns it into its

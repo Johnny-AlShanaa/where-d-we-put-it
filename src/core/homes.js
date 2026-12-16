@@ -268,6 +268,7 @@ export function deleteHome(db, homeId) {
     db.prepare(`DELETE FROM reminders_off WHERE member_id IN (${memberIds})`).run(homeId);
     db.prepare(`DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE home_id = ?)`).run(homeId);
     db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
+    db.prepare('DELETE FROM move_boxes WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM invites WHERE home_id = ?').run(homeId);
     unlinkHomeGroups(db, homeId);
