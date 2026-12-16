@@ -1,7 +1,7 @@
 // Language detector, the reply language order and the fixed-copy table. No network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SUPPORTED_LANGS, baseLang, detectLang, resolveLang } from '../src/lang.js';
+import { SUPPORTED_LANGS, baseLang, detectLang, isCommonWord, resolveLang } from '../src/lang.js';
 import { MORE_LANGUAGES } from '../src/core/more-languages.js';
 import { COPY } from '../src/agent.js';
 import { INVITE_WORDS } from '../src/core/homes.js';
@@ -134,6 +134,13 @@ const OTHER_ARGS = {
   extraPhotos: [6],
   photosUnreadable: [[2, 5]],
 };
+
+test('a place at home is a signal of its own: "Fridge" alone is English, whatever was written before', () => {
+  for (const [t, lang] of [['Fridge', 'en'], ['kitchen drawer', 'en'], ['K\u00fchlschrank', 'de'], ['Keller', 'de'], ['la nevera', 'es'], ['Cocina', 'es'], ['frigo', 'fr'], ['garage', null], ['Box 7', null], ['JOIN TEA-31', null]]) assert.equal(detectLang(t), lang, t);
+  assert.equal(resolveLang('Fridge', { lang: 'ar' }), 'en');
+  assert.equal(resolveLang('garage', { lang: 'ar' }), 'ar');
+  assert.equal(isCommonWord('fridge'), false, 'it still says which place is meant');
+});
 
 test('the lines added to an answer of the model are in more languages, complete and with the JOIN code', () => {
   const more = Object.keys(MORE_LANGUAGES.nameAsk);

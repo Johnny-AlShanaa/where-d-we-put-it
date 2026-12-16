@@ -2,7 +2,7 @@
 // database first. Every item query is scoped by home id: an item of another home is never touched.
 import crypto from 'node:crypto';
 import { transaction } from '../store.js';
-import { foodKey, isShoppingList } from './food.js';
+import { foodKey, isShoppingList, namesFoodPlace, sameFoodTranslated } from './food.js';
 import { memberNames } from './homes.js';
 import { seal } from './crypto.js';
 
@@ -373,7 +373,7 @@ function saveAgain(db, homeId, before, { photo, count, description }, now) {
  * Save new items, all at one place (and all with the same photo, if any). More than MAX_ITEMS_PER_ADD items
  * are refused as a whole (an empty result), never cut. A thing that is already saved under the same name at the same
  * place is updated (saveAgain), so the same sentence or the same box photographed twice never makes a second entry.
- * What was used up there ("Eggs", count 0) is also found as "egg", and what was on a shopping list is bought: off the list.
+ * What was used up there ("Eggs", count 0) is also found as "egg", a food also under its name in another script, and what was on a shopping list is bought: off the list.
  * `undo`: pass an undoGroup() to batch several changes into one undo step; without it every call
  * records its own undo step.
  * @returns {{items: object[], summary: string}} items is empty when nothing valid was given
@@ -395,16 +395,18 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
     );
     const here = new Map(); // what is saved at this place already, by name
     const usedUp = new Map(); // and what was there and is used up, by kind of food
+    const food = []; // in a fridge or pantry: to find a food that is saved under its name in another language
     const toBuy = new Map(); // what is on a shopping list
     for (const row of db.prepare('SELECT * FROM items WHERE home_id = ? AND deleted_at IS NULL ORDER BY updated_at, rowid').all(homeId)) {
       if (normPlace(row.place) === normPlace(where)) {
         here.set(normPlace(row.name), row.id);
         if (row.count === 0) usedUp.set(foodKey(row.name), row.id);
+        if (namesFoodPlace(where)) food.push(rowToItem(row));
       } else if (isShoppingList(row.place)) toBuy.set(foodKey(row.name), row.id);
     }
     const ops = [];
     const saved = clean.map((c) => {
-      const known = here.get(normPlace(c.name)) ?? usedUp.get(foodKey(c.name));
+      const known = here.get(normPlace(c.name)) ?? usedUp.get(foodKey(c.name)) ?? food.find((f) => sameFoodTranslated(f, c))?.id;
       if (known) {
         ops.push(...saveAgain(db, homeId, getItem(db, homeId, known), { photo, count: c.count, description: c.description }, now));
         return known;

@@ -10,7 +10,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
-import { foodPlaceCaption, isShoppingList, namesFoodPlace } from './core/food.js';
+import { foodPlaceCaption, isShoppingList, knownFoodPlace, namesFoodPlace } from './core/food.js';
 import { cleanPersonName, MAX_NAME_CHARS } from './core/names.js';
 import { baseLang, detectLang, isCommonWord, SUPPORTED_LANGS } from './lang.js';
 
@@ -419,7 +419,7 @@ function prepare(input) {
   return { images, labelled, userText, shownIds: cat.shownIds, photoNums, places, photoOnly: images.length > 0 && !text, hasText: !!text, photoOfFood, said, names, rows, text, last, pending: input.pending ?? null };
 }
 
-const POSSESSIVE = /(?<!\p{L})(?:my|mine|mein\p{L}{0,2}|mis?|mon|ma|mes)(?!\p{L})|\p{Script=Arabic}\u064a(?!\p{L})|\u062a\u0628\u0639\u064a|\u0639\u0646\u062f\u064a/iu;
+const POSSESSIVE = /(?<!\p{L})(?:my|mine|mein\p{L}{0,2}|mis?|mon|ma|mes)(?!\p{L})|(?<!\p{L})(?!(?:\u0647\u064a|\u0641\u064a|\u0627\u0644\u0644\u064a|\u064a\u0644\u064a|\u0627\u0644\u062a\u064a|\u0627\u0644\u0630\u064a|\u0647\u0627\u064a|\u0634\u064a|\u0643\u064a|\u0623\u064a|\u062d\u0648\u0627\u0644\u064a|\u064a\u0639\u0646\u064a)(?!\p{L}))\p{Script=Arabic}+\u064a(?!\p{L})|\u062a\u0628\u0639\u064a|\u0639\u0646\u062f\u064a/iu;
 
 /** The member: their name, with "no name set" when it is only "Member N" and the role when the app knows it. */
 function memberLine(input) {
@@ -1062,12 +1062,22 @@ function soundsAlike(actions, { rows, said, hasText }) {
   return null;
 }
 
+/** Words of a saved thing or place that stand in Arabic in a reply for somebody who does not write it, else null. Not names of people. */
+function savedWordsIn(reply, asked, rows) {
+  if (!asked || asked === 'ar' || !rows) return null;
+  const words = reply.match(/\p{Script=Arabic}+/gu) ?? [];
+  const saved = [...rows.values()].map((row) => `${row.name} ${row.place}`).join(' ');
+  return words.find((w) => saved.includes(w)) ?? null;
+}
+
 /**
  * The reply is in another language than MESSAGE. Only between the languages that can be told apart here (detectLang):
  * returns a note for the second try, or null. Saved names in another script inside the reply do not count.
  */
-function otherLanguage({ lang, reply }, { text }) {
+function otherLanguage({ lang, reply }, { text, rows }) {
   const asked = detectLang(text);
+  const foreign = savedWordsIn(reply, asked ?? (text ? null : baseLang(lang)), rows);
+  if (foreign) return `the reply has ${foreign} in it, which somebody who writes "${asked ?? baseLang(lang)}" cannot read. Give the same decision, with every thing and place in the reply named in that language`;
   if (!asked || !SUPPORTED_LANGS.includes(baseLang(lang))) return null;
   const arabic = (reply.match(/\p{Script=Arabic}/gu) ?? []).length;
   const latin = (reply.match(/\p{Script=Latin}/gu) ?? []).length;
@@ -1088,7 +1098,9 @@ function askedForTheFridge({ actions, reply }, { photoOfFood, photoOnly, text })
 /** "Saved everything you showed me in the fridge" does not tell what can be asked for later: the names go under it. */
 function namedInReply(reply, actions, images) {
   const adds = images.length === 0 ? [] : actions.filter((a) => a.type === 'add_items' && namesFoodPlace(a.place));
-  const names = [...new Set(adds.flatMap((a) => a.items.map((it) => it.name)))];
+  // Names saved in another script are told in the language of the reply ("yogurt"), so they cannot be looked for in it.
+  const arabic = (s) => /\p{Script=Arabic}/u.test(s);
+  const names = [...new Set(adds.flatMap((a) => a.items.map((it) => it.name)))].filter((name) => arabic(name) === arabic(reply));
   if (names.length < 3) return reply;
   const said = reply.toLowerCase();
   const told = names.filter((name) => (name.toLowerCase().match(/\p{L}{3,}/gu) ?? [name.toLowerCase()]).some((word) => said.includes(word)));
@@ -1096,13 +1108,19 @@ function namedInReply(reply, actions, images) {
 }
 const MAX_NAMES_TOLD = 15;
 
+/** "You need to buy milk (<the same in Arabic>)": the name as it was saved says nothing to somebody who writes English. */
+function withoutOtherScript({ reply, lang }, text) {
+  if ((detectLang(text) ?? baseLang(lang)) === 'ar') return reply;
+  return reply.replace(/ ?\((?=[^()]*\p{Script=Arabic})[^()\p{Script=Latin}]*\)/gu, '');
+}
+
 /**
  * Three slips that need no second try, because the app knows better than the model:
  *  - the answer to "where is this?" saves the things of a photo without pointing at the photo: it would be lost;
  *  - a thing is moved to a place and saved there as a new one in the same answer: it is one thing;
  *  - a photo of box 7 is saved at "garage, Box 7", and "Box 7 is in the garage" is noted again, on some other thing.
  */
-function settle(decision, { pending, images, rows }) {
+function settle(decision, { pending, images, rows, text, places }) {
   const same = (a, b) => normPlace(a) === normPlace(b);
   const payload = pending?.kind === 'need_place' && images.length === 0 ? pending.payload : null;
   const waiting = payload && (payload.photoId || payload.photos?.length);
@@ -1111,7 +1129,8 @@ function settle(decision, { pending, images, rows }) {
   const unseen = waiting && payload.photo_unreadable === true && asked.length === 0 && decision.actions.filter((a) => a.type === 'add_items').length === 1;
   const moved = decision.actions.filter((a) => a.type === 'move_item').map((a) => ({ name: rows?.get(a.item_id)?.name, place: a.new_place }));
   const boxes = images.length === 0 ? [] : decision.actions.filter((a) => a.type === 'add_items').map((a) => normPlace(String(a.place).split(/[,\u060C]/).pop()));
-  const actions = decision.actions.flatMap((a) => {
+  const actions = decision.actions.flatMap((given) => {
+    const a = given.type === 'add_items' ? { ...given, place: knownFoodPlace(given.place, places) } : given.type === 'move_item' ? { ...given, new_place: knownFoodPlace(given.new_place, places) } : given;
     if (a.type === 'add_note' && boxes.some((box) => normPlace(a.note).startsWith(`${box} `))) return [];
     if (a.type !== 'add_items') return [a];
     const items = a.items.filter((it) => !moved.some((m) => same(m.name, it.name) && same(m.place, a.place)));
@@ -1123,7 +1142,7 @@ function settle(decision, { pending, images, rows }) {
     const [photo] = numbers;
     return [{ ...a, use_photo: true, ...(photo === null ? {} : { photo }), items }];
   });
-  return { ...decision, actions, reply: namedInReply(decision.reply, actions, images) };
+  return { ...decision, actions, reply: namedInReply(withoutOtherScript(decision, text), actions, images) };
 }
 
 // "What can we cook?" in the five languages: the question for ideas, not for the recipe of a dish they name.

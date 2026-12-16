@@ -267,8 +267,8 @@ test('a Latin message between hidden ones is shown, and so is a photo with no te
     t,
     [
       ['in', AR_QUESTION],
-      ['in', 'Christmas lights are in the attic, blue box'],
       ['out', AR_ANSWER],
+      ['in', 'Christmas lights are in the attic, blue box'],
       ['in', '', 1],
       ['in', `drill ${AR_QUESTION}`],
       ['in', FA_TEXT],
@@ -287,13 +287,17 @@ test('a Latin message between hidden ones is shown, and so is a photo with no te
   assert.deepEqual(Object.keys(turns[0]).sort(), ['at', 'direction', 'media', 'text', 'who']);
 });
 
-test('a photo without words goes with its answer: hidden answer, hidden photo', async (t) => {
+test('a message goes with its answer: hidden answer, hidden message, so nothing looks unanswered', async (t) => {
   const server = await startWithTurns(
     t,
     [
       ['in', '', 1],
       ['out', 'Saved in the fridge: eggs and milk.'],
       ['in', '', 1],
+      ['out', AR_ANSWER],
+      ['in', 'fridge', 2],
+      ['in', 'and what is in it?'],
+      ['out', AR_ANSWER],
       ['out', AR_ANSWER],
     ],
     ARABIC,
@@ -304,9 +308,9 @@ test('a photo without words goes with its answer: hidden answer, hidden photo', 
 test('with a long hidden history the mirror still shows 5 turns, the newest 5 that may be shown, in order', async (t) => {
   const rows = [];
   for (let i = 1; i <= 12; i++) {
-    rows.push(['in', `message ${i}`]);
     rows.push(['in', `${AR_QUESTION} ${i}`]);
     rows.push(['out', `${AR_ANSWER} ${i}`]);
+    rows.push([i % 2 ? 'in' : 'out', `message ${i}`]);
   }
   rows.push(['in', AR_QUESTION], ['out', AR_ANSWER]); // the very newest turns are hidden ones
   const server = await startWithTurns(t, rows, ARABIC);
@@ -318,7 +322,7 @@ test('with a long hidden history the mirror still shows 5 turns, the newest 5 th
 });
 
 test('with fewer than 5 turns to show, the mirror shows what there is; with none it is empty', async (t) => {
-  const some = await startWithTurns(t, [['in', AR_QUESTION], ['in', 'hello'], ['out', AR_ANSWER], ['out', 'Hi! I keep track of where things are.']], ARABIC);
+  const some = await startWithTurns(t, [['in', AR_QUESTION], ['out', AR_ANSWER], ['in', 'hello'], ['out', 'Hi! I keep track of where things are.']], ARABIC);
   assert.deepEqual((await some.turns()).map((x) => x.text), ['Hi! I keep track of where things are.', 'hello']);
   const none = await startWithTurns(t, [['in', AR_QUESTION], ['out', AR_ANSWER]], ARABIC);
   assert.deepEqual(await none.turns(), []);
@@ -334,7 +338,7 @@ test('MIRROR_HIDDEN_SCRIPTS empty or unset: nothing is hidden and nothing is war
 });
 
 test('two scripts: both are hidden, other scripts and Latin are shown; the list alone decides', async (t) => {
-  const rows = [['in', 'hello'], ['in', AR_QUESTION], ['in', RU_TEXT], ['out', HE_TEXT], ['out', FA_TEXT], ['out', 'Noted.']];
+  const rows = [['in', 'hello'], ['in', AR_QUESTION], ['in', RU_TEXT], ['out', HE_TEXT], ['out', FA_TEXT], ['out', 'Noted.']]; // one answer can be shown
   const both = await startWithTurns(t, rows, { MIRROR_HIDDEN_SCRIPTS: 'Arabic, Hebrew' });
   assert.deepEqual((await both.turns()).map((x) => x.text), ['Noted.', RU_TEXT, 'hello']);
   const hebrew = await startWithTurns(t, rows, { MIRROR_HIDDEN_SCRIPTS: 'Hebrew' });
@@ -344,7 +348,7 @@ test('two scripts: both are hidden, other scripts and Latin are shown; the list 
 });
 
 test('an invalid script name is ignored with one boot warning (no names, no text); the valid ones still apply', async (t) => {
-  const rows = [['in', 'where is the drill?'], ['in', AR_QUESTION], ['out', AR_ANSWER]];
+  const rows = [['in', AR_QUESTION], ['out', AR_ANSWER], ['in', 'where is the drill?']];
   const server = await startWithTurns(t, rows, { MIRROR_HIDDEN_SCRIPTS: 'Arabic,NotAScript' });
   await waitFor(() => server.output().includes('MIRROR_HIDDEN_SCRIPTS'), 'the boot warning');
   assert.equal(server.output().split('MIRROR_HIDDEN_SCRIPTS').length - 1, 1, 'exactly one warning');

@@ -58,13 +58,26 @@ const WORDS = {
   fr: 'ou est sont le la les un une des du de mon ma mes ton ta tes tu je j nous vous qui quoi qu que quel quelle dans sur sous avec pour pas ai suis en bonjour bonsoir salut coucou aide hey ciao',
 };
 
-const WEIGHTS = (() => {
+// Places at home that one language only has a word for. A photo often comes with nothing else ("Fridge"), and without
+// these the answer was in the language of the message before it. They are things people ask for, so not common words.
+const PLACES = {
+  en: 'fridge refrigerator freezer pantry larder kitchen basement cellar attic loft drawer shelf cupboard closet wardrobe hallway bedroom bathroom upstairs downstairs',
+  de: 'kuhlschrank gefrierschrank gefriertruhe tiefkuhler speisekammer vorratskammer kuche keller dachboden schublade regal schrank flur schlafzimmer wohnzimmer badezimmer abstellraum',
+  es: 'nevera frigorifico refrigerador heladera congelador despensa alacena cocina sotano atico cajon estante armario pasillo dormitorio bano',
+  fr: 'frigo refrigerateur congelateur cuisine cave grenier tiroir etagere armoire couloir chambre',
+};
+
+function ownersOf(...lists) {
   const owners = new Map();
-  for (const [lang, list] of Object.entries(WORDS)) {
-    for (const w of list.split(' ')) owners.set(w, [...(owners.get(w) ?? []), lang]);
+  for (const words of lists) {
+    for (const [lang, list] of Object.entries(words)) {
+      for (const w of list.split(' ')) owners.set(w, [...(owners.get(w) ?? []), lang]);
+    }
   }
   return owners;
-})();
+}
+const WEIGHTS = ownersOf(WORDS);
+const SIGNALS = ownersOf(WORDS, PLACES);
 
 /** True for the short words every sentence has ("the", "my", "der"): they say nothing about which thing is meant. */
 export const isCommonWord = (word) => WEIGHTS.has(word);
@@ -83,7 +96,7 @@ function latinWords(text) {
 
 /**
  * The language of a message when it has a real signal, else null. Arabic script means 'ar'. For Latin
- * text the common short words of en, de, es and fr are counted; a tie or no hit at all is no signal.
+ * text the common short words of en, de, es and fr and their words for places at home are counted; a tie or no hit at all is no signal.
  * Commands and codes ("JOIN TEA-31", "START", "?") and emoji carry no signal.
  * @returns {'en' | 'ar' | 'de' | 'es' | 'fr' | null}
  */
@@ -92,7 +105,7 @@ export function detectLang(text) {
   if (ARABIC.test(raw)) return 'ar';
   const score = { en: 0, de: 0, es: 0, fr: 0 };
   for (const word of latinWords(raw)) {
-    const owners = WEIGHTS.get(word);
+    const owners = SIGNALS.get(word);
     if (owners) for (const lang of owners) score[lang] += 1 / owners.length;
   }
   const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);

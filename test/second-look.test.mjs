@@ -297,7 +297,7 @@ test('"my ..." in a message tells the model whose place it is; without it the li
   for (const text of ['my gym bag is in my room', 'Die Tasche ist in meinem Zimmer', 'la bolsa est\u00e1 en mi cuarto', 'le sac est dans ma chambre', '\u0627\u0644\u0634\u0646\u0637\u0629 \u0628\u063a\u0631\u0641\u062a\u064a']) {
     assert.equal(await line(text), told, text);
   }
-  for (const text of ['the mystery box is in the attic', 'the bag is in the room', 'die Minze ist im Keller']) assert.equal(await line(text), 'Member 2 (no name set)', text);
+  for (const text of ['the mystery box is in the attic', 'the bag is in the room', 'die Minze ist im Keller', '\u0647\u064a \u0635\u0648\u0631\u0629 \u0627\u0644\u0628\u0631\u0627\u062f', '\u0634\u0648 \u0641\u064a \u0628\u0627\u0644\u062e\u0632\u0627\u0646\u0629', '\u0627\u0644\u0635\u0646\u062f\u0648\u0642 \u0627\u0644\u0644\u064a \u0628\u0627\u0644\u0642\u0628\u0648']) assert.equal(await line(text), 'Member 2 (no name set)', text);
 });
 
 // ---- slips the app puts right by itself ----

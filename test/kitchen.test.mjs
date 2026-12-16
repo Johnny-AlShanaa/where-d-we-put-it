@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import Anthropic from '@anthropic-ai/sdk';
 import { createBrain } from '../src/brain.js';
 import { COPY } from '../src/agent.js';
-import { foodKey, foodPlaceCaption, isShoppingList, namesFoodPlace } from '../src/core/food.js';
+import { addItems, catalog } from '../src/core/items.js';
+import { chatIdFor, makeWorld, memberRowByChat } from './helpers.mjs';
+import { foodKey, foodPlaceCaption, isShoppingList, knownFoodPlace, namesFoodPlace, sameFoodTranslated } from '../src/core/food.js';
 
 const row = (id, name, place, extra = {}) => ({ id, name, description: '', place, tags: [], seasonal: null, added_by_name: 'Sara', updated_at: Date.parse('2026-12-10T10:00:00Z'), ...extra });
 const FOOD = [row('f1', 'Eggs', 'kitchen, fridge', { count: 0 }), row('f2', 'Cheese', 'kitchen, fridge'), row('p1', 'Rice', 'kitchen, pantry', { count: 2 })];
@@ -187,7 +189,7 @@ function scripted(...answers) {
   const client = { messages: { create: async (params) => (sent.push(params), { id: 'm', type: 'message', role: 'assistant', model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ lang: 'en', show_photos: [], ...answers[sent.length - 1] }) }], usage: { input_tokens: 1, output_tokens: 1 } }) } };
   const brain = createBrain({ apiKey: 'k', model: 'm', client, log: () => {} });
   const image = { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg' };
-  return { sent, think: (text) => brain.think({ text, catalog: [], places: [], memberName: 'Sara', memberNamed: true, memberRole: 'owner', image }) };
+  return { sent, think: (text, extra = {}) => brain.think({ text, catalog: [], places: [], memberName: 'Sara', memberNamed: true, memberRole: 'owner', image, ...extra }) };
 }
 const things = (...names) => names.map((name) => ({ name, description: null, tags: [], seasonal: null, count: null }));
 
@@ -210,7 +212,56 @@ test('a reply that does not name what was saved from the fridge gets the names u
   assert.equal((await scripted(add('Saved everything.', 'garage')).think('garage')).reply, 'Saved everything.', 'only food: a box of tools is another matter');
 });
 
-test('ran out is understood with the Arabic "and" written onto the word', async () => {
+test('a home with Arabic names: an English reply is not filled up with them, and an Arabic name in brackets goes', async () => {
+  const names = ['\u0632\u0628\u0627\u062f\u064a', '\u0628\u064a\u0636', '\u062e\u0628\u0632', '\u0645\u0648\u0632'];
+  const save = (reply) => ({ reply, actions: [{ type: 'add_items', place: 'fridge', use_photo: true, items: things(...names) }] });
+  const plain = 'Saved in the fridge: yogurt, eggs, bread and bananas.';
+  assert.equal((await scripted(save(plain)).think('fridge')).reply, plain);
+  assert.equal((await scripted(save(`Saved in the fridge (${BARRAD}): yogurt (${names[0]}), eggs (6).`)).think('fridge')).reply, 'Saved in the fridge: yogurt, eggs (6).');
+  assert.match((await scripted({ lang: 'ar', ...save(names[0]) }).think(BARRAD)).reply, new RegExp(names[3]), 'an Arabic reply still gets them');
+});
+
+test('the same food saved in two languages is one thing; tags within one language do not make two things one', async () => {
+  const yogurt = { name: '\u0632\u0628\u0627\u062f\u064a', tags: ['\u0632\u0628\u0627\u062f\u064a', 'yogurt', 'dairy'] };
+  assert.equal(sameFoodTranslated(yogurt, { name: 'Yogurts', tags: ['dairy'] }), true);
+  assert.equal(sameFoodTranslated({ name: 'yogurt', tags: [] }, yogurt), true, 'either way round');
+  for (const other of [{ name: 'milk', tags: ['milk', 'dairy'] }, { name: 'dairy', tags: [] }, { name: yogurt.name, tags: ['yogurt'] }]) assert.equal(sameFoodTranslated(yogurt, other), false, other.name);
+  assert.equal(sameFoodTranslated({ name: 'bread', tags: [] }, { name: 'tortillas', tags: ['tortillas', 'bread'] }), false);
+
+  const w = await makeWorld();
+  await w.send('+10000000001', 'START');
+  const { id: member, home_id: home } = memberRowByChat(w.db, chatIdFor('+10000000001'));
+  addItems(w.db, { home, member, place: BARRAD, items: [yogurt] });
+  const { items } = addItems(w.db, { home, member, place: BARRAD, items: [{ name: 'yogurt', tags: [] }, { name: 'milk', tags: [] }] });
+  assert.deepEqual(items.map((i) => i.name), [yogurt.name, 'milk']);
+  addItems(w.db, { home, member, place: 'garage', items: [{ name: 'yogurt', tags: [] }] });
+  assert.equal(catalog(w.db, home).length, 3, 'another place is another thing');
+  await w.cleanup();
+});
+
+test('an English reply with an Arabic thing or place in it is asked for once more; the name of a person is left alone', async () => {
+  const rows = [row('f1', '\u062a\u0641\u0627\u062d', BARRAD)];
+  const none = (reply) => ({ reply, actions: [{ type: 'none' }] });
+  const a = scripted(none(`The apples are in ${BARRAD}.`), none('The apples are in the fridge.'));
+  assert.equal((await a.think('where are the apples?', { catalog: rows })).reply, 'The apples are in the fridge.');
+  const b = scripted(none('\u0639\u0644\u064a has the drill.'));
+  assert.equal((await b.think('who has the drill?', { catalog: rows })).reply, '\u0639\u0644\u064a has the drill.');
+  assert.equal(b.sent.length, 1);
+});
+
+test('the fridge is one place, whatever language it is named in; a second fridge with its own name stays one', async () => {
+  assert.equal(knownFoodPlace('Fridge', ['garage', BARRAD]), BARRAD);
+  assert.equal(knownFoodPlace('the fridge', ['K\u00fchlschrank']), 'K\u00fchlschrank');
+  assert.equal(knownFoodPlace('congelador', ['K\u00fchlschrank', 'Tiefk\u00fchlschrank']), 'Tiefk\u00fchlschrank', 'the freezer is not the fridge');
+  for (const [place, places] of [['fridge', ['Fridge']], ['fridge', ['garage fridge', 'kitchen, fridge']], ['garage fridge', [BARRAD]], ['pantry', [BARRAD]], ['garage', [BARRAD]], ['fridge', []]]) assert.equal(knownFoodPlace(place, places), place, `${place} in ${places}`);
+  const reply = 'Saved in the fridge: eggs.';
+  const { think } = scripted({ reply, actions: [{ type: 'add_items', place: 'fridge', use_photo: true, items: things('eggs') }] });
+  const d = await think('fridge', { places: [BARRAD] });
+  assert.equal(d.actions[0].place, BARRAD);
+  assert.equal(d.reply, reply, 'told in the language of the message');
+});
+
+test('ran out is understood with the Arabic "and"written onto the word', async () => {
   const ask = askBrain();
   for (const t of ['\u062e\u0644\u0635 \u0627\u0644\u062d\u0644\u064a\u0628', '\u0648\u062e\u0644\u0635\u062a \u0627\u0644\u0628\u0646\u062f\u0648\u0631\u0629']) assert.match((await ask(t)).said, /RAN OUT/, t);
 });

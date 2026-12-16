@@ -183,7 +183,7 @@ test('invited, a German question from an Arabic-invited person: German fixed cop
 test('invited, a statement with no language signal: the brain gets the invite language and the welcome line uses it', async () => {
   const { w } = await invitedWorld({ lang: 'fr' });
   w.brain.next = decision({ lang: 'fr', reply: 'Noté : les ciseaux sont dans le tiroir.' });
-  const r = await w.send(GUEST, 'scissors, kitchen drawer');
+  const r = await w.send(GUEST, 'scissors, garage box');
   assert.equal(w.brain.calls[0].defaultLang, 'fr');
   assert.match(r.parts[0].value, /^Noté : les ciseaux sont dans le tiroir\.\n\nBienvenue ! Te voilà dans la mémoire partagée de ta maison/);
   await w.cleanup();

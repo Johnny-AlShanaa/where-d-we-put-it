@@ -186,7 +186,7 @@ undo_log(id INTEGER PK, member_id TEXT, home_id TEXT, inverse TEXT /* JSON */,
 
 One order for every reply, fixed copies and the brain (`resolveLang` in src/lang.js):
 
-1. the language of the message text, when it has a real signal (`detectLang`): Arabic script means `ar`; Latin text is scored with common short words of en, de, es and fr (shared words count for each language they belong to, split between them), and a tie or no hit is no signal. Greetings and the help word of a language are a signal (hi, hallo, hola, bonjour, hilfe, ayuda, aide ...), words every language uses (hey, ciao) are listed under all of them and cancel out. Commands and codes (`JOIN TEA-31`, `START`, `HELP`, `?`) and emoji only have no signal;
+1. the language of the message text, when it has a real signal (`detectLang`): Arabic script means `ar`; Latin text is scored with common short words of en, de, es and fr (shared words count for each language they belong to, split between them), and a tie or no hit is no signal. Greetings and the help word of a language are a signal (hi, hallo, hola, bonjour, hilfe, ayuda, aide ...), words every language uses (hey, ciao) are listed under all of them and cancel out. So are the words for places at home (fridge, kitchen, Keller, nevera, frigo ...): a photo often comes with nothing else. Commands and codes (`JOIN TEA-31`, `START`, `HELP`, `?`) and emoji only have no signal;
 2. else `members.preferred_lang` (the default the home owner set);
 3. else `members.lang` (the last detected language: the brain's `lang` is saved there after every reply);
 4. else `en`.
@@ -221,7 +221,7 @@ The brain gets the result of steps 2 to 4 as `defaultLang` in its input (a `DEFA
 - The redacted mirror (`logTurn`, `GET /api/turns`) is separate: it holds redacted text of real turns only (a message that is only a 4-digit join code shows as `[code]`, a voice message as `Voice message`, never its words). Notifications and the dashboard link text are never written to it.
 - The admin API logs nothing per request except one line when the token exchange is over its limit. Admin contacts are never printed, a typo in `ADMIN_NUMBERS` is a count in one boot warning.
 - The dashboard API logs nothing per request. Messages it sends to members log the same `[turn] ... len=<n>` line, a failed one `[home] message to a member failed: HTTP <status>`. Tokens, sessions, codes, contacts and message text are never logged.
-- Turns written in a Unicode script listed in `MIRROR_HIDDEN_SCRIPTS` (comma separated script names, empty by default) are kept in the database but not shown in the public mirror. `recentTurns` reads the last 50 public turns, skips those (and a photo or voice message without words whose answer is skipped), and returns up to 5. An unknown name is ignored with one boot warning.
+- Turns written in a Unicode script listed in `MIRROR_HIDDEN_SCRIPTS` (comma separated script names, empty by default) are kept in the database but not shown in the public mirror. `recentTurns` reads the last 50 public turns, skips those and every message whose answers are all skipped (messages in a row are answered by the replies in a row after them), and returns up to 5. An unknown name is ignored with one boot warning.
 - Only turns with `public = 1` are in the mirror: those of the senders in `MIRROR_NUMBERS` (empty: nothing is shown, and the companion page says the demo phone has not texted lately). `inbound.js` sets the flag from `createNumberMatcher` (option `mirrorNumbers`, or `isMirrorSender` in tests). The turns of everyone else are stored (redacted, and encrypted with a key) for 7 days and never served. An unusable entry of the list is counted in one boot warning, never printed.
 - Startup (`src/server.js`) opens the database before listening: a malformed `DATA_KEY`, a key that does not belong to the data, or encrypted data with no key stops the server (exit 1, `[storage] ...`) and changes nothing. No key in production prints one line: `[config] DATA_KEY is not set: user data is stored unencrypted`. A key, a decrypted value or message text is never logged.
 
@@ -264,6 +264,10 @@ input = {
   // under a reply that does not say what was saved. Such a photo is read without the food that is used up and without the shopping
   // list (withoutMissingFood): the model names what it sees, and addItems() brings back what was used up and takes what was
   // bought off the list. src/core/food.js says which places hold food and which one is a shopping list.
+  // A home that writes in two languages keeps one fridge and one milk: knownFoodPlace() files "Fridge" under the fridge the
+  // home has, whatever its name there, and addItems() finds a food saved under its name in another script by its tags.
+  // otherLanguage() (second look) asks once more when a reply in English holds names saved in Arabic, withoutOtherScript()
+  // drops what is left of them in brackets.
   defaultLang?: string,                      // member's default reply language (preferred, else last detected, else 'en')
   budgetMs?: number,                         // what is left of the 15 s for the model, set by the agent (see the 15 s rule); clamped to 2.5 s .. 10 s
 }
