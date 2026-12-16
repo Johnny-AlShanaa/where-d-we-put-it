@@ -5,6 +5,7 @@ import { transaction } from '../store.js';
 import { seal } from './crypto.js';
 import { resolveLang, SUPPORTED_LANGS } from '../lang.js';
 import { cleanPersonName } from './names.js';
+import { unlinkHomeGroups } from './groups.js';
 
 /** About 100 short, easy English words for invite codes (WORD-NN). */
 export const INVITE_WORDS = [
@@ -257,7 +258,8 @@ export function createHomeFor(db, { senderHash, chatId = null, lang = null, hint
 export function deleteHome(db, homeId) {
   transaction(db, () => {
     const memberIds = `SELECT id FROM members WHERE home_id = ?`;
-    db.prepare(`DELETE FROM pending WHERE member_id IN (${memberIds})`).run(homeId);
+    // substr: the questions a member was asked in a group chat are kept as "<member id>|<group>" (src/agent.js, pendingKey)
+    db.prepare(`DELETE FROM pending WHERE substr(member_id, 1, 36) IN (${memberIds})`).run(homeId);
     db.prepare(`DELETE FROM join_requests WHERE home_id = ? OR sender_hash IN (SELECT sender_hash FROM members WHERE home_id = ?)`).run(homeId, homeId);
     db.prepare('DELETE FROM dashboard_tokens WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM dashboard_sessions WHERE home_id = ?').run(homeId);
@@ -266,6 +268,7 @@ export function deleteHome(db, homeId) {
     db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM invites WHERE home_id = ?').run(homeId);
+    unlinkHomeGroups(db, homeId);
     db.prepare('DELETE FROM members WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM homes WHERE id = ?').run(homeId);
   });
@@ -282,7 +285,7 @@ export function removeMember(db, homeId, memberId) {
   if (!row) return { ok: false, reason: 'not_found' };
   if (row.role === 'owner') return { ok: false, reason: 'cannot_remove_owner' };
   transaction(db, () => {
-    db.prepare('DELETE FROM pending WHERE member_id = ?').run(row.id);
+    db.prepare('DELETE FROM pending WHERE substr(member_id, 1, 36) = ?').run(row.id);
     db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(row.id);
     db.prepare('DELETE FROM join_requests WHERE sender_hash = ?').run(row.sender_hash);
     db.prepare('DELETE FROM dashboard_tokens WHERE member_id = ?').run(row.id);
@@ -325,7 +328,7 @@ export function moveMemberToHome(db, member, target, { now = Date.now() } = {}) 
     const aloneAndEmpty = oldMembers.length === 1 && itemRows === 0 && photoRows === 0;
 
     // The member's pending question and undo belong to the old home.
-    db.prepare('DELETE FROM pending WHERE member_id = ?').run(current.id);
+    db.prepare('DELETE FROM pending WHERE substr(member_id, 1, 36) = ?').run(current.id);
     db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(current.id);
     // Dashboard access belonged to the old home.
     db.prepare('DELETE FROM dashboard_tokens WHERE member_id = ?').run(current.id);

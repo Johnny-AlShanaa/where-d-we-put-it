@@ -34,6 +34,7 @@ export const ENCRYPTED_COLUMNS = Object.freeze({
   members: Object.freeze(['chat_id', 'display_name', 'hint']),
   invites: Object.freeze(['name', 'hint']),
   join_requests: Object.freeze(['chat_id', 'hint']),
+  home_groups: Object.freeze(['chat_id']),
   homes: Object.freeze(['name']),
   pending: Object.freeze(['payload']),
   undo_log: Object.freeze(['inverse', 'summary']),

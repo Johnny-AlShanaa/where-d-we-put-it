@@ -8,7 +8,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 - With a data key set on the server (`DATA_KEY`), everything you typed or sent is encrypted in the database and on disk: item names, places, descriptions, tags, member names, chat ids, the text of the message mirror, and your photos.
 - Server logs hold no message text and no phone numbers, only a pseudonym, a length and a timing.
 - Voice messages are turned into text in an isolated sandbox that has no network access and is closed right after. The audio is never saved: not in the database, not on disk, not in a log. Only the words are used, like typed text.
-- Group chats are ignored for now: what is written in a group the bot was added to is not stored, not shown, not counted and not sent to the AI model.
+- In a group chat the bot only reacts when it is called by name (or by an iMessage mention, or as the answer to a question it just asked you). Everything else said there is not stored, not shown, not counted and not sent to the AI model. Only the owner of a home can link a group to it, and only people of the home can change things from the group.
 - The public live feed on the website shows only the demo phone's own messages. Messages from real users are never shown there.
 - Message turns are deleted after 7 days. "Forget everything" wipes a home on the spot.
 - Your message text and photos do go to an AI model provider so the bot can understand them, and to an isolated sandbox when you ask for a PDF. A voice message goes to an isolated sandbox too, to be turned into text. That happens in transit only and is described below. Nothing is sent to anyone else.
@@ -24,6 +24,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 | The name a member goes by (said in chat, set by the owner in the dashboard, or given in an invite) | database (`members.display_name`) | Encrypted, like every other personal text. It is checked first: one line, up to 40 characters, no number or address |
 | Names and hints of people invited in advance | database | Encrypted |
 | Join requests: chat id and hint | database | Encrypted |
+| The group chat a home answers in: its chat id (and a keyed hash of it to find it) | database (`home_groups`) | The chat id is encrypted. Deleted when the home is erased or the group is left |
 | An open question to a member (what the bot asked and is waiting for) | database | Encrypted |
 | The undo step of each member (what to put back, and a one-line summary) | database | Encrypted |
 | The last question the bot asked you, with your message it was about (so a short answer like "the laptop one" makes sense) | memory of the server only | Never written to disk, gone with your next message or after 10 minutes |

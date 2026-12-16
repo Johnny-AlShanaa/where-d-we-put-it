@@ -22,6 +22,11 @@
 // The work starts when the part arrives, in the quiet time above, and the batch is handled with the transcript as its
 // text. If that cannot work, the person gets one short honest line instead of the agent's answer.
 //
+// A message in a group chat is only looked at when it calls the bot (src/group.js, src/core/groups.js): everything else is
+// dropped at once, with no turn, no ping, no typing dots and one log line that holds no sender and no length. A photo
+// alone is held for the quiet time like in the private chat, because its caption may be the call. A batch that was not
+// called is dropped at the end of the wait. Voice in a group is never read. The reply is attached to the message it answers.
+//
 // A reply may also carry `followUp`: {chatId, job, cancel?}, a slow job (the home list PDF, made in a Luxor sandbox)
 // whose result is sent to the same chat later. The job starts once the reply is delivered and is not part
 // of the chat's queue while it runs (the chat keeps answering other messages). When it ends, its result
@@ -42,6 +47,10 @@ import { handleInbound } from './agent.js';
 import { isAdminCommand } from './core/admin.js';
 import { deliverReply } from './deliver.js';
 import { isAudioPart } from './voice.js';
+import { handleGroup, isGroupCall } from './group.js';
+import { takeAnswer } from './core/groups.js';
+
+const GROUP_IGNORED = '[group] message ignored';
 
 /** Quiet time after the last part before the batch is handled. */
 export const DEFAULT_COALESCE_MS = 2000;
@@ -119,7 +128,8 @@ export function mergeParts(parts) {
  *   text in front of the agent: `prefetch(msg)` starts it when a message arrives, `handle(msg, next)` runs when the batch
  *   is handled and calls `next` (the agent) with the transcript as the text. Without it audio parts reach the agent as
  *   they are (and are ignored there). `native` (src/native.js, wired by server.js when the Linq key is set) adds the iMessage
- *   touches; off (null) by default, so a test never calls Linq. `coalesceMs` and `coalesceMaxMs` default to the
+ *   touches; off (null) by default, so a test never calls Linq. `handleGroupMessage` answers a called message of a group
+ *   chat (default: src/group.js, same deps as the agent). `coalesceMs` and `coalesceMaxMs` default to the
  *   env values COALESCE_MS (2000) and COALESCE_MAX_MS (5000); an invalid or negative value falls back
  *   to the default, 0 means no waiting. `setTimer` and `clearTimer` default to setTimeout and clearTimeout.
  *   A turn is written as public (the only kind GET /api/turns serves) only when its sender is listed in
@@ -137,6 +147,7 @@ export function createInboundProcessor({
   deliver = deliverReply,
   record = logTurn,
   mirrorNumbers = process.env.MIRROR_NUMBERS,
+  handleGroupMessage = handleGroup,
   isMirrorSender = createNumberMatcher(() => agentDeps.db, mirrorNumbers, { hash: agentDeps.hash }),
   ping = pingTelemetry,
   native = null,
@@ -244,7 +255,11 @@ export function createInboundProcessor({
     native?.typing(msg); // again: the send of the batch before this one ended the dots
     let reply;
     try {
-      reply = voice ? await voice.handle(waited(msg), (m) => handle(waited(m), agentDeps)) : await handle(waited(msg), agentDeps);
+      reply = msg.isGroup
+        ? await handleGroupMessage(waited(msg), agentDeps) // a group is never put through the voice step
+        : voice
+          ? await voice.handle(waited(msg), (m) => handle(waited(m), agentDeps))
+          : await handle(waited(msg), agentDeps);
     } catch (err) {
       native?.typingStop(msg); // the dots never hang for 85 s over an answer that is not coming
       throw err;
@@ -259,8 +274,9 @@ export function createInboundProcessor({
     let delivered = false;
     try {
       native?.beforeSend(msg, reply);
-      // Attached to its message only when another message of the chat is already waiting (two answers in a row stay matched).
-      const replyTo = native?.attach(msg, othersWaiting(msg.chatId));
+      // Attached to its message in a group chat (everybody sees which question it answers), and in a private one only when another
+      // message of the chat is already waiting (two answers in a row stay matched).
+      const replyTo = msg.isGroup ? msg.messageId : native?.attach(msg, othersWaiting(msg.chatId));
       // If the photos make the send fail, the text goes out alone: the answer is never lost.
       const { mediaSent } = await (replyTo ? deliver(msg.chatId, reply.parts, { replyTo }) : deliver(msg.chatId, reply.parts));
       delivered = true;
@@ -304,8 +320,70 @@ export function createInboundProcessor({
     buffers.delete(key);
     clearTimer(batch.quietTimer);
     clearTimer(batch.maxTimer);
+    if (batch.group && !batch.called) {
+      // A photo that nobody called: it is dropped, nothing of it was kept.
+      log(GROUP_IGNORED);
+      batch.done.resolve();
+      return;
+    }
     const msg = mergeParts(batch.parts);
     enqueue(msg.chatId, msg, batch.firstReceivedAt).then(batch.done.resolve, batch.done.reject);
+  }
+
+  /** The incoming turn of a called group message is written down only now that it is known to be called. */
+  function noteGroupTurn(msg) {
+    const who = pseudonym(msg.sender);
+    log(turnLine({ who, direction: 'in', text: msg.text, media: msg.media.length }));
+    record({ who, direction: 'in', ...turnContent(msg), public: !isAdminCommand(msg.text) && isMirrorSender(msg.sender) });
+    ping(msg.sender);
+  }
+
+  /**
+   * One message of a group chat. What people say to each other there is not for the bot: unless it is called (an iMessage
+   * mention, its name, or the one answer to a question it asked this person) it is not stored, not in the live feed, not
+   * counted, and the log line holds no sender and no length. Only a bare photo (no words) may wait for its caption.
+   */
+  function processGroup(parsed, receivedAt) {
+    // A voice note cannot be known to be a call before it is read, and groups are never read: audio parts are dropped first.
+    const msg = { ...parsed, media: parsed.media.filter((part) => !isAudioPart(part)) };
+    const anything = Boolean(msg.text) || msg.media.length > 0;
+    const key = `${msg.chatId}\u0000${msg.sender}`;
+    const open = buffers.get(key);
+    const photoOnly = !msg.text && msg.media.length > 0;
+    // Asking takes the answer: the next message of somebody the bot asked is called, once, even when it is not a call.
+    const answer = anything && !open?.called && takeAnswer(msg.chatId, msg.sender, now());
+    const called = answer || (anything && isGroupCall(msg));
+    if (!called && !photoOnly) {
+      log(GROUP_IGNORED);
+      return;
+    }
+
+    // No waiting: handle it now (still one turn at a time per chat).
+    if (quietMs === 0 || maxMs === 0) {
+      if (!called) {
+        log(GROUP_IGNORED);
+        return;
+      }
+      noteGroupTurn(msg);
+      return enqueue(msg.chatId, msg, receivedAt);
+    }
+
+    let batch = open;
+    const isFirst = !batch;
+    if (isFirst) {
+      batch = { parts: [], group: true, called: false, firstReceivedAt: receivedAt, quietTimer: undefined, maxTimer: undefined, done: Promise.withResolvers() };
+      batch.maxTimer = setTimer(() => flush(key), maxMs);
+      buffers.set(key, batch);
+    } else {
+      clearTimer(batch.quietTimer);
+    }
+    batch.parts.push(msg);
+    batch.quietTimer = setTimer(() => flush(key), quietMs);
+    // The batch is called as soon as one part is. Only then are its parts counted, the held photo included.
+    const wasCalled = batch.called;
+    batch.called = wasCalled || called;
+    if (batch.called) for (const part of wasCalled ? [msg] : batch.parts) noteGroupTurn(part);
+    return isFirst ? batch.done.promise : batch.done.promise.then(() => {}, () => {});
   }
 
   return async function processInbound(event, receivedAt = now()) {
@@ -316,12 +394,7 @@ export function createInboundProcessor({
     }
     const msg = parseInbound(event);
     if (!msg.chatId || !msg.sender) return;
-    if (msg.isGroup) {
-      // Group chats come later. What people say to each other there is not for the bot: not stored, not in the live
-      // feed, not counted, and the log line holds no sender and no length.
-      log('[group] message ignored');
-      return;
-    }
+    if (msg.isGroup) return processGroup(msg, receivedAt);
     const who = pseudonym(msg.sender);
     log(turnLine({ who, direction: 'in', text: msg.text, media: msg.media.length }));
     // The operator's "admin" (and the link it gets back) stays out of the public feed even from the demo phone.

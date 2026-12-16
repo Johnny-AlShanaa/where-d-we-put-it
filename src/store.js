@@ -193,6 +193,17 @@ const SCHEMA = `
     created_at INTEGER NOT NULL
   );
 
+  -- The family's iMessage group chat: one group belongs to exactly one home. The chat id is sealed with the key, the
+  -- keyed hash of it is what a group is looked up by (src/core/groups.js). Created by SCHEMA (idempotent).
+  CREATE TABLE IF NOT EXISTS home_groups (
+    chat_hash TEXT PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    home_id TEXT NOT NULL,
+    linked_by TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS home_groups_home ON home_groups (home_id);
+
   CREATE TABLE IF NOT EXISTS undo_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     member_id TEXT NOT NULL,

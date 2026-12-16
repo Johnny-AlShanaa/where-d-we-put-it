@@ -3,7 +3,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { verifyWebhook } from './linq.js';
+import { createGroupChat, getChat, nameGroupChat, startTyping, stopTyping, verifyWebhook } from './linq.js';
 import { db, DATA_DIR, firstTimeEvent, hideOtherTurns, openDefaultDb, recentTurns, startTurnRetention } from './store.js';
 import { parseNumbers } from './core/numbers.js';
 import { startPhotoSweep } from './core/photo-sweep.js';
@@ -106,7 +106,10 @@ else if (voiceSnapshotId() && !luxorConfigured()) console.warn('[config] LUXOR_V
 // voiceOn: voice messages work on this server, so the brain says so when somebody asks (src/brain.js, aboutMe).
 const transcriber = sharedTranscriber();
 const voiceOn = transcriber.configured();
-const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter, voiceOn };
+// linq: the calls the family's group chat needs (src/group.js, src/group-open.js: the typing dots, reading the members' numbers to
+// open the group, naming it). Without the Linq key there are none, and the bot says honestly that it cannot open a group.
+const linq = process.env.LINQ_API_KEY ? { getChat, createGroupChat, nameGroupChat, startTyping, stopTyping } : null;
+const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter, voiceOn, linq };
 const demoGuard = createDemoGuard();
 // Voice messages: speech to text in a Luxor sandbox (needs LUXOR_API_KEY and LUXOR_VOICE_SNAPSHOT_ID, docs/LUXOR.md).
 // Without them the feature is off and a voice message gets one short line that says to type it.

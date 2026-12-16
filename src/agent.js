@@ -64,8 +64,13 @@ import {
 } from './core/items.js';
 import { asksSomething, rememberQuestion, takeQuestion } from './core/last-question.js';
 import { pollOptions } from './core/poll-options.js';
+import { isOpenGroupCommand } from './core/groups.js';
+import { groupOpenAvailable, openGroup, peopleWithChat } from './group-open.js';
 
 const MAX_ACTIONS = 20;
+// What the brain may decide that is never done in a group chat (the code, the link, the whole list and the erase belong to the private chat).
+const GROUP_PRIVATE_ACTIONS = new Set(['dashboard_link', 'export_list', 'invite_help', 'forget_all_request']);
+const GROUP_ICON = 'avatar-512.png'; // the square logo in public/brand, the picture of the group the bot opens
 const MAX_PHOTOS_BACK = 3;
 const MAX_REPLY_CHARS = 2000;
 
@@ -420,6 +425,119 @@ export const COPY = {
     de: 'Nur die Person, der das Zuhause gehört, kann das Dashboard öffnen.',
     es: 'Solo el dueño del hogar puede abrir el panel.',
     fr: 'Seul le propriétaire de la maison peut ouvrir le tableau de bord.',
+  },
+  // ---- the family's group chat (src/group.js, src/group-open.js) ----
+  // The bot is called "Tag" there, in every language: that is the word people start their message with.
+  // The how-to for a group: the name first, then the question. It never holds the invite code.
+  groupHelp: {
+    en: `I'm Tag, the shared memory of this home. Start with my name and ask me, like: "Tag, where is the charger?" People of this home can also tell me where things are, with a photo if they like.`,
+    ar: `أنا Tag، ذاكرة هذا البيت المشتركة. ابدأ باسمي واسألني، مثلاً: "Tag، أين الشاحن؟" ويستطيع أهل البيت أيضاً أن يخبروني أين الأغراض، ولو بصورة.`,
+    de: `Ich bin Tag, das gemeinsame Gedächtnis dieses Zuhauses. Fang mit meinem Namen an und frag mich, zum Beispiel: "Tag, wo ist das Ladegerät?" Wer zum Zuhause gehört, kann mir auch sagen, wo etwas liegt, gern mit einem Foto.`,
+    es: `Soy Tag, la memoria compartida de este hogar. Empieza con mi nombre y pregúntame, por ejemplo: "Tag, ¿dónde está el cargador?" Quienes son del hogar también pueden decirme dónde están las cosas, incluso con una foto.`,
+    fr: `Je suis Tag, la mémoire partagée de cette maison. Commence par mon nom et demande-moi, par exemple : "Tag, où est le chargeur ?" Les personnes de la maison peuvent aussi me dire où sont les choses, avec une photo si elles veulent.`,
+  },
+  // The first message of the group the bot opens itself: the same, with a hello. No link in it (Linq refuses one).
+  groupFirst: {
+    en: `Hi, I'm Tag, the shared memory of your home. Ask me here where things are: start with my name, like: Tag, where is the charger? People of this home can also tell me where they put things.`,
+    ar: `أهلاً، أنا Tag، ذاكرة بيتكم المشتركة. اسألوني هنا أين الأغراض: ابدؤوا باسمي، مثلاً: Tag، أين الشاحن؟ ويستطيع أهل البيت أيضاً أن يخبروني أين وضعوا الأغراض.`,
+    de: `Hallo, ich bin Tag, das gemeinsame Gedächtnis eures Zuhauses. Fragt mich hier, wo etwas ist: fangt mit meinem Namen an, zum Beispiel: Tag, wo ist das Ladegerät? Wer zum Zuhause gehört, kann mir auch sagen, wo etwas liegt.`,
+    es: `Hola, soy Tag, la memoria compartida de vuestro hogar. Preguntadme aquí dónde están las cosas: empezad con mi nombre, por ejemplo: Tag, ¿dónde está el cargador? Quienes son del hogar también pueden decirme dónde dejan las cosas.`,
+    fr: `Bonjour, je suis Tag, la mémoire partagée de votre maison. Demandez-moi ici où sont les choses : commencez par mon nom, par exemple : Tag, où est le chargeur ? Les personnes de la maison peuvent aussi me dire où elles rangent les choses.`,
+  },
+  // After the first answer in a group the owner called the bot in (the group is the home's from then on).
+  groupLinked: {
+    en: `From now on I answer here for your home. Everyone in this group can see my answers. Say "Tag, leave" and I stop.`,
+    ar: `من الآن أجيب هنا باسم بيتك. يستطيع كل من في هذه المجموعة رؤية إجاباتي. قل "Tag، غادر" وسأتوقف.`,
+    de: `Ab jetzt antworte ich hier für dein Zuhause. Alle in dieser Gruppe sehen meine Antworten. Sag "Tag, verlass die Gruppe" und ich höre auf.`,
+    es: `Desde ahora respondo aquí por tu hogar. Todos en este grupo ven mis respuestas. Di "Tag, sal del grupo" y paro.`,
+    fr: `Désormais je réponds ici pour ta maison. Tout le monde dans ce groupe voit mes réponses. Dis "Tag, quitte le groupe" et j'arrête.`,
+  },
+  groupNeedOwner: {
+    en: `The owner of the home has to say "Tag, hi" here once, then I can answer in this group.`,
+    ar: `على صاحب البيت أن يقول هنا مرة واحدة "Tag، مرحبا"، وبعدها أستطيع الإجابة في هذه المجموعة.`,
+    de: `Die Person, der das Zuhause gehört, muss hier einmal "Tag, hallo" sagen, dann kann ich in dieser Gruppe antworten.`,
+    es: `El dueño del hogar tiene que decir aquí una vez "Tag, hola", y entonces puedo responder en este grupo.`,
+    fr: `Le propriétaire de la maison doit dire ici une fois "Tag, salut", et je pourrai répondre dans ce groupe.`,
+  },
+  groupStranger: {
+    en: `I only know people who texted me privately first. Text me there, then ask me here.`,
+    ar: `لا أعرف إلا من راسلني على انفراد أولاً. راسلني هناك ثم اسألني هنا.`,
+    de: `Ich kenne nur Leute, die mir zuerst privat geschrieben haben. Schreib mir dort, dann kannst du mich hier fragen.`,
+    es: `Solo conozco a quienes me escribieron antes en privado. Escríbeme allí y luego pregúntame aquí.`,
+    fr: `Je ne connais que les personnes qui m'ont d'abord écrit en privé. Écris-moi là-bas, puis demande-moi ici.`,
+  },
+  groupLeft: {
+    en: `OK, I'll stay quiet in this group. The owner of the home can bring me back with "Tag, hi".`,
+    ar: `حسناً، سأبقى صامتاً في هذه المجموعة. يستطيع صاحب البيت إعادتي بقول "Tag، مرحبا".`,
+    de: `Okay, ich bin in dieser Gruppe jetzt still. Die Person, der das Zuhause gehört, kann mich mit "Tag, hallo" zurückholen.`,
+    es: `De acuerdo, me quedo en silencio en este grupo. El dueño del hogar puede volver a llamarme con "Tag, hola".`,
+    fr: `D'accord, je reste silencieux dans ce groupe. Le propriétaire de la maison peut me rappeler avec "Tag, salut".`,
+  },
+  // Somebody who is not in the home may ask, nothing more. The code stays with the owner: it is never shown in a group.
+  groupMembersOnly: {
+    en: `Only people of this home can change things. Text me privately to join, the owner of the home has the code.`,
+    ar: `يستطيع أهل هذا البيت فقط تغيير الأشياء. راسلني على انفراد للانضمام، وصاحب البيت لديه الرمز.`,
+    de: `Nur Leute aus diesem Zuhause können etwas ändern. Schreib mir privat, um beizutreten, die Person, der das Zuhause gehört, hat den Code.`,
+    es: `Solo las personas de este hogar pueden cambiar cosas. Escríbeme en privado para unirte, el dueño del hogar tiene el código.`,
+    fr: `Seules les personnes de cette maison peuvent modifier les choses. Écris-moi en privé pour la rejoindre, le propriétaire de la maison a le code.`,
+  },
+  // The dashboard, JOIN and codes, invite help, erasing: never in a group.
+  groupPrivate: {
+    en: `That is for our private chat. Text me there.`,
+    ar: `هذا للمحادثة الخاصة بيننا. راسلني هناك.`,
+    de: `Das gehört in unseren privaten Chat. Schreib mir dort.`,
+    es: `Eso es para nuestro chat privado. Escríbeme allí.`,
+    fr: `Ça se règle dans notre discussion privée. Écris-moi là-bas.`,
+  },
+  // The owner asks the bot to open the group chat (private chat only).
+  groupOpenAsk: {
+    en: (n) => `I'll open one group chat with the ${n} people of your home. Everyone in it will see each other's number. Reply YES to open it.`,
+    ar: (n) => `سأفتح مجموعة محادثة واحدة مع الأشخاص الـ ${n} من بيتك. سيرى كل من فيها أرقام الآخرين. أرسل نعم لفتحها.`,
+    de: (n) => `Ich öffne einen Gruppenchat mit den ${n} Personen deines Zuhauses. Alle darin sehen gegenseitig ihre Nummer. Antworte mit JA, um ihn zu öffnen.`,
+    es: (n) => `Voy a abrir un chat de grupo con las ${n} personas de tu hogar. Todos verán el número de los demás. Responde SÍ para abrirlo.`,
+    fr: (n) => `J'ouvre une discussion de groupe avec les ${n} personnes de ta maison. Tout le monde y verra le numéro des autres. Réponds OUI pour l'ouvrir.`,
+  },
+  groupOpenCancelled: {
+    en: `OK, I did not open a group chat.`,
+    ar: `حسناً، لم أفتح مجموعة محادثة.`,
+    de: `Okay, ich habe keinen Gruppenchat geöffnet.`,
+    es: `De acuerdo, no abrí ningún chat de grupo.`,
+    fr: `D'accord, je n'ai pas ouvert de discussion de groupe.`,
+  },
+  groupOpenNeedMore: {
+    en: (code) => `To open a group chat, at least one more person of your home has to text me first. Ask them to text me:\nJOIN ${code}`,
+    ar: (code) => `لفتح مجموعة محادثة، يجب أن يراسلني شخص آخر على الأقل من بيتك أولاً. اطلب منه أن يرسل لي:\nJOIN ${code}`,
+    de: (code) => `Für einen Gruppenchat muss mir mindestens eine weitere Person aus deinem Zuhause zuerst schreiben. Sie soll mir schreiben:\nJOIN ${code}`,
+    es: (code) => `Para abrir un chat de grupo, al menos otra persona de tu hogar tiene que escribirme antes. Pídele que me escriba:\nJOIN ${code}`,
+    fr: (code) => `Pour ouvrir une discussion de groupe, au moins une autre personne de ta maison doit d'abord m'écrire. Demande-lui de m'écrire :\nJOIN ${code}`,
+  },
+  groupOpenOwnerOnly: {
+    en: `Only the owner of the home can ask me to open a group chat.`,
+    ar: `يستطيع صاحب البيت فقط أن يطلب مني فتح مجموعة محادثة.`,
+    de: `Nur die Person, der das Zuhause gehört, kann mich bitten, einen Gruppenchat zu öffnen.`,
+    es: `Solo el dueño del hogar puede pedirme que abra un chat de grupo.`,
+    fr: `Seul le propriétaire de la maison peut me demander d'ouvrir une discussion de groupe.`,
+  },
+  groupOpenUnavailable: {
+    en: `I can't open a group chat right now.`,
+    ar: `لا أستطيع فتح مجموعة محادثة الآن.`,
+    de: `Ich kann gerade keinen Gruppenchat öffnen.`,
+    es: `Ahora mismo no puedo abrir un chat de grupo.`,
+    fr: `Je ne peux pas ouvrir de discussion de groupe pour le moment.`,
+  },
+  groupOpenFailed: {
+    en: `That didn't work: I couldn't reach enough people of your home to open the group. Please try again in a moment.`,
+    ar: `لم تنجح العملية: لم أستطع الوصول إلى عدد كافٍ من أهل بيتك لفتح المجموعة. حاول مرة أخرى بعد قليل.`,
+    de: `Das hat nicht geklappt: Ich habe nicht genug Leute aus deinem Zuhause erreicht, um die Gruppe zu öffnen. Bitte versuche es gleich noch einmal.`,
+    es: `No funcionó: no pude contactar a suficientes personas de tu hogar para abrir el grupo. Inténtalo de nuevo en un momento.`,
+    fr: `Ça n'a pas marché : je n'ai pas pu joindre assez de personnes de ta maison pour ouvrir le groupe. Réessaie dans un instant.`,
+  },
+  groupOpened: {
+    en: (n) => `Done: I opened a group chat with the ${n} people of your home. Ask me there, starting with my name: Tag, where is the charger?`,
+    ar: (n) => `تم: فتحت مجموعة محادثة مع الأشخاص الـ ${n} من بيتك. اسألني هناك وابدأ باسمي: Tag، أين الشاحن؟`,
+    de: (n) => `Erledigt: Ich habe einen Gruppenchat mit den ${n} Personen deines Zuhauses geöffnet. Frag mich dort, mit meinem Namen am Anfang: Tag, wo ist das Ladegerät?`,
+    es: (n) => `Listo: abrí un chat de grupo con las ${n} personas de tu hogar. Pregúntame allí, empezando con mi nombre: Tag, ¿dónde está el cargador?`,
+    fr: (n) => `C'est fait : j'ai ouvert une discussion de groupe avec les ${n} personnes de ta maison. Demande-moi là-bas, en commençant par mon nom : Tag, où est le chargeur ?`,
   },
   // ---- the home list as a PDF (src/home-export.js, rendered in a Luxor sandbox, src/luxor.js) ----
   listAck: {
@@ -1207,10 +1325,28 @@ async function converse(msg, deps, ctx) {
   }
 }
 
-async function converseWith(msg, deps, { member, text, mediaParts, now, firstContact = false, taken }) {
-  const { db } = deps;
+/**
+ * A member's message in the home's group chat (src/group.js). The same conversation as a private one, with these
+ * differences: the questions the bot asks live under the group's own key (a question asked in the group is never
+ * answered by a private message, and the other way round), the member's private chat is never touched (one-time codes
+ * go there), there is no name question, no voice and nothing that is private (the dashboard, JOIN and codes, how to add
+ * somebody, the home list, erasing everything).
+ * @param {{member: object, text: string, scope: string}} ctx text: the message without the call; scope: groupScope(db, chatId)
+ */
+export function converseInGroup(msg, deps, { member, text, scope }) {
+  const mediaParts = Array.isArray(msg.media) ? msg.media : [];
+  return serialize(String(msg.sender), () => converse(msg, deps, { member, text, mediaParts, now: clock(deps), group: { scope } }));
+}
 
-  if (msg.chatId && msg.chatId !== member.chat_id) {
+async function converseWith(msg, deps, { member, text, mediaParts, now, firstContact = false, taken, group = null }) {
+  const { db } = deps;
+  // The key of this member's open questions (a photo waiting for its place, what the bot asked last): in a group chat they
+  // are the group's own, so they never mix with the ones of the private chat. Ids of members are 36 characters long,
+  // which is how a home that goes away takes both kinds with it (src/core/homes.js).
+  const pkey = group ? `${member.id}|${group.scope}` : member.id;
+
+  // A message in a group never sets the member's chat: that is their private chat, where one-time codes are sent.
+  if (!group && msg.chatId && msg.chatId !== member.chat_id) {
     setMemberChat(db, member.id, msg.chatId);
     member = { ...member, chat_id: msg.chatId };
   }
@@ -1224,20 +1360,30 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   // The question for this member's name is over with this message, whatever the message is: it is never asked twice.
   // Only a message that arrives while it is open can answer it (the brain is told below).
-  const nameOpen = nameQuestionOpen(member, now);
-  if (member.name_ask > 0) closeNameQuestion(db, member.id);
+  // The name question belongs to the private chat: a group message neither answers it nor ends it.
+  const nameOpen = !group && nameQuestionOpen(member, now);
+  if (!group && member.name_ask > 0) closeNameQuestion(db, member.id);
 
   // 2. Commands that never reach the AI.
-  let pending = getPending(db, member.id, now);
-  const question = takeQuestion(member.id, now); // what the bot asked last ("which one?"); it counts for this message only
-  const questionOpen = pending !== null || question !== null || hasOpenJoinRequest(db, member, now); // the app waits for this member's answer
+  let pending = getPending(db, pkey, now);
+  const question = takeQuestion(pkey, now); // what the bot asked last ("which one?"); it counts for this message only
+  const questionOpen = pending !== null || question !== null || (!group && hasOpenJoinRequest(db, member, now)); // the app waits for this member's answer
+
+  // The owner said YES to "open the group chat?" (the same question state as "forget everything", marked by its payload).
+  // NO or anything else cancels it and the message is answered normally.
+  if (!group && pending?.kind === 'confirm_forget' && pending.payload?.openGroup) {
+    clearPending(db, pkey);
+    pending = null;
+    if (isYes(text)) return openGroupReply(deps, { member, home, lang, now });
+    if (isNo(text)) return reply(call(COPY.groupOpenCancelled, lang));
+  }
 
   if (pending?.kind === 'confirm_forget') {
     if (isYes(text)) {
       // Who may erase the home is the owner's choice. The right is read again from the database now, not taken from the
       // question that was stored earlier (it may have been taken away since) or from anything the model said.
       const asker = getMember(db, member.id);
-      clearPending(db, member.id);
+      clearPending(db, pkey);
       if (!asker || !canErase(asker)) return reply(call(COPY.eraseNotAllowed, lang, ownerNameOf(db, asker?.home_id ?? home.id)));
       const owner = getOwner(db, asker.home_id);
       const paths = forgetAll(db, asker.home_id);
@@ -1251,24 +1397,27 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
       }
       return done;
     }
-    clearPending(db, member.id); // NO, or any other message, cancels the question
+    clearPending(db, pkey); // NO, or any other message, cancels the question
     pending = null;
     if (isNo(text)) return reply(call(COPY.forgetCancelled, lang));
   }
 
-  // The owner asks for the dashboard link. Only an owner gets one.
-  if (isDashboardCommand(text)) return dashboardReply(deps, { member, text, lang, now });
+  // The owner asks for the dashboard link. Only an owner gets one. (Never in a group: src/group.js answers those first, this is the second lock.)
+  if (!group && isDashboardCommand(text)) return dashboardReply(deps, { member, text, lang, now });
+
+  // The owner asks the bot to open the family's group chat (src/group-open.js). Only in the private chat.
+  if (!group && isOpenGroupCommand(text)) return groupCommandReply(deps, { member, home, lang, now });
 
   // Four digits (or JOIN 1234) answer a join request, but only for a sender who has one. A short sentence with one
   // group of four digits ("it's 4821") counts too while the request is open. Wrong tries count for the lockout.
-  const pin = parsePin(text) ?? (hasOpenJoinRequest(db, member, now) ? parsePinInText(text) : null);
+  const pin = group ? null : (parsePin(text) ?? (hasOpenJoinRequest(db, member, now) ? parsePinInText(text) : null));
   if (pin !== null) {
     const outcome = verifyJoinPin(db, { member, pin, now });
     if (outcome) return pinReply(db, outcome, { lang, text, now, askNames: deps.askNames });
   }
 
   // JOIN <CODE> never joins by itself: it asks the home's owner.
-  const joinCode = parseJoin(text);
+  const joinCode = group ? null : parseJoin(text);
   if (joinCode !== null) {
     if (!joinCode) return reply(call(COPY.badCode, lang));
     return joinReply(requestJoin(db, { member, code: joinCode, hint, chatId: msg.chatId, now }), lang);
@@ -1289,7 +1438,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const candidates = mediaParts.filter(isImagePart);
   const files = mediaParts.filter(isOtherFile); // a PDF, a text file, a video: the member is told it was left out
   if (HELP_RE.test(text) || (!text && candidates.length === 0 && files.length === 0)) {
-    return reply(call(COPY.help, lang, home.invite_code));
+    return reply(call(group ? COPY.groupHelp : COPY.help, lang, home.invite_code)); // the group's help never shows the invite code
   }
 
   // 3. Photos: up to 6 are stored together and read for the model. Photo numbers (1 = the first sent) are how the
@@ -1328,7 +1477,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   if (kept.length > 0 && readable.length === 0 && !text) {
     // Keep the photos and wait for a description in words; the next text is saved together with them.
-    setPending(db, member.id, 'need_place', pendingPayload(pending?.payload?.items ?? [], stored, { photo_unreadable: true }), now);
+    setPending(db, pkey, 'need_place', pendingPayload(pending?.payload?.items ?? [], stored, { photo_unreadable: true }), now);
     return reply(problems.every((p) => p.reason === 'heic') ? call(COPY.photoConvert, lang) : sayProblems(problems));
   }
 
@@ -1344,7 +1493,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     memberName: mine,
     memberNamed: Boolean(member.display_name),
     memberRole: member.role,
-    voiceOn: deps.voiceOn === true,
+    voiceOn: deps.voiceOn === true && !group,
   };
   if (msg.service === 'web') input.channel = 'web';
   if (readable.length > 0) input.images = readable.map((p) => ({ n: p.n, data: p.image.data, mime: p.image.mime }));
@@ -1369,10 +1518,17 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     console.error('[agent] brain failed:', err.code || err.name || 'Error', err.status ?? '');
     if (err.nothingSeen && stored.size > 0) {
       // The model sees nothing it knows in the photo, twice. The photo is kept for the member's own words.
-      setPending(db, member.id, 'need_place', pendingPayload([], stored, { photo_unreadable: true }), now);
+      setPending(db, pkey, 'need_place', pendingPayload([], stored, { photo_unreadable: true }), now);
       return reply(call(COPY.nothingSeen, lang));
     }
     return reply(call(COPY.tryAgain, lang));
+  }
+
+  // 4a. In a group chat a decision that touches something private is not run: the dashboard, how to add somebody (it shows
+  // the code), the home list, erasing everything. One line, and nothing else of the decision happens.
+  if (group && Array.isArray(decision?.actions) && decision.actions.some((a) => GROUP_PRIVATE_ACTIONS.has(a?.type))) {
+    rememberBrainLang(db, member, decision);
+    return reply(call(COPY.groupPrivate, lang));
   }
 
   // 4b. The brain recognised a request for the dashboard in free wording (any language, any phrasing):
@@ -1414,7 +1570,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // 5. Run the actions in order, all or nothing.
   let outcome;
   try {
-    outcome = transaction(db, () => runActions(db, { decision, home, member, photos: active, now }));
+    outcome = transaction(db, () => runActions(db, { decision, home, member, photos: active, now, pendingKey: pkey }));
   } catch (err) {
     console.error('[agent] actions failed:', err.message);
     return reply(call(COPY.tryAgain, lang));
@@ -1441,7 +1597,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   let value = typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '';
   if (!value) value = call(COPY.done, lang);
   // A photo that could be kept but not read is only left out of the notes when it ended up on something.
-  const linked = (p) => p.kept && (outcome.storedPhotos.has(stored.get(p.n)) || getPending(db, member.id, now) !== null);
+  const linked = (p) => p.kept && (outcome.storedPhotos.has(stored.get(p.n)) || getPending(db, pkey, now) !== null);
   const notices = readable.length > 0 || kept.length === 0 ? problems : problems.filter((p) => !linked(p));
   if (notices.length > 0) value += `\n\n${sayProblems(notices)}`;
   if (extraPhotos > 0) value += `\n\n${call(COPY.extraPhotos, lang, MAX_PHOTOS_PER_MESSAGE)}`;
@@ -1458,7 +1614,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const answer = { parts, summary: value };
   // Nothing was done and the reply asks something: the next message may be the answer to it.
   if (text && outcome.applied === 0 && asksSomething(decision?.reply)) {
-    rememberQuestion(member.id, { said: text, asked: value, before: question }, now);
+    rememberQuestion(pkey, { said: text, asked: value, before: question }, now);
     // A "which one?" that names several saved things: the choices for a poll under the question (src/native.js sends it).
     const choices = msg.service === 'web' ? null : pollOptions(value, input.catalog);
     if (choices) answer.pollOptions = choices;
@@ -1466,7 +1622,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // A photo of this message was saved with items: the bot puts a heart on it (src/native.js).
   if (outcome.saved && stored.size > 0) answer.savedPhoto = true;
   // After a save, with no question left open, a member without a name is asked for it (once): see withNameAsk.
-  if (outcome.saved && !getPending(db, member.id, now)) {
+  if (outcome.saved && !group && !getPending(db, pkey, now)) {
     const brainLang = baseLang(decision?.lang);
     answer.wantsName = brainLang ?? lang;
   }
@@ -1652,6 +1808,79 @@ function exportReply(msg, deps, { home, text, lang, brainLang }) {
   return { ...reply(call(COPY.listAck, useLang)), followUp: { chatId: msg.chatId, job, cancel: () => started.cancel() } };
 }
 
+// ---- the family's group chat (src/group.js) ----
+
+/**
+ * Somebody who is not in the home asks something in the home's group chat. Asking is all they may do: the brain gets the
+ * home's catalog and no name, no role and no history, a decision that holds anything but an answer is not run (the reply
+ * says that only people of the home can change things), and nothing about the asker is stored. The question the bot asks
+ * back is remembered in memory only, under `asker`, so the next message of that person can answer it.
+ * @param {{home: object, text: string, asker: string}} ctx text: the message without the call; asker: a key of this person in this group
+ */
+export async function askInGroup(msg, deps, { home, text, asker }) {
+  const { db } = deps;
+  const now = clock(deps);
+  const lang = detectLang(text) ?? homeLang(db, home.id);
+  const question = takeQuestion(asker, now);
+  const input = { text, catalog: catalog(db, home.id), places: places(db, home.id), defaultLang: lang };
+  if (question) input.pending = { kind: 'question', payload: question };
+  if (Number.isFinite(msg.waitedMs)) input.budgetMs = Math.max(replyDeadline(deps, msg) - Date.now(), 0);
+
+  let decision;
+  try {
+    decision = await deps.brain.think(input);
+  } catch (err) {
+    console.error('[agent] brain failed:', err.code || err.name || 'Error', err.status ?? '');
+    return reply(call(COPY.tryAgain, lang));
+  }
+  const actions = Array.isArray(decision?.actions) ? decision.actions : [];
+  const traces = actions.filter((a) => a?.type === 'trace_item');
+  if (traces.length > 0) return traceReply(db, { home, member: { id: null }, ids: traces.map((a) => a.item_id), text, lang, now });
+  if (actions.some((a) => a?.type && a.type !== 'none')) return reply(call(COPY.groupMembersOnly, lang));
+
+  const value = (typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '') || call(COPY.done, lang);
+  const parts = [{ type: 'text', value }];
+  for (const photo of photosForItems(db, home.id, decision?.show_photos, MAX_PHOTOS_BACK)) {
+    try {
+      const part = await deps.media.toOutboundPart(photo.photoId, { db });
+      if (part && part.type === 'media') parts.push(part);
+    } catch (err) {
+      console.warn('[agent] could not prepare a photo to send:', err.code || err.message);
+    }
+  }
+  if (asksSomething(decision?.reply)) rememberQuestion(asker, { said: text, asked: value, before: question }, now);
+  return { parts, summary: value };
+}
+
+/** "group": the owner asks the bot to open the family's group chat. Asks for a YES first (the numbers become visible to each other). */
+function groupCommandReply(deps, { member, home, lang, now }) {
+  const { db } = deps;
+  if (getMember(db, member.id)?.role !== 'owner') return reply(call(COPY.groupOpenOwnerOnly, lang));
+  if (!groupOpenAvailable(deps.linq)) return reply(call(COPY.groupOpenUnavailable, lang));
+  const people = peopleWithChat(db, home.id).length;
+  if (people < 2) return reply(call(COPY.groupOpenNeedMore, lang, home.invite_code)); // a group needs the bot and two people
+  setPending(db, member.id, 'confirm_forget', { openGroup: true }, now); // the pending table only knows two kinds: this one is told apart by its payload
+  return reply(call(COPY.groupOpenAsk, lang, people));
+}
+
+/** The owner said YES: read the numbers from Linq, open the group, link it and name it. Says honestly when it did not work. */
+async function openGroupReply(deps, { member, home, lang, now }) {
+  const owner = getMember(deps.db, member.id);
+  if (owner?.role !== 'owner' || !groupOpenAvailable(deps.linq)) return reply(call(COPY.groupOpenUnavailable, lang));
+  const base = safeBaseUrl(deps.publicUrl ?? process.env.PUBLIC_URL);
+  const opened = await openGroup({
+    db: deps.db,
+    linq: deps.linq,
+    home,
+    owner,
+    text: call(COPY.groupFirst, lang),
+    name: call(COPY.listHomeName, lang),
+    iconUrl: base ? `${base}/brand/${GROUP_ICON}` : null,
+    now,
+  });
+  return reply(opened.ok ? call(COPY.groupOpened, lang, opened.count) : call(COPY.groupOpenFailed, lang));
+}
+
 /**
  * The answer to "I can't find the drill": where it belongs, who has it (when someone does), and the last time its place
  * was set (who, when, and where it was before). "You" for the person asking, no name at all for somebody who never gave
@@ -1734,7 +1963,7 @@ function withWelcomeLine(answer, code, lang, line) {
  * Execute Decision.actions in order. Only items of this home are ever touched; unknown ids are ignored.
  * @returns {{applied: number, failure: string | null, askForget: boolean, storedPhotos: Set<string>}}
  */
-function runActions(db, { decision, home, member, photos, now }) {
+function runActions(db, { decision, home, member, photos, now, pendingKey = member.id }) {
   const actions = Array.isArray(decision?.actions) ? decision.actions : [];
   // Never cut a list: the reply was written for all of it and would claim more than was done. The caller's
   // transaction is rolled back and the member gets the "try again" reply.
@@ -1817,7 +2046,7 @@ function runActions(db, { decision, home, member, photos, now }) {
           out.eraseDenied = true;
           break;
         }
-        setPending(db, member.id, 'confirm_forget', {}, now);
+        setPending(db, pendingKey, 'confirm_forget', {}, now);
         out.askForget = true;
         out.applied++;
         break;
@@ -1832,10 +2061,10 @@ function runActions(db, { decision, home, member, photos, now }) {
     }
   }
 
-  if (askedPlace) setPending(db, member.id, 'need_place', pendingPayload(waiting, photos), now);
+  if (askedPlace) setPending(db, pendingKey, 'need_place', pendingPayload(waiting, photos), now);
   if (added && !askedPlace) {
-    const pending = getPending(db, member.id, now);
-    if (pending?.kind === 'need_place') clearPending(db, member.id);
+    const pending = getPending(db, pendingKey, now);
+    if (pending?.kind === 'need_place') clearPending(db, pendingKey);
   }
   commitUndo(db, { home: home.id, member: member.id, group: undo, now });
   return out;

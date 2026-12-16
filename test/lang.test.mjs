@@ -133,6 +133,8 @@ const OTHER_ARGS = {
   undone: ['Moved tent from attic to garage', 'tent'],
   extraPhotos: [6],
   photosUnreadable: [[2, 5]],
+  groupOpenAsk: [3],
+  groupOpened: [3],
 };
 
 test('a place at home is a signal of its own: "Fridge" alone is English, whatever was written before', () => {

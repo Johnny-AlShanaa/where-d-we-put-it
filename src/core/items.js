@@ -5,6 +5,7 @@ import { transaction } from '../store.js';
 import { foodKey, isShoppingList, namesFoodPlace, sameFoodTranslated } from './food.js';
 import { memberNames } from './homes.js';
 import { seal } from './crypto.js';
+import { unlinkHomeGroups } from './groups.js';
 
 export const PENDING_TTL_MS = 30 * 60 * 1000;
 export const MAX_ITEMS_PER_ADD = 40; // the same number the brain allows in one add_items; more is refused, never cut
@@ -678,8 +679,9 @@ export function forgetAll(db, home) {
     const cache = db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = 'photo_uploads'").get();
     if (cache) db.prepare('DELETE FROM photo_uploads WHERE photo_id IN (SELECT id FROM photos WHERE home_id = ?)').run(homeId);
     db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
-    db.prepare('DELETE FROM pending WHERE member_id IN (SELECT id FROM members WHERE home_id = ?)').run(homeId);
+    db.prepare('DELETE FROM pending WHERE substr(member_id, 1, 36) IN (SELECT id FROM members WHERE home_id = ?)').run(homeId);
     db.prepare('DELETE FROM undo_log WHERE home_id = ?').run(homeId);
+    unlinkHomeGroups(db, homeId); // a home that was erased is not answered for in its group chat any more
     return paths;
   });
 }

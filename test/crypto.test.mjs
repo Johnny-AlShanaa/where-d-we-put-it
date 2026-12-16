@@ -160,6 +160,7 @@ test('the list of encrypted columns holds every column with user content, and ea
     members: ['chat_id', 'display_name', 'hint'],
     invites: ['name', 'hint'],
     join_requests: ['chat_id', 'hint'],
+    home_groups: ['chat_id'],
     homes: ['name'],
     pending: ['payload'],
     undo_log: ['inverse', 'summary'],
