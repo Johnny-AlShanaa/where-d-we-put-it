@@ -438,7 +438,7 @@ export function createLuxorRenderer({
    *   readyMs, drawMs, closeMs (null when closing failed), ms (all of it), fromSnapshot.
    * @throws {LuxorError} NOT_CONFIGURED (no key or no snapshot), BUSY, TIMEOUT, RENDER_FAILED, ABORTED
    */
-  async function renderPicture({ html, width = 1080, height = 1320, timeoutMs, signal, onStep, onPicture } = {}) {
+  async function renderPicture({ html, width = 1080, height = 1350, timeoutMs, signal, onStep, onPicture } = {}) {
     if (!configured() || !snapshot()) throw new LuxorError('NOT_CONFIGURED', 'the picture needs LUXOR_API_KEY and LUXOR_SNAPSHOT_ID');
     if (typeof html !== 'string' || !html.trim()) throw new LuxorError('RENDER_FAILED', 'the picture needs an html document', { step: 'input' });
     for (const side of [width, height]) {

@@ -7,10 +7,13 @@
 // the keys, "where is the picture of the house?" asks where something is, "what's in the house?" asks what is in it.
 // So the sentence has to ask for the house as a whole, in en, ar, de, es or fr (the words may be mixed).
 //
+// Small slips of the thumb in the words that carry the request are forgiven ("show me the hous", "shwo me the huose"):
+// a letter left out, two letters swapped, a letter twice. Never a letter for another one: "horse" and "hose" are things.
+//
 // What counts: a request verb with the house ("show me the house", "can you draw my home?"), with a picture of it
 // ("send me a picture of the house"), or with the map ("show me the map"); a picture of the house on its own
 // ("picture of the house", "صورة البيت", "Bild vom Haus"); and "what does our home look like?". The house needs its
-// "the", "our" or "my" ("draw a house" is not about this home). Seeing needs a way in ("can I see", "I want to see").
+// "the", "our" or "my" ("draw a house" is not about this home), or a verb that can only mean it ("show me house"). Seeing needs a way in ("can I see", "I want to see").
 //
 // A saved thing named in the message (a thing called "House map") wins over all this: see namesSavedThing and
 // asksForHouseIn, which knows the things of the home.
@@ -118,6 +121,39 @@ for (const [kind, lists] of Object.entries(CATEGORIES)) {
   }
 }
 
+/** The words a slip is forgiven in: the ones that carry the request, in the form people use most. */
+const FORGIVEN = [
+  'show draw picture house home apartment',
+  'zeig zeige zeichne haus zuhause wohnung',
+  'muestra muestrame ensename dibuja casa hogar',
+  'montre dessine maison appartement',
+  'فرجيني ورجيني ارسم ارسملي صوره خريطه البيت بيتنا',
+].flatMap((list) => words(list).split(' '));
+/** Slips that are words of their own, and things people keep: they stay what they are. */
+const REAL_WORDS = new Set([
+  'hose hoe how sow homme', 'has hau hus ziege zeichen', 'cas', 'mason monte monter', 'البت اسم ارم صره بينا',
+].flatMap((list) => words(list).split(' ')));
+
+/** A word with one slip in it: a letter left out, two neighbours swapped, or a letter typed twice. The first letter stays. */
+function slips(word) {
+  const out = new Set();
+  for (let i = 1; i < word.length; i++) {
+    out.add(word.slice(0, i) + word.slice(i + 1));
+    out.add(word.slice(0, i) + word[i] + word.slice(i));
+    if (i + 1 < word.length) out.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2));
+  }
+  return out;
+}
+
+for (const word of FORGIVEN) {
+  for (const slip of slips(word)) {
+    if (slip.length >= 3 && !REAL_WORDS.has(slip) && !LEXICON.has(slip)) LEXICON.set(slip, LEXICON.get(word));
+  }
+}
+
+/** Verbs that ask to see something: with them the house needs no "the" ("show me house"), unlike "send me home". */
+const SHOWING = new Set(words('show draw zeig zeige zeichne muestra muestrame ensename dibuja montre dessine').split(' ').flatMap((word) => [word, ...slips(word)]));
+
 const LITTLE = new Set(['fill', 'det', 'indef']); // words that carry no request of their own
 const MAX_WORDS = 16;
 const MAX_CHARS = 120;
@@ -144,6 +180,7 @@ export function asksForHouse(text) {
   let first = null; // the first word that is more than a little word: a question about the looks starts with its question word
   let determiner = null; // 'det' or 'indef': the last one seen, which is the one in front of the house word
   let homeHasItsDet = true; // false as soon as a house word stands behind "a" or behind nothing
+  const showing = list.some((word) => SHOWING.has(word) && LEXICON.get(word)?.has('req'));
 
   if (list.length < 2) return false; // one word alone is no request
 
@@ -165,7 +202,7 @@ export function asksForHouse(text) {
     if (kinds.has('home')) {
       home = true;
       // "draw a house", "send me home": not this home. "house map" is one noun and needs none.
-      if (determiner !== 'det' && !LEXICON.get(list[at + 1])?.has('pic') && !LEXICON.get(list[at + 1])?.has('map')) homeHasItsDet = false;
+      if (determiner !== 'det' && !(showing && determiner === null) && !LEXICON.get(list[at + 1])?.has('pic') && !LEXICON.get(list[at + 1])?.has('map')) homeHasItsDet = false;
     }
   }
 

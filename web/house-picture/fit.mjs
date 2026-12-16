@@ -3,11 +3,15 @@
 // `measure`, so everything here can be tested with a ruler of its own.
 
 /**
- * The picture is drawn on a sheet of 720 x 880 and shown one and a half times as big: exactly 1080 x 1320. Not taller: an
- * iPhone shows a picture in the chat up to 1.225 times as high as it is wide and cuts off the rest at the bottom (measured on
- * a real one, where a sheet of 1080 x 1350 lost half of its last line).
+ * The picture is drawn on a sheet of 720 x 900 and shown one and a half times as big: exactly 1080 x 1350.
  */
-export const SHEET = { width: 720, height: 880, scale: 1.5 };
+export const SHEET = { width: 720, height: 900, scale: 1.5 };
+/**
+ * What an iPhone never shows in the chat: it cuts a strip off the bottom of a picture there, about 20 of its own pixels
+ * where the picture is 842 wide. Measured on a real one with two sizes, 1080 x 1350 and 1080 x 1320: the strip was the same,
+ * so a lower picture does not help. The last line stands above it, and only the paper of that line is below.
+ */
+export const CUT_OFF = 17;
 const ELLIPSIS = '…';
 
 const letters = (text) => (typeof Intl !== 'undefined' && Intl.Segmenter ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (s) => s.segment) : Array.from(text));
@@ -93,7 +97,7 @@ const BANDS = {
   base: { least: [108, 98, 88], lean: 94, perRow: 4.5, own: 60, part: 0.5 },
   yard: { least: [120, 108, 96], lean: 106, perRow: 1.2, own: 58, part: 0.7 },
 };
-const WALLS = { top: 16, foot: 36, floors: 11, storey: 5, soil: 10 }; // what no band can have: margins, walls and floors
+const WALLS = { top: 16, foot: 39 + CUT_OFF, floors: 11, storey: 5, soil: 10 }; // what no band can have: margins, walls and floors
 const EAGER = 0.85; // how much of what a full room is short of it really gets: the house keeps its shape
 const YARD_LEAST = { garage: 128, car: 116, garden: 126, elsewhere: 104, door: 98 };
 export const YARD = Object.keys(YARD_LEAST);

@@ -9,7 +9,7 @@ const enc = (s) => new TextEncoder().encode(s);
 export const FAKE_MACHINE = Object.freeze({ kernel: 'Linux 6.18.67', cores: 2, memoryMb: 1964 });
 
 /** A picture that is a real JPEG as far as its header goes: the right sizes in the frame header, then filler. */
-export function fakeJpeg(width = 1080, height = 1320, size = 4000) {
+export function fakeJpeg(width = 1080, height = 1350, size = 4000) {
   const head = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00];
   const frame = [0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01];
   const bytes = new Uint8Array(Math.max(size, head.length + frame.length + 4));
@@ -20,7 +20,7 @@ export function fakeJpeg(width = 1080, height = 1320, size = 4000) {
 }
 
 /** A picture that is a real PNG as far as its signature and header chunk go. */
-export function fakePng(width = 1080, height = 1320, size = 4000) {
+export function fakePng(width = 1080, height = 1350, size = 4000) {
   const bytes = new Uint8Array(Math.max(size, 40));
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52], 0);
   const view = new DataView(bytes.buffer);
@@ -36,7 +36,7 @@ export const fakePdf = (marker = 'fake test pdf') => enc(`%PDF-1.4\n%${marker}\n
  * @param {{failCreate?: Error, onExec?: (script: string, info: object) => object | Promise<object> | undefined,
  *   writeError?: Error, readBack?: Uint8Array | null, closeError?: Error, createGate?: Promise<void>, pdf?: Uint8Array,
  *   picture?: Uint8Array | null, noConvert?: boolean, machine?: string}} [opts]
- *   picture: what Chrome draws for the picture job (a JPEG of 1080x1320 by default; null: nothing is written); noConvert: the
+ *   picture: what Chrome draws for the picture job (a JPEG of 1080x1350 by default; null: nothing is written); noConvert: the
  *   machine has no ImageMagick, so the PNG is what is read; machine: the whole answer of MACHINE_SCRIPT instead of the default.
  *   onExec may return a result override ({status, exitCode, stdout, stderr}) or a promise that never ends.
  */

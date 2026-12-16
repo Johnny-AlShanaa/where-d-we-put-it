@@ -17,7 +17,7 @@ import { SUPPORTED_LANGS } from './lang.js';
 import { createDailyBudget, createReserver, parseDailyCap } from './home-export.js';
 import { LuxorError, pictureConfigured, renderPictureInSandbox } from './luxor.js';
 
-export const HOUSE_SIZE = Object.freeze({ width: 1080, height: 1320 });
+export const HOUSE_SIZE = Object.freeze({ width: 1080, height: 1350 });
 export const HOUSE_PER_HOME_HOUR = 6;
 export const DEMO_HOUSE_PER_SESSION_HOUR = 3;
 export const DEMO_HOUSE_PER_IP_HOUR = 12;

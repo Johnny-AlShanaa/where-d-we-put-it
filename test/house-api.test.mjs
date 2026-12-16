@@ -37,7 +37,7 @@ function renderer({ gate, behaviour } = {}) {
     await gate?.promise;
     job.onStep({ step: 'chrome', version: '131.0.6778.85' });
     job.onStep({ step: 'drawn', ms: 1600 });
-    const picture = { image: fakeJpeg(), mime: 'image/jpeg', width: 1080, height: 1320 };
+    const picture = { image: fakeJpeg(), mime: 'image/jpeg', width: 1080, height: 1350 };
     job.onPicture(picture);
     job.onStep({ step: 'closed', ms: 250, total_ms: 3100 });
     return { ...picture, proof: {} };
@@ -163,13 +163,13 @@ test('the stream: 200, NDJSON, never cached, not held back by a proxy, and one l
   assert.deepEqual(Object.keys(lines[4]), ['step', 'type', 'width', 'height', 'data']);
   assert.equal(lines[4].type, 'image/jpeg');
   assert.equal(lines[4].width, 1080);
-  assert.equal(lines[4].height, 1320);
+  assert.equal(lines[4].height, 1350);
   assert.deepEqual([...Buffer.from(lines[4].data, 'base64')], [...fakeJpeg()], 'the picture is the bytes the machine drew');
   assert.deepEqual(lines[5], { step: 'closed', ms: 250, total_ms: 3100 }, 'closed is the last line');
 
   // what was drawn is this visitor's sample home, at the agreed size, and nothing but its things
   assert.equal(d.jobs.length, 1);
-  assert.deepEqual([d.jobs[0].width, d.jobs[0].height], [1080, 1320]);
+  assert.deepEqual([d.jobs[0].width, d.jobs[0].height], [1080, 1350]);
   assert.equal(d.budget.used, 1);
   assert.match(d.logs.join('\n'), /^\[house\] who=u_[0-9a-f]{10} ok items=\d+ bytes=\d+ ms=\d+$/m);
 });

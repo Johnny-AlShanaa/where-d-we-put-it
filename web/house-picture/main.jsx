@@ -1,11 +1,11 @@
 // The picture of a home that arrives in iMessage ("show me the house"): the house of the live map with every saved thing in
-// its room, as one still sheet. Chrome in a Luxor sandbox opens this page and photographs it at 1080 x 1320; the server puts
+// its room, as one still sheet. Chrome in a Luxor sandbox opens this page and photographs it at 1080 x 1350; the server puts
 // the home into window.__HOUSE__ before (src/house-picture.js). No network, no controls, nothing that moves.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import House from '../map/House.jsx';
 import logo from '../../public/brand/logo/lockup-horizontal.svg';
-import { fitName, frame, packRows, SHEET, underRidge, YARD } from './fit.mjs';
+import { CUT_OFF, fitName, frame, packRows, SHEET, underRidge, YARD } from './fit.mjs';
 import { arrange, readHouse } from './home.mjs';
 import { SAMPLE } from './sample.mjs';
 import { texts } from './texts.mjs';
@@ -132,7 +132,7 @@ function draw() {
   const halves = f.cols.flatMap((c) => [c / 2, c / 2]);
   const set = (vars) => Object.entries(vars).forEach(([key, value]) => pic.style.setProperty(key, value));
   set({
-    '--p-top': `${f.top}px`, '--p-roof': `${f.roof}px`, '--p-art': `${art}px`, '--p-base': `${f.base + 10}px`, '--p-yard': `${f.yard}px`, '--p-foot': `${f.foot}px`,
+    '--p-top': `${f.top}px`, '--p-roof': `${f.roof}px`, '--p-art': `${art}px`, '--p-base': `${f.base + 10}px`, '--p-yard': `${f.yard}px`, '--p-foot': `${f.foot}px`, '--p-cut': `${CUT_OFF}px`,
     '--p-cols': f.cols.map((c) => `minmax(0, ${c}fr)`).join(' '), '--p-cols6': halves.map((c) => `minmax(0, ${c}fr)`).join(' '),
     '--p-floors': px(f.floors), '--p-extra': f.extra.length ? px(f.extra) : 'none', '--p-yard-cols': px(f.yardCols),
   });

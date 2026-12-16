@@ -23,7 +23,16 @@ const YES = [
   'montre-moi la maison', 'montre moi la maison', 'montre-nous la maison', 'envoie-moi une image de la maison', 'envoie-moi une photo de la maison', 'dessine la maison', 'dessine-moi la maison', 'tu peux dessiner ma maison ?', 'à quoi ressemble notre maison ?', 'plan de la maison', 'carte de la maison', 'image de la maison', 'montre-moi le plan', 'montre-moi la carte', "Peux-tu me montrer la maison s'il te plaît ?",
 ];
 
+// written fast on a phone: a letter left out, two swapped, one twice, or no "the"
+const SLIPS = [
+  'show me the hous', 'shwo me the house', 'show me the huose', 'show me the houes', 'sho me the house', 'show me the housse', 'shw me the hosue', 'draw my huse', 'show me our hom', 'pictre of the house', 'can you show me the hous?',
+  'show me house', 'show me home', 'Show house', 'draw house', 'show me hous',
+  'فرجيني البييت', 'ورجيني اليبت', 'صورة البيتت', 'zeig mir das Hasu', 'zegi mir das Haus', 'muéstrame la caasa', 'montre-moi la masion',
+];
+
 const NO = [
+  // one letter away, and something else
+  'show me the hose', 'show me the horse', 'show me the mouse', 'show me the hoe', 'show me the blouse', 'picture of the hose', 'zeig mir die Maus', 'zeig mir die Hose', 'zeig mir das Zeichen', 'muéstrame la caja', 'muéstrame la cama', 'اسم البيت', 'show me a house', 'send me house', 'text me home',
   // about a thing, a place or another list, not the picture of the home
   'show me the house keys', 'show me the map of Berlin', 'where is the picture of the house?', 'the dollhouse is in the attic', 'show me the garage', "what's in the house?", 'I moved to a new house', 'show me the home list',
   'save the house map in the attic', 'move the house plan to the garage', 'send me the map of the garage', 'show me where the house keys are', 'I can see the house from the garden', 'see you at home',
@@ -40,6 +49,10 @@ const NO = [
 test('asksForHouse: every sentence that asks for the picture of the home, in five languages, is recognised', () => {
   for (const text of YES) assert.equal(asksForHouse(text), true, text);
   assert.ok(YES.length >= 90);
+});
+
+test('asksForHouse: a slip of the thumb or a missing "the" does not matter', () => {
+  for (const text of SLIPS) assert.equal(asksForHouse(text), true, text);
 });
 
 test('asksForHouse: sentences about a thing, a single word, another command or a long text are not', () => {

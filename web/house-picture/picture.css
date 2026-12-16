@@ -1,6 +1,6 @@
 /* The picture of a home: the house of the live map (web/map/House.css) on a fixed sheet. Chrome photographs it at
-   exactly 1080 x 1320, and it is looked at on a phone, so everything is one and a half times the size of the map and
-   the tags are bigger still. The sheet is 720 x 880; main.jsx shares it out (fit.mjs) and hands the numbers over as
+   exactly 1080 x 1350, and it is looked at on a phone, so everything is one and a half times the size of the map and
+   the tags are bigger still. The sheet is 720 x 900; main.jsx shares it out (fit.mjs) and hands the numbers over as
    --p-... variables. Nothing moves: the first painted frame is the final one. */
 :root {
   --card: #FFFDF8; --ink: #14232B; --teal: #0B5754; --amber: #F2B134; --muted: #4C5B62; --tag: #FFF3CF; --line: #DCD5C6; --sky: #BFCFD3;
@@ -9,20 +9,20 @@
 }
 @font-face { font-family: "Bricolage Grotesque"; font-weight: 700; font-display: block; src: url(../../public/brand/fonts/BricolageGrotesque-Bold-subset.woff2) format("woff2"); }
 * { box-sizing: border-box; }
-html, body { width: 1080px; height: 1320px; margin: 0; overflow: hidden; background: var(--sky); }
+html, body { width: 1080px; height: 1350px; margin: 0; overflow: hidden; background: var(--sky); }
 body { color: var(--ink); font: 15px/1.3 var(--font); }
-.pic { position: relative; width: 720px; height: 880px; overflow: hidden; transform: scale(1.5); transform-origin: 0 0; }
+.pic { position: relative; width: 720px; height: 900px; overflow: hidden; transform: scale(1.5); transform-origin: 0 0; }
 .pic *, .pic *::before, .pic *::after { animation: none !important; transition: none !important; }
 /* The ruler that main.jsx measures names with: same letters as on a tag, outside the scaled sheet. */
 .ruler { position: absolute; left: 0; top: 0; visibility: hidden; white-space: pre; font-weight: 700; letter-spacing: 0; }
 .ruler.for-title { font-family: "Bricolage Grotesque", var(--font); letter-spacing: -.02em; }
 
 /* ---- the sheet: title, house, basement, yard, foot ---- */
-.pic .h-scene { width: 720px; height: 880px; border-radius: 0; }
+.pic .h-scene { width: 720px; height: 900px; border-radius: 0; }
 .pic .h-plot {
   --h-eave: 18px; --h-roof: var(--p-roof); --h-rt: 16px; --h-ltop: var(--p-sign); --h-atop: var(--p-string);
   --h-art: var(--p-art); --h-min: 0px; --h-keep: 0px; --h-chim: 44px;
-  height: 880px; padding: var(--p-top) 0 var(--p-foot);
+  height: 900px; padding: var(--p-top) 0 var(--p-foot);
   grid-template-columns: var(--p-yard-cols);
   grid-template-rows: auto var(--p-base) var(--p-yard);
   grid-template-areas: "house house house house house" "base base base base base" "garage car garden else door";
@@ -54,7 +54,7 @@ body { color: var(--ink); font: 15px/1.3 var(--font); }
 
 .title { position: absolute; z-index: 5; left: 0; right: 0; top: 16px; margin: 0; text-align: center; font-family: "Bricolage Grotesque", var(--font); font-weight: 700; letter-spacing: -.02em; line-height: 1.08; white-space: nowrap; }
 .title span { display: block; }
-.foot { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 22px; background: #F5F2EA; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; line-height: 1; white-space: nowrap; }
+.foot { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; height: var(--p-foot); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 22px var(--p-cut); background: #F5F2EA; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; line-height: 1; white-space: nowrap; }
 .foot img { display: block; flex: none; height: 21px; width: auto; }
 .foot p { margin: 0; }
 .foot b { color: var(--ink); font-weight: 700; }

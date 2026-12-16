@@ -10,7 +10,7 @@
 //   {"step":"ready","ms":980,"session":"sbx_...","kernel":"Linux 6.18.67","cores":2,"memory_mb":1964}
 //   {"step":"chrome","version":"159.0.8154.58"}
 //   {"step":"drawn","ms":1610}
-//   {"step":"picture","type":"image/jpeg","width":1080,"height":1320,"data":"<base64>"}   as soon as it is read, before the VM is closed
+//   {"step":"picture","type":"image/jpeg","width":1080,"height":1350,"data":"<base64>"}   as soon as it is read, before the VM is closed
 //   {"step":"closed","ms":300,"total_ms":4900}                                              only after the VM said it is closed
 // or, when it failed, as the last line: {"step":"error","code":"busy"|"timeout"|"failed"}. The numbers are the machine's own.
 // A visitor who leaves in the middle ends the job: the VM is closed at the next step and nothing is written to a closed socket.

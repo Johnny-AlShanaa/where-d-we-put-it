@@ -141,7 +141,7 @@ test('the real page (public/house-picture.html) has the marker exactly once, no 
 });
 
 test('HOUSE_SIZE is the size the chat and the page agree on, and the limits are the ones that were asked for', () => {
-  assert.deepEqual({ ...HOUSE_SIZE }, { width: 1080, height: 1320 });
+  assert.deepEqual({ ...HOUSE_SIZE }, { width: 1080, height: 1350 });
   assert.equal(Object.isFrozen(HOUSE_SIZE), true);
   assert.equal(HOUSE_PER_HOME_HOUR, 6);
   assert.equal(DEMO_HOUSE_PER_SESSION_HOUR, 3);
@@ -161,7 +161,7 @@ test('parseHouseDailyCap: a whole number, 0 switches it off, anything else is th
 // ---- the maker ----
 
 const PAGE = `<script>window.__HOUSE__ = ${HOUSE_MARKER};</script>`;
-const done = (extra = {}) => ({ image: fakeJpeg(), mime: 'image/jpeg', width: 1080, height: 1320, proof: { sessionId: 'sbx_1' }, ...extra });
+const done = (extra = {}) => ({ image: fakeJpeg(), mime: 'image/jpeg', width: 1080, height: 1350, proof: { sessionId: 'sbx_1' }, ...extra });
 
 function maker(f, { render, configured = () => true, cap = 100, limits, clock = { t: T0 } } = {}) {
   const calls = [];
@@ -196,7 +196,7 @@ test('start and run: the page with the data is drawn at the agreed size and the 
   assert.equal(out.mime, 'image/jpeg');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].width, 1080);
-  assert.equal(calls[0].height, 1320);
+  assert.equal(calls[0].height, 1350);
   assert.equal(calls[0].onStep, hooks.onStep);
   assert.equal(calls[0].onPicture, hooks.onPicture);
   assert.equal(calls[0].signal, hooks.signal);

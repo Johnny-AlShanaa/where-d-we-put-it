@@ -41,7 +41,7 @@ async function setup(t, { render, configured = () => true, cap = 100, saved = tr
       render ??
       (async (job) => {
         w.drawn.push(job);
-        return { image: fakeJpeg(), mime: 'image/jpeg', width: 1080, height: 1320, proof: { sessionId: 'sbx_1' } };
+        return { image: fakeJpeg(), mime: 'image/jpeg', width: 1080, height: 1350, proof: { sessionId: 'sbx_1' } };
       }),
   });
   w.deps.house = w.maker;
@@ -85,12 +85,12 @@ test('the job: the picture goes out alone as one media part with its own type, a
 
   // what was drawn: this home's things, at the agreed size
   assert.equal(w.drawn.length, 1);
-  assert.deepEqual([w.drawn[0].width, w.drawn[0].height], [1080, 1320]);
+  assert.deepEqual([w.drawn[0].width, w.drawn[0].height], [1080, 1350]);
   for (const name of ['Camping stove', 'Winter tyres', 'Passports', 'Garage', 'Office']) assert.ok(w.drawn[0].html.includes(name), name);
 });
 
 test('a PNG (a machine without ImageMagick) goes out as a PNG with its own type', async (t) => {
-  const w = await setup(t, { render: async () => ({ image: fakePng(), mime: 'image/png', width: 1080, height: 1320, proof: {} }) });
+  const w = await setup(t, { render: async () => ({ image: fakePng(), mime: 'image/png', width: 1080, height: 1350, proof: {} }) });
   const reply = await w.send(A, 'show me the house');
   const out = await reply.followUp.job();
   assert.equal(w.media.documents[0].filename, 'house.png');
