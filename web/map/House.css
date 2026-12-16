@@ -14,7 +14,7 @@
 .h-snow { fill: var(--h-snow); }
 .h-flakes { opacity: .8; }
 .h-moon { transform: translate(19cqw, 80px); }
-.h-cloud, .h-halo { display: none; }
+.h-cloud, .h-cloud2, .h-halo { display: none; }
 
 .h-plot {
   --h-eave: 12px; --h-roof: 236px; --h-rt: 16px; --h-ltop: 62px; --h-atop: 124px; /* overhang, roof height, its thickness at the ridge, where the attic label and tags start */
@@ -87,6 +87,22 @@
 /* The string the tags hang from, with a pin at each end. */
 .h-content::before { content: ""; position: absolute; left: -2px; right: -2px; top: -2px; height: 5px; background: radial-gradient(circle at 2.5px 50%, #14232B80 2px, #0000 2.6px), radial-gradient(circle at calc(100% - 2.5px) 50%, #14232B80 2px, #0000 2.6px), linear-gradient(#14232B42, #14232B42) 0 50% / 100% 1.5px no-repeat; }
 
+/* Rooms the home adds: storeys between the roof and the first floor. Six columns, so one, two or three rooms share a
+   storey equally. The wrapper is a grid of one row, so that its height can grow from nothing (rows from 0fr to 1fr). */
+.h-extra { display: grid; grid-template-rows: 1fr; overflow: hidden; }
+.h-more { min-height: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: minmax(var(--h-min), auto); gap: 5px; padding: 0 6px 5px; background: var(--h-card); }
+.h-xr { grid-column: span 3; }
+.h-xr.h-odd { grid-column: span 6; }
+.h-xr .h-label { max-width: calc(100% - 16px); overflow: hidden; text-overflow: ellipsis; }
+.h-raw { letter-spacing: 0; text-transform: none; }
+.h-win { display: none; }
+@keyframes h-grow0 { from { grid-template-rows: 0fr; } }
+@keyframes h-grow1 { from { grid-template-rows: .5fr; } }
+@keyframes h-grow2 { from { grid-template-rows: .667fr; } }
+.h-gr1 { animation: h-grow0 .5s ease-out; }
+.h-gr2 { animation: h-grow1 .5s ease-out; }
+.h-gr3 { animation: h-grow2 .5s ease-out; }
+
 .h-bedroom { --wl: #D6BFC9; --fl: #B88A5C; }
 .h-bathroom { --wl: #B5CCD2; --fl: #7C9DA5; }
 .h-bathroom .h-wall { background: repeating-linear-gradient(90deg, #0000 0 15px, #C9D8D8 15px 16px) 0 calc(100% - 11px) / 100% 44px no-repeat, linear-gradient(to top, var(--fl) 0 9px, #0000001f 9px 11px, #E7EEEC 11px 55px, #F7F8F4 55px 58px, var(--wl) 58px); }
@@ -146,6 +162,13 @@
     grid-template-areas: "house house house house house house" "base base base base base base" "garage garage car car door door" "garden garden garden else else else" "foot foot foot foot foot foot";
   }
   .h-floors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .h-xr.h-w6 { grid-column: span 6; }
+  .h-xr.h-w3 { grid-column: span 3; }
+  .h-xr.h-w2 { grid-column: span 2; }
+  .h-w6 .h-win { display: block; }
+  .h-gr1, .h-gr2, .h-gr3 { animation: none; }
+  .h-gs1 { animation: h-grow0 .5s ease-out; }
+  .h-gs2 { animation: h-grow1 .5s ease-out; }
   .h-basement { --h-art: 124px; }
   .h-car { --h-art: 96px; }
   .h-door { min-height: var(--h-min); }
@@ -177,11 +200,16 @@
   .h-house { grid-area: 1 / 3 / 4 / 4; margin: 0; }
   .h-room { padding-inline: 3px; }
   .h-floors { height: calc(var(--h-r) * 2); grid-auto-rows: minmax(0, 1fr); }
+  /* With extra storeys the first row is as high as the house needs: the house grows upwards, the rest keeps its place. */
+  .h-up { grid-template-rows: auto repeat(3, var(--h-r)); }
+  .h-up .h-garden, .h-up .h-elsewhere { align-self: end; height: calc(var(--h-r) * 2); }
+  .h-more { grid-auto-rows: calc(var(--h-r) - 5px); }
   .h-soil { grid-area: 4 / 1 / 5 / -1; }
   .h-basement { grid-area: 4 / 3; margin: 0 var(--h-eave) 16px; --h-art: calc(var(--h-r) * .69); }
   .h-foot { display: none; }
   .h-hill { display: block; position: relative; grid-area: 3 / 1 / 4 / 3; background: var(--h-lawn); }
   .h-halo { display: inline; }
+  .h-cloud2 { display: inline; transform: translate(17cqw, calc(var(--h-row, 160px) * var(--h-up) * .6 + 24px)); }
   .h-garage { margin-right: calc(0px - var(--h-eave)); border-right-width: 0; }
   .h-garage::before { right: 0; }
   .h-car { --h-art: calc(var(--h-r) * .56); --h-keep: 0px; }

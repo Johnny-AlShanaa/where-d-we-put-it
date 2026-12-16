@@ -16,6 +16,21 @@ export function spotOf(id, room) {
   return { x: x + scrollX, y: y + scrollY };
 }
 
+/** Where a message comes from: the middle of the message bar, in page coordinates. */
+export function barSpot() {
+  const bar = document.querySelector('.bar');
+  if (!bar) return null;
+  const { x, y } = centre(bar.getBoundingClientRect());
+  return { x: x + scrollX, y: y + scrollY };
+}
+
+/** The house may be growing a storey for this room: wait until it stands, else the tag lands beside its hook. */
+const houseStands = () =>
+  Promise.race([
+    wait(900),
+    Promise.allSettled(document.getAnimations().filter((a) => a.effect?.target?.closest?.('.h-scene') && a.effect.getComputedTiming().endTime < 900).map((a) => a.finished)),
+  ]);
+
 /** Bring a room into view when it is not, and wait until the page stands still. */
 async function showRoom(room) {
   const el = document.querySelector(`[data-room="${room}"]`);
@@ -36,6 +51,7 @@ export async function fly({ id, name, room, from, follow }) {
   const real = tagOf(id);
   if (real) real.style.visibility = 'hidden'; // until it has landed
   try {
+    await houseStands();
     if (follow) await showRoom(room);
     const end = tagOf(id) ?? spotIn(room);
     if (!end || !from || reducedMotion()) return;

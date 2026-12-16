@@ -3,21 +3,35 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import House from './House.jsx';
 import { createDrag } from './drag.mjs';
-import { fly, spotOf } from './flight.mjs';
-import { placeFor, ROOMS, roomName, roomOf } from './rooms.mjs';
+import { barSpot, fly, spotOf } from './flight.mjs';
+import { ELSEWHERE, extraRooms, placeFor, ROOMS, roomName, roomOf } from './rooms.mjs';
 import './App.css';
 
 const TAGS_PER_ROOM = 3; // at most; a low room shows what fits and the rest behind "more"
 const POLL_MS = 3000; // a real home changes by text from any phone in it
 const UNDO_MS = 8000;
 const MAX_FLIGHTS = 6;
-const CHIPS = ['The drill is in the car now', 'I lent the spare keys to Sam', 'Where are the passports?'];
+const GLOW_MS = 6000;
+const CHIPS = ['The drill is in the car now', "The lego is in the kids' room", 'I lent the spare keys to Sam'];
 const NUMBER = (document.querySelector('meta[name="linq-number"]')?.content ?? '').replace(/[^\d+]/g, '');
 
+/** The room a place belongs to. `extra`: the rooms the house has grown by; one it has no space for is elsewhere. */
+const roomIn = (place, extra) => {
+  const id = roomOf(place);
+  return id.startsWith('x:') && !extra.some((r) => r.id === id) ? ELSEWHERE.id : id;
+};
 /** Where a tag hangs: a thing somebody has is outside the front door, whatever its place at home is. */
-const spotFor = (item) => (item.held_by ? 'door' : roomOf(item.place));
-const inRoom = (id) => (id === 'elsewhere' ? 'somewhere else' : `in the ${roomName(id).toLowerCase()}`);
-const told = (item) => (item.held_by ? `${item.name}: with ${item.held_by} now` : `${item.name}: ${inRoom(roomOf(item.place))} now`);
+const spotIn = (item, extra) => (item.held_by ? 'door' : roomIn(item.place, extra));
+const titleOf = (id, extra) => extra.find((r) => r.id === id)?.name ?? roomName(id);
+function inRoom(id, extra) {
+  if (id === ELSEWHERE.id) return 'somewhere else';
+  const room = extra.find((r) => r.id === id);
+  return room?.owned ? `in ${room.name}` : `in the ${room?.said ?? roomName(id).toLowerCase()}`;
+}
+const told = (item, extra) => (item.held_by ? `${item.name}: with ${item.held_by} now` : `${item.name}: ${inRoom(roomIn(item.place, extra), extra)} now`);
+
+/** Does a reply name a thing? Whole words, so "key" is not found in "keyboard". */
+const named = (text, name) => ` ${String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `.includes(` ${name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `);
 
 /** The line under a name: who has it and where it belongs. A thing lent before it was saved has no place yet. */
 const whereabouts = ({ place, held_by: who }) => (who ? `with ${who}${place ? `, belongs: ${place}` : ''}` : place || 'no place yet');
@@ -56,15 +70,16 @@ function Tags({ items, size, children, onMore }) {
   );
 }
 
-function Panel({ room, items, first, onMove, onClose }) {
+function Panel({ room, extra, items, first, onMove, onClose }) {
   const close = useRef(null);
+  const [fresh, setFresh] = useState(''); // the name of a room that is not there yet
   const [open, setOpen] = useState(first);
   useEffect(() => {
     const before = document.activeElement;
     close.current?.focus();
     return () => before?.focus?.();
   }, []);
-  const title = room === 'door' ? 'Not at home right now' : roomName(room);
+  const title = room === 'door' ? 'Not at home right now' : titleOf(room, extra);
   return (
     <div className="veil" onClick={onClose}>
       <aside className="panel" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
@@ -82,7 +97,11 @@ function Panel({ room, items, first, onMove, onClose }) {
               </div>
               {open === item.id && (
                 <div className="rooms" role="group" aria-label={`Move ${item.name} to`}>
-                  {ROOMS.filter((r) => r.id !== room).map((r) => <button key={r.id} type="button" onClick={() => onMove(item, r.id)}>{r.name}</button>)}
+                  {[...ROOMS, ...extra].filter((r) => r.id !== room).map((r) => <button key={r.id} type="button" onClick={() => onMove(item, r.id)}>{r.name}</button>)}
+                  <form onSubmit={(e) => { e.preventDefault(); if (fresh.trim()) onMove(item, roomOf(fresh), fresh.trim()); }}>
+                    <input value={fresh} onChange={(e) => setFresh(e.target.value)} aria-label="Another room" placeholder="Another room, like Mia's room" autoComplete="off" maxLength={60} dir="auto" />
+                    <button type="submit" disabled={!fresh.trim()}>Move</button>
+                  </form>
                 </div>
               )}
             </li>
@@ -112,7 +131,7 @@ function TextTag({ talk, onSend }) {
       )}
       <form onSubmit={(e) => { e.preventDefault(); send(text); }}>
         <label htmlFor="say">Text Tag</label>
-        <input id="say" value={text} onChange={(e) => setText(e.target.value)} placeholder={CHIPS[0]} autoComplete="off" enterKeyHint="send" maxLength={500} dir="auto" />
+        <input id="say" value={text} onChange={(e) => setText(e.target.value)} placeholder="Where are the passports?" autoComplete="off" enterKeyHint="send" maxLength={500} dir="auto" />
         <button type="submit" disabled={!text.trim() || talk?.waiting}>Send</button>
       </form>
       <div className="chips">{CHIPS.map((c) => <button key={c} type="button" disabled={talk?.waiting} onClick={() => send(c)}>{c}</button>)}</div>
@@ -121,7 +140,7 @@ function TextTag({ talk, onSend }) {
 }
 
 export default function App({ source }) {
-  const [home, setHome] = useState({ items: [], recent: [] }); // recent: moved a moment ago, they hang in front
+  const [home, setHome] = useState({ items: [], recent: [], extra: [] }); // recent: moved a moment ago, they hang in front. extra: rooms the house has grown by
   const [status, setStatus] = useState('loading'); // loading | ready | error
   const [query, setQuery] = useState('');
   const [panel, setPanel] = useState(null); // {room, item}
@@ -130,9 +149,11 @@ export default function App({ source }) {
   const [conflict, setConflict] = useState(null); // {item, room, now}
   const [undo, setUndo] = useState(null); // {name, room}
   const [note, setNote] = useState('');
+  const [glow, setGlow] = useState([]); // the things the bot just told about
   const [size, setSize] = useState('');
 
   const items = useRef([]);
+  const rooms = useRef([]); // the extra rooms, in the order they came
   const flights = useRef([]);
   const turn = useRef(0);
   const holding = useRef(null);
@@ -140,13 +161,21 @@ export default function App({ source }) {
   /** Show a new state of the home; what changed its room flies there. `dropped`: the thing the person just put there by hand. */
   const show = useCallback((next, { follow = false, dropped = null } = {}) => {
     const before = new Map(items.current.map((i) => [i.id, i]));
-    const moved = next.filter((i) => before.has(i.id) && spotFor(before.get(i.id)) !== spotFor(i));
-    flights.current = moved.filter((i) => i.id !== dropped && i.id !== holding.current).slice(0, MAX_FLIGHTS)
-      .map((i) => ({ id: i.id, name: i.name, room: spotFor(i), from: spotOf(i.id, spotFor(before.get(i.id))), follow }));
-    const fresh = [...moved, ...(before.size ? next.filter((i) => !before.has(i.id)) : [])].map((i) => i.id);
+    const old = rooms.current;
+    const extra = extraRooms(next, old);
+    const moved = next.filter((i) => before.has(i.id) && spotIn(before.get(i.id), old) !== spotIn(i, extra));
+    const added = before.size ? next.filter((i) => !before.has(i.id)) : [];
+    flights.current = [
+      ...moved.filter((i) => i.id !== dropped && i.id !== holding.current).map((i) => ({ i, from: spotOf(i.id, spotIn(before.get(i.id), old)) })),
+      ...(follow ? added : []).map((i) => ({ i, from: barSpot() })), // a new thing comes out of the message that named it
+    ].slice(0, MAX_FLIGHTS).map(({ i, from }) => ({ id: i.id, name: i.name, room: spotIn(i, extra), from, follow }));
+    const fresh = [...moved, ...added].map((i) => i.id);
     items.current = next;
-    setHome((h) => ({ items: next, recent: [...fresh, ...h.recent.filter((id) => !fresh.includes(id))].slice(0, 12) }));
-    if (moved.length) setNote(moved.length === 1 ? told(moved[0]) : `${moved.length} things moved`);
+    rooms.current = extra;
+    setHome((h) => ({ items: next, extra, recent: [...fresh, ...h.recent.filter((id) => !fresh.includes(id))].slice(0, 12) }));
+    const news = [...moved, ...(follow ? added : [])];
+    if (news.length) setNote(news.length === 1 ? told(news[0], extra) : `${news.length} things moved`);
+    return news.length;
   }, []);
 
   useLayoutEffect(() => {
@@ -159,11 +188,12 @@ export default function App({ source }) {
     const mine = ++turn.current;
     try {
       const { items: next } = await source.load();
-      if (mine !== turn.current) return; // a newer question is on its way: this answer is old
-      show(next, opts);
+      if (mine !== turn.current) return 0; // a newer question is on its way: this answer is old
       setStatus('ready');
+      return show(next, opts);
     } catch {
       if (mine === turn.current) setStatus((s) => (s === 'ready' && items.current.length ? 'stale' : 'error'));
+      return 0;
     }
   }, [source, show]);
 
@@ -195,6 +225,12 @@ export default function App({ source }) {
   }, []);
 
   useEffect(() => {
+    if (!glow.length) return undefined;
+    const t = setTimeout(() => setGlow([]), GLOW_MS);
+    return () => clearTimeout(t);
+  }, [glow]);
+
+  useEffect(() => {
     if (!undo) return undefined;
     const t = setTimeout(() => setUndo(null), UNDO_MS);
     return () => clearTimeout(t);
@@ -206,17 +242,17 @@ export default function App({ source }) {
     return () => removeEventListener('keydown', key);
   }, []);
 
-  /** Put a thing into a room. `from` is the place the person saw; if it is another one by now, they decide. */
-  const move = useCallback(async (item, room, { from = item.place, dropped = false } = {}) => {
-    const place = placeFor(room, items.current.map((i) => i.place));
+  /** Put a thing into a room. `from` is the place the person saw; if it is another one by now, they decide. `named`: a room typed by hand. */
+  const move = useCallback(async (item, room, { from = item.place, dropped = false, named = '' } = {}) => {
+    const place = named || placeFor(room, items.current.map((i) => i.place), rooms.current);
     turn.current++; // a load that is on its way shows the old place
     if (dropped) show(items.current.map((i) => (i.id === item.id ? { ...i, place, held_by: null } : i)), { dropped: item.id });
     setUndo(null);
     try {
       const done = await source.move(item.id, place, from ?? undefined);
-      if (done.conflict) setConflict({ item, room, now: done.conflict });
+      if (done.conflict) setConflict({ item, room, named, now: done.conflict });
       else if (done.gone) setNote(`${item.name} was deleted in the meantime`);
-      else setUndo({ name: item.name, room });
+      else setUndo({ name: item.name, place });
     } catch {
       setNote(`No connection: ${item.name} stays where it was`);
     }
@@ -231,7 +267,7 @@ export default function App({ source }) {
     onEnd: (room) => {
       holding.current = null;
       setDrag((d) => {
-        if (d && room && room !== spotFor(d.item)) {
+        if (d && room && room !== spotIn(d.item, rooms.current)) {
           if (room === 'door') setNote('Lent something? Text Tag: "I lent the drill to Sam"');
           else if (room === 'elsewhere') setNote('Text Tag where it is, for example "the drill is at the office"');
           else queueMicrotask(() => moveRef.current(d.item, room, { dropped: true }));
@@ -254,11 +290,13 @@ export default function App({ source }) {
 
   const say = async (said) => {
     setTalk({ said, waiting: true });
+    setGlow([]);
     setUndo(null);
     try {
       const { reply } = await source.say(said);
       setTalk({ said, reply });
-      await load({ follow: true });
+      // Nothing moved: it was a question. The things the answer names light up.
+      if (!(await load({ follow: true }))) setGlow(items.current.filter((i) => named(reply, i.name)).map((i) => i.id));
       return true;
     } catch {
       setTalk(null);
@@ -268,11 +306,11 @@ export default function App({ source }) {
   };
 
   const words = query.trim().toLowerCase();
-  const isFound = useCallback((i) => words !== '' && `${i.name} ${i.place} ${i.held_by ?? ''}`.toLowerCase().includes(words), [words]);
+  const isFound = useCallback((i) => (words ? `${i.name} ${i.place} ${i.held_by ?? ''}`.toLowerCase().includes(words) : glow.includes(i.id)), [words, glow]);
   const spots = useMemo(() => {
     const out = {};
     const rank = (i) => (isFound(i) ? 0 : home.recent.includes(i.id) ? 1 : 2);
-    for (const i of [...home.items].sort((a, b) => rank(a) - rank(b))) (out[spotFor(i)] ??= []).push(i);
+    for (const i of [...home.items].sort((a, b) => rank(a) - rank(b))) (out[spotIn(i, home.extra)] ??= []).push(i);
     return out;
   }, [home, isFound]);
   const found = words ? home.items.filter(isFound) : [];
@@ -282,9 +320,9 @@ export default function App({ source }) {
     lit: Boolean(spots[id]?.length),
     dim: words !== '' && !spots[id]?.some(isFound),
     active: panel?.room === id,
-    target: drag !== null && drag.room === id && id !== 'door' && id !== 'elsewhere' && id !== spotFor(drag.item),
+    target: drag !== null && drag.room === id && id !== 'door' && id !== 'elsewhere' && id !== spotIn(drag.item, home.extra),
   });
-  const inPanel = panel ? home.items.filter((i) => (panel.room === 'door' ? i.held_by : roomOf(i.place) === panel.room)).sort((a, b) => (b.id === panel.item) - (a.id === panel.item)) : [];
+  const inPanel = panel ? home.items.filter((i) => (panel.room === 'door' ? i.held_by : roomIn(i.place, home.extra) === panel.room)).sort((a, b) => (b.id === panel.item) - (a.id === panel.item)) : [];
 
   return (
     <main className={drag ? 'is-dragging' : undefined}>
@@ -297,7 +335,7 @@ export default function App({ source }) {
           <label htmlFor="find">Find</label>
           <input id="find" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="drill, passports, Sam" autoComplete="off"
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && found[0]) setPanel({ room: spotFor(found[0]), item: found[0].id });
+              if (e.key === 'Enter' && found[0]) setPanel({ room: spotIn(found[0], home.extra), item: found[0].id });
               if (e.key === 'Escape') setQuery('');
             }} />
           {words && <output>{found.length} found</output>}
@@ -312,7 +350,7 @@ export default function App({ source }) {
             : `${home.items.length} things. Text Tag from any phone in this home and watch them move.`))}
       </p>
 
-      <House stateOf={stateOf}>
+      <House stateOf={stateOf} extra={home.extra}>
         {(id) => (
           <Tags items={spots[id] ?? []} size={size} onMore={() => setPanel({ room: id })}>
             {(item) => <Tag key={item.id} item={item} found={isFound(item)} held={drag?.item.id === item.id} onPress={press} onOpen={() => setPanel({ room: id, item: item.id })} />}
@@ -322,18 +360,18 @@ export default function App({ source }) {
 
       {demo ? <TextTag talk={talk} onSend={say} /> : NUMBER && <p className="bar phone">Moved something? <a href={`sms:${NUMBER}`}>Text Tag</a> "the drill is in the car now".</p>}
 
-      {undo && !conflict && <div className="toast" role="status"><span>{undo.name}: {inRoom(undo.room)} now.</span><button type="button" onClick={takeBack}>Undo</button></div>}
+      {undo && !conflict && <div className="toast" role="status"><span>{undo.name}: {inRoom(roomIn(undo.place, home.extra), home.extra)} now.</span><button type="button" onClick={takeBack}>Undo</button></div>}
       {conflict && (
         <div className="toast card" role="alertdialog" aria-label="Moved by somebody else">
           <p>While you held it, somebody else moved <strong>{conflict.item.name}</strong> to <strong>{conflict.now}</strong>.</p>
           <div>
             <button type="button" className="quiet-btn" onClick={() => setConflict(null)}>Leave it there</button>
-            <button type="button" onClick={() => { setConflict(null); move(conflict.item, conflict.room, { from: null }); }}>Move it {inRoom(conflict.room).replace(/^in /, 'to ')} anyway</button>
+            <button type="button" onClick={() => { setConflict(null); move(conflict.item, conflict.room, { from: null, named: conflict.named }); }}>Move it {conflict.named ? `to ${conflict.named}` : inRoom(conflict.room, home.extra).replace(/^in /, 'to ')} anyway</button>
           </div>
         </div>
       )}
       {drag && <div className="tag is-carried" style={{ left: drag.x, top: drag.y }} aria-hidden="true"><span className="paper"><span className="hole" /><span className="word">{drag.item.name}</span></span></div>}
-      {panel && <Panel key={`${panel.room} ${panel.item ?? ''}`} room={panel.room} items={inPanel} first={panel.item ?? null} onClose={() => setPanel(null)} onMove={(item, room) => { setPanel(null); move(item, room); }} />}
+      {panel && <Panel key={`${panel.room} ${panel.item ?? ''}`} room={panel.room} extra={home.extra} items={inPanel} first={panel.item ?? null} onClose={() => setPanel(null)} onMove={(item, room, named) => { setPanel(null); move(item, room, { named }); }} />}
     </main>
   );
 }
