@@ -311,7 +311,9 @@ function catalogSection(catalog) {
       // a bare "count 0" was read as "you have it": the answer to "do we have milk?" was yes
       ...(Number.isInteger(r.count) && r.count >= 0 ? [r.count === 0 ? 'count 0 (none left)' : `count ${r.count}`] : []),
       ...(isShoppingList(r.place) ? ['not at home yet, still to buy'] : []),
-      ...(oneLine(r.description, MAX_ABOUT) ? [`about: ${oneLine(r.description, MAX_ABOUT)}`] : []),
+      // "about: front door and garage" came back as if the member had just said it (a tester's finding); with this name
+      // the reply says "the note says ...". The system prompt still calls it "about": changing it there cost another case (BOX 14)
+      ...(oneLine(r.description, MAX_ABOUT) ? [`note saved earlier: ${oneLine(r.description, MAX_ABOUT)}`] : []),
     ].join(' | '),
   );
   const body = lines.length ? ['id | name | place | tags | seasonal | added by | updated', ...lines] : ['(empty)'];
@@ -1062,6 +1064,18 @@ function soundsAlike(actions, { rows, said, hasText }) {
   return null;
 }
 
+// The member speaks of themself: "I took", "with me", "ich habe", "bei mir", "conmigo", "j'ai". "My car" does not count.
+const FIRST_PERSON = /(?<![\p{L}'])(?:i|i['\u2019](?:m|ve|ll)|me|we|we['\u2019]ve|us|ich|mir|mich|wir|uns|yo|conmigo|tengo|llevo|je|j['\u2019]ai|moi|nous|on a)(?![\p{L}])/iu;
+
+/**
+ * "The passports are in the car now" understood as "the member has them": the place they were moved to would be lost.
+ * A note when a thing was marked as with the member though MESSAGE never speaks of the member, else null.
+ */
+function nobodySaidMe(actions, { text, hasText }) {
+  if (!hasText || !actions.some((a) => a.type === 'set_holder' && a.by_me) || FIRST_PERSON.test(text) || detectLang(text) === 'ar') return null;
+  return 'MESSAGE does not say that the member has the thing. When it says where the thing is now ("in the car", "at the office"), that is its new place: use move_item to that place instead of set_holder. Keep set_holder only when MESSAGE says in its own words that the member took it or has it';
+}
+
 /** Words of a saved thing or place that stand in Arabic in a reply for somebody who does not write it, else null. Not names of people. */
 function savedWordsIn(reply, asked, rows) {
   if (!asked || asked === 'ar' || !rows) return null;
@@ -1202,6 +1216,7 @@ const secondLook = (decision, prepared) =>
   askedForTheFridge(decision, prepared) ??
   savedElsewhere(decision.actions, prepared) ??
   soundsAlike(decision.actions, prepared) ??
+  nobodySaidMe(decision.actions, prepared) ??
   unclearThing(decision.actions, prepared) ??
   notInTheLarder(decision, prepared) ??
   otherLanguage(decision, prepared);

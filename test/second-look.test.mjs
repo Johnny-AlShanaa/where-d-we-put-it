@@ -440,3 +440,33 @@ test('a photo in which nothing can be recognised: the app asks for words, keeps 
     await w.cleanup();
   }
 });
+
+// ---- with the member, or in a place? (2026-12-16) ----
+
+test('"the drill is in the car now" is a place, not "you have it"; "I took the drill" is not questioned', async () => {
+  const held = answer({ type: 'set_holder', item_id: 'd2', holder: null, by_me: true });
+  for (const text of ['the drill bits are in the car now', 'the drill bits are in my car', 'die Bohrer sind im Auto', 'les forets sont dans la voiture']) {
+    const r = await ask(text, held, { second: move('d2', 'car') });
+    assert.deepEqual([r.asked, r.types], [2, ['move_item']], text);
+    assert.match(r.note, /does not say that the member has the thing/);
+  }
+  for (const text of ['I took the drill bits', 'the drill bits are with me', "I've got the drill bits in the car", 'ich habe die Bohrer', 'die Bohrer sind bei mir', 'tengo las brocas', "j'ai les forets"]) {
+    const r = await ask(text, held); // the made-up answer is in English, so another language is asked again for that reason only
+    assert.doesNotMatch(r.note, /does not say that the member/, text);
+  }
+  assert.deepEqual((await ask('I took the drill bits', held)).types, ['set_holder']);
+  // somebody else has it: not this question
+  assert.equal((await ask('Sam has the drill bits', answer({ type: 'set_holder', item_id: 'd2', holder: 'Sam', by_me: false }))).asked, 1);
+});
+
+test('an old note is marked as one, so that the reply does not tell it as news', async () => {
+  let sent = '';
+  const client = { messages: { create: async (params) => {
+    sent = JSON.stringify(params.messages);
+    return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(ASK) }], usage: {} };
+  } } };
+  const brain = createBrain({ apiKey: 'k', model: 'test-model', client, log: () => {}, sleep: async () => {} });
+  const rows = [row('k1', 'spare keys', 'hallway, drawer', { description: 'front door and garage' })];
+  await brain.think({ text: 'where are the spare keys?', catalog: rows, places: ['hallway, drawer'], memberName: 'Tom' });
+  assert.match(sent, /note saved earlier: front door and garage/);
+});
