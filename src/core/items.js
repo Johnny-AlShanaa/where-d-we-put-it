@@ -681,6 +681,7 @@ export function forgetAll(db, home) {
     db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM pending WHERE substr(member_id, 1, 36) IN (SELECT id FROM members WHERE home_id = ?)').run(homeId);
     db.prepare('DELETE FROM undo_log WHERE home_id = ?').run(homeId);
+    db.prepare('DELETE FROM reminders WHERE home_id = ?').run(homeId);
     unlinkHomeGroups(db, homeId); // a home that was erased is not answered for in its group chat any more
     return paths;
   });

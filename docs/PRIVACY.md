@@ -34,6 +34,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 | Join codes, dashboard links, dashboard sessions | database | Keyed hashes only, never the value |
 | The server's own hashing secret, when `TURNS_SALT` is not set | database (`meta` table) | Encrypted |
 | Ids, timestamps, roles, language codes, counters, the hashes above, and for an item the date since someone has it (`held_since`) and how many there are (`count`) | database | Not encrypted (a date and a number say nothing about what you stored; the person and the thing are encrypted) |
+| Reminders for lent things: which loan, for whom, when it is due and when it was sent, and who switched reminders off | database (`reminders`, `reminders_off`) | Not encrypted: ids and times only, no text. The chat the reminder goes to is read from the encrypted member row when it is sent; the reminder text is never stored or logged |
 | A member's number in the home ("Member 3"), whether the bot asked for their name, and what they may do (delete things, erase the home) | database | Not encrypted: numbers and on/off switches, no text |
 | Home invite code (like `TEA-31`) | database | Not encrypted: it is looked up by its text, and it grants nothing by itself (the owner must approve every newcomer) |
 | Photo file path, type and size | database | Not encrypted (no content, and the file itself is encrypted) |

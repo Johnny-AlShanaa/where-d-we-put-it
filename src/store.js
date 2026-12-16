@@ -213,6 +213,28 @@ const SCHEMA = `
     at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS undo_member ON undo_log (member_id);
+
+  -- Reminders for things that are lent out (src/core/reminders.js): ids and times only, no text and no contact, so nothing to
+  -- seal. sent_at is set when a reminder is taken for sending (before the send), so two servers never send it twice.
+  -- Created by SCHEMA (idempotent), so an older database gets them when it is opened.
+  CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    home_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    held_since INTEGER NOT NULL,
+    due_at INTEGER NOT NULL,
+    set_at INTEGER NOT NULL,
+    kind INTEGER NOT NULL DEFAULT 1,
+    tries INTEGER NOT NULL DEFAULT 0,
+    sent_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS reminders_due ON reminders (due_at) WHERE sent_at IS NULL; -- the timer's query, every minute: only what waits
+  CREATE INDEX IF NOT EXISTS reminders_member ON reminders (member_id);
+  CREATE TABLE IF NOT EXISTS reminders_off (
+    member_id TEXT PRIMARY KEY,
+    at INTEGER NOT NULL
+  );
 `;
 
 /** Column names of a table. */

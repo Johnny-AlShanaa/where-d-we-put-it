@@ -340,7 +340,8 @@ test('"Maria has the drill": the thing keeps its place and is with Maria since n
   await save('basement shelf', ['Cordless drill']);
   w.clock.t = T1;
   const r = await act([{ type: 'set_holder', item_id: idOf('Cordless drill'), holder: 'Maria', by_me: false }], 'Maria has the drill', A, { reply: 'Noted: Maria has the drill.' });
-  assert.equal(replyText(r), 'Noted: Maria has the drill.', 'the brain\'s reply is used for a change');
+  // the brain's reply is used for a change, and a lend adds the one sentence about the reminder (test/reminders.test.mjs)
+  assert.equal(replyText(r), "Noted: Maria has the drill.\n\nI'll ask you about it in 2 weeks.");
   const drill = row('Cordless drill');
   assert.equal(drill.held_by, 'Maria');
   assert.equal(drill.held_since, T1);

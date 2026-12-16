@@ -24,6 +24,7 @@ Built for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 | "I moved the drill to the shed" | Updates the place and keeps the history |
 | "box 7 is in the garage, it has the Christmas lights" | Saves the box with its number. Ask "what's in box 7?" later. Numbered labels to print are at `/labels` |
 | "I lent the drill to Sam" | Remembers who has it. Whoever asks for the drill hears that Sam has it, and "Sam gave it back" returns it to its place |
+| (nothing, two weeks after you said who has a thing) | It asks you in private whether the thing is back, and once more two weeks later. Say "remind me in 3 days" to pick the time (minutes and hours work too, like "in 2 hours"), "no reminder" to stop, "remind me again" to turn it back on |
 | A photo of the fridge and one of the pantry, then "do we have flour?", "what can I cook?" or "what am I missing for pancakes?" | Answers from the food you have, gives a short recipe, and leaves out what is used up ("we're out of milk") |
 | "put sugar on the shopping list", "what do we need to buy?", "bought the sugar" | Keeps the list for the whole family: what you put on it, plus everything that is used up. What you bought goes back to its place |
 | "oops, undo that" (any wording, any language) | Undoes your last change |

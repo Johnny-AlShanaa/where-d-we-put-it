@@ -7,6 +7,7 @@ import { createGroupChat, getChat, nameGroupChat, startTyping, stopTyping, verif
 import { db, DATA_DIR, firstTimeEvent, hideOtherTurns, openDefaultDb, recentTurns, startTurnRetention } from './store.js';
 import { parseNumbers } from './core/numbers.js';
 import { startPhotoSweep } from './core/photo-sweep.js';
+import { startReminders } from './reminders.js';
 import { pseudonym } from './privacy.js';
 import { createBrain } from './brain.js';
 import { createInboundProcessor, safeError } from './inbound.js';
@@ -74,6 +75,8 @@ startTurnRetention();
 hideOtherTurns(mirrorList.contacts.map((contact) => pseudonym(contact))); // a number taken off the list leaves the mirror now
 // Photos nothing points to any more are removed at start and every few hours (counts only in the log).
 startPhotoSweep({ db, dataDir: DATA_DIR });
+// Reminders for things that are lent out: what is due is sent to the member's private chat, now and every minute (an empty run is one indexed query).
+startReminders({ db, send: (chatId, parts) => deliverReply(chatId, parts) });
 
 // The AI brain. The model id only ever comes from the AI_MODEL env var. If it cannot be created
 // (for example no API key yet) the server still starts and answers with the "please try again" reply.

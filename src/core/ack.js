@@ -11,7 +11,7 @@
 // (an open question makes even "ok" an ordinary message).
 
 /** Letters of a word in one form: lower case, no accents, no Arabic marks, one alef, one yeh, one heh. */
-function fold(word) {
+export function fold(word) {
   return word
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '') // Latin accents

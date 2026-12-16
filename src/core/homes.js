@@ -264,6 +264,8 @@ export function deleteHome(db, homeId) {
     db.prepare('DELETE FROM dashboard_tokens WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM dashboard_sessions WHERE home_id = ?').run(homeId);
     db.prepare(`DELETE FROM undo_log WHERE home_id = ?`).run(homeId);
+    db.prepare(`DELETE FROM reminders WHERE home_id = ?`).run(homeId);
+    db.prepare(`DELETE FROM reminders_off WHERE member_id IN (${memberIds})`).run(homeId);
     db.prepare(`DELETE FROM item_history WHERE item_id IN (SELECT id FROM items WHERE home_id = ?)`).run(homeId);
     db.prepare('DELETE FROM items WHERE home_id = ?').run(homeId);
     db.prepare('DELETE FROM photos WHERE home_id = ?').run(homeId);
@@ -287,6 +289,8 @@ export function removeMember(db, homeId, memberId) {
   transaction(db, () => {
     db.prepare('DELETE FROM pending WHERE substr(member_id, 1, 36) = ?').run(row.id);
     db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(row.id);
+    db.prepare('DELETE FROM reminders WHERE member_id = ?').run(row.id);
+    db.prepare('DELETE FROM reminders_off WHERE member_id = ?').run(row.id);
     db.prepare('DELETE FROM join_requests WHERE sender_hash = ?').run(row.sender_hash);
     db.prepare('DELETE FROM dashboard_tokens WHERE member_id = ?').run(row.id);
     db.prepare('DELETE FROM dashboard_sessions WHERE member_id = ?').run(row.id);
@@ -330,6 +334,7 @@ export function moveMemberToHome(db, member, target, { now = Date.now() } = {}) 
     // The member's pending question and undo belong to the old home.
     db.prepare('DELETE FROM pending WHERE substr(member_id, 1, 36) = ?').run(current.id);
     db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(current.id);
+    db.prepare('DELETE FROM reminders WHERE member_id = ?').run(current.id); // they were about things of the old home
     // Dashboard access belonged to the old home.
     db.prepare('DELETE FROM dashboard_tokens WHERE member_id = ?').run(current.id);
     db.prepare('DELETE FROM dashboard_sessions WHERE member_id = ?').run(current.id);

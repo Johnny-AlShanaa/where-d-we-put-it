@@ -63,6 +63,9 @@ import {
   undoLast,
 } from './core/items.js';
 import { asksSomething, rememberQuestion, takeQuestion } from './core/last-question.js';
+import { FIRST_AFTER_MS, openReminderQuestion, scheduleLoans } from './core/reminders.js';
+import { remindText } from './core/remind-copy.js';
+import { reminderCommand } from './reminders.js';
 import { pollOptions } from './core/poll-options.js';
 import { isOpenGroupCommand } from './core/groups.js';
 import { groupOpenAvailable, openGroup, peopleWithChat } from './group-open.js';
@@ -1366,7 +1369,11 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   // 2. Commands that never reach the AI.
   let pending = getPending(db, pkey, now);
-  const question = takeQuestion(pkey, now); // what the bot asked last ("which one?"); it counts for this message only
+  // Reminders about lent things only exist for a real private chat (src/reminders.js): not the web sandbox, not a group chat, not a message with no chat.
+  const remindable = !group && msg.service !== 'web' && !msg.isGroup && Boolean(msg.chatId);
+  // What the bot asked last ("which one?"); it counts for this message only. A reminder that went out in the last 48 hours
+  // stays open until the thing is back ("yes" hours later), so it comes from the database when there is no newer question.
+  const question = takeQuestion(pkey, now) ?? (remindable ? openReminderQuestion(db, member.id, now) : null);
   const questionOpen = pending !== null || question !== null || (!group && hasOpenJoinRequest(db, member, now)); // the app waits for this member's answer
 
   // The owner said YES to "open the group chat?" (the same question state as "forget everything", marked by its payload).
@@ -1429,6 +1436,11 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     const undone = undoLast(db, { home: home.id, member: member.id, now });
     return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200), undone.names) : call(COPY.nothingToUndo, undoLang));
   }
+
+  // "remind me in 3 days", "no reminder", "remind me again": about a thing that is lent out, answered here (src/reminders.js).
+  // When the sentence does not fit a thing that is lent, the message goes on to the model as before.
+  const remindAnswer = remindable && pending === null && mediaParts.length === 0 ? reminderCommand(db, { home, member, text, now }) : null;
+  if (remindAnswer) return reply(remindAnswer);
 
   // "ok", "thanks", a thumbs up: nothing to do and nothing to say, and no model call. Only when nothing is waiting
   // for an answer (a place for a photo, a yes to "forget everything", the join code), and never for a first message,
@@ -1579,6 +1591,16 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // A photo that now belongs to saved items is uploaded ahead of time (not awaited, errors only warn).
   if (deps.uploadsEnabled) for (const id of outcome.storedPhotos) warmOutboundPhoto(deps, id);
 
+  // A thing lent out in this message gets a reminder in two weeks (src/reminders.js). Never worth a failed reply.
+  let lentNow = 0;
+  if (remindable) {
+    try {
+      lentNow = scheduleLoans(db, { homeId: home.id, member, actions: decision?.actions, now });
+    } catch (err) {
+      console.error('[agent] could not set a reminder:', err?.code || err?.name || 'Error');
+    }
+  }
+
   rememberBrainLang(db, member, decision);
 
   // 6. Build the parts: one text part first, then up to 3 photos.
@@ -1596,6 +1618,10 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   let value = typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '';
   if (!value) value = call(COPY.done, lang);
+  if (lentNow > 0) {
+    const said = baseLang(decision?.lang);
+    value += `\n\n${remindText('set', SUPPORTED_LANGS.includes(said) ? said : lang, lentNow, FIRST_AFTER_MS)}`;
+  }
   // A photo that could be kept but not read is only left out of the notes when it ended up on something.
   const linked = (p) => p.kept && (outcome.storedPhotos.has(stored.get(p.n)) || getPending(db, pkey, now) !== null);
   const notices = readable.length > 0 || kept.length === 0 ? problems : problems.filter((p) => !linked(p));
