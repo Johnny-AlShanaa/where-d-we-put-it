@@ -65,7 +65,8 @@ const SCHEMA = `
     number INTEGER,
     name_ask INTEGER,
     can_delete INTEGER NOT NULL DEFAULT 1,
-    can_erase INTEGER NOT NULL DEFAULT 0
+    can_erase INTEGER NOT NULL DEFAULT 0,
+    card_shared_at INTEGER
   );
   CREATE INDEX IF NOT EXISTS members_home ON members (home_id);
 
@@ -236,6 +237,10 @@ function migrate(d) {
   for (const table of ['members', 'invites']) {
     if (!columnNames(d, table).includes('can_delete')) d.exec(`ALTER TABLE ${table} ADD COLUMN can_delete INTEGER NOT NULL DEFAULT 1`);
     if (!columnNames(d, table).includes('can_erase')) d.exec(`ALTER TABLE ${table} ADD COLUMN can_erase INTEGER NOT NULL DEFAULT 0`);
+  }
+  // When our contact card was last offered in this member's chat (ms, NULL never): at most once per 30 days. A time, not personal data.
+  if (!columnNames(d, 'members').includes('card_shared_at')) {
+    d.exec('ALTER TABLE members ADD COLUMN card_shared_at INTEGER');
   }
   // Data protection: only turns of the mirror line (MIRROR_NUMBERS) are public. Older rows stay hidden (0).
   // This column did not bump user_version: the check above is what decides, like the two before it.

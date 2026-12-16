@@ -31,6 +31,7 @@ Built for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 | `dashboard` (the owner only) | Sends a one-time link to the owner's dashboard (members, invites, join requests, items) |
 | "send me the list of everything", "PDF of our stuff", "inventory for the insurance", "schick mir die Liste" (any member, any language) | Answers with a short note at once, then sends a PDF of everything saved: grouped by place, each thing with its photo, who saved it and when. The PDF is made by headless Chrome inside an isolated Luxor sandbox (see `docs/LUXOR.md`) |
 | A voice message (an iPhone voice memo, up to 60 seconds) | Understood like typed text: it saves, answers, undoes. The speech becomes words in an open speech model inside an isolated Luxor sandbox that is closed right after, and the audio is never stored. If it cannot (off, too long, nothing heard), it says so in one line and asks you to type it. Only the final "yes" of "forget everything" must be typed (see `docs/LUXOR.md`) |
+| Anything, in iMessage | Typing dots while it works, a heart on a photo it saved and on your "thanks", its answer attached to your message when you wrote again in between, a tap-to-answer poll for "which one?" (`LINQ_POLLS=1`), and its contact card after the first answer |
 | "forget everything" | Asks yes or no first, then wipes the home |
 
 The first message can be anything: a greeting, a photo or a question. The bot creates the home, answers, and tells you the code to share with the rest of the family.

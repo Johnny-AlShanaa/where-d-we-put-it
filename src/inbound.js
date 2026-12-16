@@ -28,6 +28,11 @@
 // waits its turn behind whatever that chat is still sending, like a notification. The result is a message
 // {parts, summary, ifSendFails?}: if sending it fails, `ifSendFails` (a short text) is sent instead.
 // When the note could not be sent the job never starts and `cancel()` is called instead.
+//
+// Native iMessage touches (src/native.js, option `native`): typing dots from the moment a message arrives, a tapback for a saved
+// photo and for "thanks", our reply attached to the message when another one of the chat is already waiting, a poll for a
+// "which one?" question, our contact card. All of them are extras: started, never awaited here, and a failure never reaches the reply.
+// A tap on one of our polls (event poll.vote.added) is turned into the text of the option and goes the normal way.
 import { parseInbound } from './linq.js';
 import { logTurn } from './store.js';
 import { createNumberMatcher } from './core/numbers.js';
@@ -107,13 +112,14 @@ export function mergeParts(parts) {
 /**
  * @param {{agentDeps: object, handle?: Function, voice?: {prefetch: Function, handle: Function}, deliver?: Function, record?: Function,
  *          mirrorNumbers?: string, isMirrorSender?: (sender: string) => boolean,
- *          ping?: Function, log?: (line: string) => void, now?: () => number,
+ *          ping?: Function, log?: (line: string) => void, now?: () => number, native?: object | null,
  *          coalesceMs?: number, coalesceMaxMs?: number,
  *          setTimer?: (fn: () => void, ms: number) => unknown, clearTimer?: (timer: unknown) => void}} opts
  *   Everything but agentDeps is injectable for tests. `voice` (src/voice.js, wired by server.js) turns audio parts into
  *   text in front of the agent: `prefetch(msg)` starts it when a message arrives, `handle(msg, next)` runs when the batch
  *   is handled and calls `next` (the agent) with the transcript as the text. Without it audio parts reach the agent as
- *   they are (and are ignored there). `coalesceMs` and `coalesceMaxMs` default to the
+ *   they are (and are ignored there). `native` (src/native.js, wired by server.js when the Linq key is set) adds the iMessage
+ *   touches; off (null) by default, so a test never calls Linq. `coalesceMs` and `coalesceMaxMs` default to the
  *   env values COALESCE_MS (2000) and COALESCE_MAX_MS (5000); an invalid or negative value falls back
  *   to the default, 0 means no waiting. `setTimer` and `clearTimer` default to setTimeout and clearTimeout.
  *   A turn is written as public (the only kind GET /api/turns serves) only when its sender is listed in
@@ -133,6 +139,7 @@ export function createInboundProcessor({
   mirrorNumbers = process.env.MIRROR_NUMBERS,
   isMirrorSender = createNumberMatcher(() => agentDeps.db, mirrorNumbers, { hash: agentDeps.hash }),
   ping = pingTelemetry,
+  native = null,
   log = console.log,
   now = Date.now,
   coalesceMs = process.env.COALESCE_MS,
@@ -147,6 +154,11 @@ export function createInboundProcessor({
   const buffers = new Map();
   /** The last batch of each chat that has not finished yet, so the next one can wait for it. */
   const tails = new Map();
+  /** How many batches of each chat are queued behind the one that is running (not started yet). */
+  const queued = new Map();
+
+  /** Is another message of this chat already waiting, in a buffer or in the queue? Then our reply is attached to its question. */
+  const othersWaiting = (chatId) => (queued.get(chatId) ?? 0) > 0 || [...buffers.values()].some((b) => b.parts[0]?.chatId === chatId);
 
   /** Run a task behind the unfinished work of a chat. The task's own outcome never blocks the chat. */
   function chain(chatId, task) {
@@ -180,34 +192,43 @@ export function createInboundProcessor({
    * Run a follow-up job and send what it gives back. Never throws and never blocks the chat while the job runs.
    * Log lines hold the pseudonym, lengths and timing only.
    */
-  function startFollowUp(followUp) {
+  function startFollowUp(followUp, msg) {
     const target = pseudonym(followUp.chatId);
     return (async () => {
       const started = now();
-      let result;
+      // Something is still being made: the dots show it. A sent result ends them, else they are taken away.
+      const dots = native?.keepTyping(msg);
+      let sent = false;
       try {
-        result = await followUp.job();
-      } catch (err) {
-        log(`[followup] who=${target} job failed: ${safeError(err)}`);
-        return;
-      }
-      if (!Array.isArray(result?.parts) || result.parts.length === 0) return;
-      await chain(followUp.chatId, async () => {
+        let result;
         try {
-          const { mediaSent } = await deliver(followUp.chatId, result.parts);
-          log(turnLine({ who: target, direction: 'out', text: result.summary, media: mediaSent, ms: now() - started }));
+          result = await followUp.job();
         } catch (err) {
-          log(`[followup] who=${target} send failed: ${safeError(err)}`);
-          const note = result.ifSendFails;
-          if (!Array.isArray(note?.parts) || note.parts.length === 0) return;
-          try {
-            await deliver(followUp.chatId, note.parts);
-            log(turnLine({ who: target, direction: 'out', text: note.summary, media: 0, ms: now() - started }));
-          } catch (err2) {
-            log(`[followup] who=${target} note failed: ${safeError(err2)}`);
-          }
+          log(`[followup] who=${target} job failed: ${safeError(err)}`);
+          return;
         }
-      });
+        if (!Array.isArray(result?.parts) || result.parts.length === 0) return;
+        await chain(followUp.chatId, async () => {
+          try {
+            const { mediaSent } = await deliver(followUp.chatId, result.parts);
+            sent = true;
+            log(turnLine({ who: target, direction: 'out', text: result.summary, media: mediaSent, ms: now() - started }));
+          } catch (err) {
+            log(`[followup] who=${target} send failed: ${safeError(err)}`);
+            const note = result.ifSendFails;
+            if (!Array.isArray(note?.parts) || note.parts.length === 0) return;
+            try {
+              await deliver(followUp.chatId, note.parts);
+              sent = true;
+              log(turnLine({ who: target, direction: 'out', text: note.summary, media: 0, ms: now() - started }));
+            } catch (err2) {
+              log(`[followup] who=${target} note failed: ${safeError(err2)}`);
+            }
+          }
+        });
+      } finally {
+        dots?.stop(sent);
+      }
     })();
   }
 
@@ -220,22 +241,39 @@ export function createInboundProcessor({
       const waitedMs = now() - firstReceivedAt;
       return Number.isFinite(waitedMs) ? { ...m, waitedMs: Math.max(waitedMs, 0) } : m;
     };
-    const reply = voice ? await voice.handle(waited(msg), (m) => handle(waited(m), agentDeps)) : await handle(waited(msg), agentDeps);
-    if (!reply) return []; // nothing to say: an acknowledgement that needs no answer (src/core/ack.js)
+    native?.typing(msg); // again: the send of the batch before this one ended the dots
+    let reply;
+    try {
+      reply = voice ? await voice.handle(waited(msg), (m) => handle(waited(m), agentDeps)) : await handle(waited(msg), agentDeps);
+    } catch (err) {
+      native?.typingStop(msg); // the dots never hang for 85 s over an answer that is not coming
+      throw err;
+    }
+    if (!reply) {
+      native?.silent(msg); // nothing to say: an acknowledgement gets a tapback (src/core/ack.js, src/native.js)
+      return [];
+    }
     const notes = (Array.isArray(reply.notify) ? reply.notify : []).filter((n) => n?.chatId && Array.isArray(n.parts) && n.parts.length > 0);
     const notifications = [];
     let followUpStarted = false;
+    let delivered = false;
     try {
+      native?.beforeSend(msg, reply);
+      // Attached to its message only when another message of the chat is already waiting (two answers in a row stay matched).
+      const replyTo = native?.attach(msg, othersWaiting(msg.chatId));
       // If the photos make the send fail, the text goes out alone: the answer is never lost.
-      const { mediaSent } = await deliver(msg.chatId, reply.parts);
+      const { mediaSent } = await (replyTo ? deliver(msg.chatId, reply.parts, { replyTo }) : deliver(msg.chatId, reply.parts));
+      delivered = true;
+      native?.sent(msg, reply);
       record({ who, direction: 'out', text: redact(reply.summary), media: mediaSent, public: reply.mirror !== false && isMirrorSender(msg.sender) });
       log(turnLine({ who, direction: 'out', text: reply.summary, media: mediaSent, ms: now() - firstReceivedAt }));
       // The note is out: start the slow job. (If the note could not be sent, the job is not started.)
       if (reply.followUp?.chatId && typeof reply.followUp.job === 'function') {
         followUpStarted = true;
-        notifications.push(startFollowUp(reply.followUp));
+        notifications.push(startFollowUp(reply.followUp, msg));
       }
     } finally {
+      if (!delivered) native?.typingStop(msg); // the send failed: no message will end the dots
       if (reply.followUp && !followUpStarted) reply.followUp.cancel?.(); // gives back what the job had reserved
       // Whatever happened to the main reply, the other people are still told (the request exists).
       for (const note of notes) notifications.push(sendNotification(note));
@@ -249,7 +287,11 @@ export function createInboundProcessor({
    */
   function enqueue(chatId, msg, firstReceivedAt) {
     let notifications = [];
+    queued.set(chatId, (queued.get(chatId) ?? 0) + 1);
     const run = chain(chatId, async () => {
+      const left = queued.get(chatId) - 1; // this batch starts now: it is no longer waiting
+      if (left > 0) queued.set(chatId, left);
+      else queued.delete(chatId);
       notifications = await runBatch(msg, firstReceivedAt);
     });
     return run.then(() => Promise.all(notifications)).then(() => {});
@@ -267,6 +309,11 @@ export function createInboundProcessor({
   }
 
   return async function processInbound(event, receivedAt = now()) {
+    // A tap on one of our polls is the text of the option, as if the person had typed it (src/native.js).
+    if (event?.event_type === 'poll.vote.added') {
+      event = native?.pollVote(event);
+      if (!event) return;
+    }
     const msg = parseInbound(event);
     if (!msg.chatId || !msg.sender) return;
     if (msg.isGroup) {
@@ -280,6 +327,7 @@ export function createInboundProcessor({
     // The operator's "admin" (and the link it gets back) stays out of the public feed even from the demo phone.
     record({ who, direction: 'in', ...turnContent(msg), public: !isAdminCommand(msg.text) && isMirrorSender(msg.sender) });
     ping(msg.sender);
+    native?.typing(msg); // the dots show during the quiet time below
 
     // A voice message starts turning into text now, during the quiet time below (src/voice.js).
     voice?.prefetch(msg);

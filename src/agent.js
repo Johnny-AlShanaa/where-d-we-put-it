@@ -63,6 +63,7 @@ import {
   undoLast,
 } from './core/items.js';
 import { asksSomething, rememberQuestion, takeQuestion } from './core/last-question.js';
+import { pollOptions } from './core/poll-options.js';
 
 const MAX_ACTIONS = 20;
 const MAX_PHOTOS_BACK = 3;
@@ -1124,7 +1125,10 @@ function photoFor(action, photos) {
  *          dataDir?: string, now?: number | (() => number), uploadsEnabled?: boolean}} deps
  *   uploadsEnabled: photos stored on items are uploaded to Linq in the background (server.js sets it
  *   when LINQ_API_KEY is set).
- * @returns {Promise<{parts: object[], summary: string, notify?: {chatId: string, parts: object[], summary: string}[]} | null>}
+ * @returns {Promise<{parts: object[], summary: string, notify?: {chatId: string, parts: object[], summary: string}[],
+ *          savedPhoto?: true, pollOptions?: string[]} | null>}
+ *   `savedPhoto`: the message had a photo and items were saved (the bot puts a heart on it). `pollOptions`: the reply asks
+ *   which of these saved things is meant (src/core/poll-options.js); both are for src/native.js and ignored elsewhere.
  *   null for group chats, and for a message that is only an acknowledgement ("ok", "thanks", a thumbs up) when
  *   nothing is waiting for an answer: no reply at all (src/core/ack.js). `notify` lists messages for other chats (for example the home owner's);
  *   the caller sends them after the reply. `summary` is the safe text for logs: it never holds a
@@ -1453,7 +1457,14 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   }
   const answer = { parts, summary: value };
   // Nothing was done and the reply asks something: the next message may be the answer to it.
-  if (text && outcome.applied === 0 && asksSomething(decision?.reply)) rememberQuestion(member.id, { said: text, asked: value, before: question }, now);
+  if (text && outcome.applied === 0 && asksSomething(decision?.reply)) {
+    rememberQuestion(member.id, { said: text, asked: value, before: question }, now);
+    // A "which one?" that names several saved things: the choices for a poll under the question (src/native.js sends it).
+    const choices = msg.service === 'web' ? null : pollOptions(value, input.catalog);
+    if (choices) answer.pollOptions = choices;
+  }
+  // A photo of this message was saved with items: the bot puts a heart on it (src/native.js).
+  if (outcome.saved && stored.size > 0) answer.savedPhoto = true;
   // After a save, with no question left open, a member without a name is asked for it (once): see withNameAsk.
   if (outcome.saved && !getPending(db, member.id, now)) {
     const brainLang = baseLang(decision?.lang);

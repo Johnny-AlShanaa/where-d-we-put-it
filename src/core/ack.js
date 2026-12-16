@@ -118,3 +118,46 @@ export function isAcknowledgement(text) {
   }
   return acks > 0;
 }
+
+// ---- the tapback that stands in for a reply ----
+// An acknowledgement gets no written answer, but a silent bot feels broken. It gets a tapback instead: a heart for thanks,
+// a thumbs up for the rest ("ok", "great", a thumbs up). Which words mean thanks is listed here, next to the lists above.
+
+// Words and phrases that say thanks (a subset of the lists above: a test checks that).
+export const THANKS_WORD_ENTRIES = [
+  'thanks', 'thank', 'thankyou', 'thanku', 'thx', 'thnx', 'thnks', 'thanx', 'tks', 'tnx', 'ty', 'tysm', 'thankss', 'cheers',
+  'danke', 'dank', 'dankeschon', 'dankesehr', 'merci', 'mercii', 'mrc',
+  'gracias', 'grasias', 'gracia',
+  'شكرا', 'شكر', 'شكرن', 'مشكور', 'مشكوره', 'تسلم', 'تسلمي', 'يسلمو', 'يسلموا', 'عافاك', 'ميرسي', 'اشكرك', 'مشكورين',
+];
+export const THANKS_PHRASE_ENTRIES = [
+  'thank you', 'thanks a lot',
+  'vielen dank', 'besten dank', 'danke schon', 'danke sehr',
+  'muchas gracias', 'mil gracias', 'muchisimas gracias',
+  'merci beaucoup', 'merci bien',
+  'الف شكرا', 'شكرا جزيلا', 'شكرا كتير', 'شكرا كثير', 'يعطيك العافيه', 'الله يعطيك العافيه', 'الله يعطيك العافية', 'كتر خيرك', 'الله يخليك',
+  'بارك الله فيك', 'جزاك الله خيرا', 'تسلم ايدك', 'تسلم ايديك', 'ما قصرت',
+];
+const THANKS_WORDS = wordSet(THANKS_WORD_ENTRIES);
+const THANKS_PHRASES = [...wordSet(THANKS_PHRASE_ENTRIES)].map((p) => p.split(' '));
+// Folded hands and the hearts: they say thanks without a word.
+const THANKS_EMOJI = new Set([0x1f64f, 0x2764, 0x1f499, 0x1f49a, 0x1f49b, 0x1f9e1, 0x1f49c, 0x1f5a4, 0x1f90d, 0x1f90e, 0x1f495, 0x1f496, 0x1f497, 0x1f49e, 0x1f49d, 0x1f970].map((c) => String.fromCodePoint(c)));
+
+/**
+ * The tapback for a message that is only an acknowledgement: 'love' when it says thanks, else 'like'. null for any other
+ * message. Only the text is looked at, so the caller must know the member is known and nothing is waiting for an answer
+ * (that is exactly when the agent gives no reply, see handleInbound).
+ * @param {string} text
+ * @returns {'love' | 'like' | null}
+ */
+export function ackTapback(text) {
+  if (!isAcknowledgement(text)) return null;
+  const raw = String(text);
+  if ((raw.match(EMOJI_RE) ?? []).some((e) => THANKS_EMOJI.has(e.replace(SKIN_AND_SELECTOR, '')))) return 'love';
+  const words = (fold(raw.replace(EMOJI_RE, ' ')).replace(/[’‘]/g, "'").replace(/\bo\.k\b\.?/g, 'ok').match(/[\p{L}\p{N}']+/gu) ?? []).map((w) => w.replace(/^'+|'+$/g, ''));
+  for (let i = 0; i < words.length; i++) {
+    if (spellings(words[i]).some((f) => THANKS_WORDS.has(f))) return 'love';
+    if (THANKS_PHRASES.some((p) => p.every((w, k) => words[i + k] !== undefined && spellings(words[i + k]).includes(w)))) return 'love';
+  }
+  return 'like';
+}

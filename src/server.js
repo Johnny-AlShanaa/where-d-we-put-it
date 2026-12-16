@@ -10,6 +10,7 @@ import { startPhotoSweep } from './core/photo-sweep.js';
 import { pseudonym } from './privacy.js';
 import { createBrain } from './brain.js';
 import { createInboundProcessor, safeError } from './inbound.js';
+import { createNative } from './native.js';
 import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
 import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
 import { createDemoHomeApi, createHomeApi } from './home-api.js';
@@ -110,7 +111,9 @@ const demoGuard = createDemoGuard();
 // Voice messages: speech to text in a Luxor sandbox (needs LUXOR_API_KEY and LUXOR_VOICE_SNAPSHOT_ID, docs/LUXOR.md).
 // Without them the feature is off and a voice message gets one short line that says to type it.
 const voice = createVoice({ db, transcriber });
-const processInbound = createInboundProcessor({ agentDeps, voice });
+// Native iMessage touches (typing dots, tapbacks, polls, our contact card): only with the Linq key, see src/native.js.
+const native = process.env.LINQ_API_KEY ? createNative({ db }) : null;
+const processInbound = createInboundProcessor({ agentDeps, voice, native });
 // The web sandbox: its own in-memory homes, never mixed with real ones (see src/demo.js).
 const demoSandbox = createDemoSandbox({ brain, voiceOn });
 // The owner's dashboard API. Messages to members (approve, deny) go out through the same sender as replies.
@@ -254,7 +257,8 @@ async function handleWebhook(req, res) {
   // Answer Linq fast (10 s timeout), then do the work.
   json(res, 200, { ok: true });
 
-  if (event.event_type !== 'message.received') return;
+  // poll.vote.added: a tap on one of our polls, turned into the option's text by processInbound (src/native.js).
+  if (event.event_type !== 'message.received' && event.event_type !== 'poll.vote.added') return;
   if (!firstTimeEvent(event.event_id)) return;
   shutdown.track(processInbound(event, receivedAt)).catch((err) => console.error('[agent] failed:', safeError(err)));
 }
