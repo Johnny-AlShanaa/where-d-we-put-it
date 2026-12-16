@@ -397,8 +397,8 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
         <section class="card" aria-labelledby="live-h">
           <h3 id="live-h">Live from iMessage <span class="live" id="state"><i></i><span id="statetext">live</span></span></h3>
-          <p class="sub">The last 5 messages between our demo phone and the bot. Phone numbers and e-mails are hidden, and nobody else&rsquo;s messages are ever shown. This is a different home from the sample one. Updates every 5 seconds.</p>
-          <ul id="mirror" class="mirror" aria-label="Last 5 messages"></ul>
+          <p class="sub">The last 6 messages between our demo phone and the bot. Phone numbers and e-mails are hidden, and nobody else&rsquo;s messages are ever shown. This is a different home from the sample one. Updates every 5 seconds.</p>
+          <ul id="mirror" class="mirror" aria-label="Last 6 messages"></ul>
           <p id="empty" class="empty">The demo phone has not texted lately. Your own messages stay private and never appear here.</p>
         </section>
       </div>
@@ -573,7 +573,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
   });
   chips.forEach((c) => c.addEventListener('click', () => ask(c.textContent)));
 
-  // ---- live mirror of the last 5 redacted turns ----
+  // ---- live mirror of the last 6 redacted turns ----
   const mirror = $('mirror'), empty = $('empty'), state = $('state'), stateText = $('statetext');
   let turns = [];
 

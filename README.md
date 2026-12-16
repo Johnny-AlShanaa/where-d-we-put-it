@@ -57,7 +57,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 - Phone numbers are never stored. Each sender is an HMAC-SHA256 hash.
 - With `DATA_KEY` set, everything users type or send is encrypted at rest: names, places, tags, chat ids, message text (AES-256-GCM, a new IV per value) and photo files. Existing plain data is encrypted at startup. What is stored, what is encrypted, who else sees it and how long it is kept: `docs/PRIVACY.md`.
 - Photos stay on the server. They are never given a public URL.
-- `GET /api/turns` shows the last 5 turns of the senders listed in `MIRROR_NUMBERS` (the demo phone), with phone numbers and emails redacted. Empty list: nothing is shown. Turns are deleted after 7 days.
+- `GET /api/turns` shows the last 6 turns of the senders listed in `MIRROR_NUMBERS` (the demo phone), with phone numbers and emails redacted. Empty list: nothing is shown. Turns are deleted after 7 days.
 - Server logs hold no message text: only a pseudonym, lengths, photo count and timing.
 - The web tester runs in its own in-memory database and never touches real homes.
 - The home list is rendered inside a throwaway Luxor sandbox that is closed after every list. It receives only the list's text and photos, never phone numbers, hashes or the invite code, and it has no network for the page. The Luxor key stays on the server (`LUXOR_API_KEY`).
@@ -71,7 +71,7 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | `GET /` | Companion page: one-tap "Text START" button, web tester, live mirror |
 | `GET /brand/*` | Logo, icons, font and colour tokens from `public/brand` (`src/brand.js`): svg, png, woff2, css and txt only |
 | `GET /api/health` | Health check |
-| `GET /api/turns` | Last 5 turns of the `MIRROR_NUMBERS` senders only, redacted. Nothing when the list is empty |
+| `GET /api/turns` | Last 6 turns of the `MIRROR_NUMBERS` senders only, redacted. Nothing when the list is empty |
 | `POST /api/brain` | Web tester for people without an iPhone. Body `{"text": "...", "session": "..."}`, answer `{"reply": "...", "photos": []}`. Off unless `DEMO_API=1`, and rate limited |
 | `POST /webhook` | Signed Linq events |
 | `/api/home/*` | The owner's dashboard API (magic link, session cookie, members, invites, join requests, items, photos). See `docs/DASHBOARD_API.md` |

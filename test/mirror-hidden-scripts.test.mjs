@@ -305,7 +305,7 @@ test('a message goes with its answer: hidden answer, hidden message, so nothing 
   assert.deepEqual((await server.turns()).map((x) => [x.direction, x.text, x.media]), [['out', 'Saved in the fridge: eggs and milk.', 0], ['in', '', 1]]);
 });
 
-test('with a long hidden history the mirror still shows 5 turns, the newest 5 that may be shown, in order', async (t) => {
+test('with a long hidden history the mirror still shows 6 turns, the newest 6 that may be shown, in order', async (t) => {
   const rows = [];
   for (let i = 1; i <= 12; i++) {
     rows.push(['in', `${AR_QUESTION} ${i}`]);
@@ -315,13 +315,13 @@ test('with a long hidden history the mirror still shows 5 turns, the newest 5 th
   rows.push(['in', AR_QUESTION], ['out', AR_ANSWER]); // the very newest turns are hidden ones
   const server = await startWithTurns(t, rows, ARABIC);
   const turns = await server.turns();
-  assert.equal(turns.length, 5);
-  assert.deepEqual(turns.map((x) => x.text), ['message 12', 'message 11', 'message 10', 'message 9', 'message 8']);
+  assert.equal(turns.length, 6);
+  assert.deepEqual(turns.map((x) => x.text), ['message 12', 'message 11', 'message 10', 'message 9', 'message 8', 'message 7']);
   assert.ok(turns.every((x) => !hidden(x.text)));
   assert.equal(server.rows().length, 38, 'nothing was deleted');
 });
 
-test('with fewer than 5 turns to show, the mirror shows what there is; with none it is empty', async (t) => {
+test('with fewer than 6 turns to show, the mirror shows what there is; with none it is empty', async (t) => {
   const some = await startWithTurns(t, [['in', AR_QUESTION], ['out', AR_ANSWER], ['in', 'hello'], ['out', 'Hi! I keep track of where things are.']], ARABIC);
   assert.deepEqual((await some.turns()).map((x) => x.text), ['Hi! I keep track of where things are.', 'hello']);
   const none = await startWithTurns(t, [['in', AR_QUESTION], ['out', AR_ANSWER]], ARABIC);

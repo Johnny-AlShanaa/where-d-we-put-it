@@ -16,6 +16,8 @@ export const DATA_DIR = path.resolve(process.env.DATA_DIR || './data');
 
 // How many of the newest turns the public mirror looks through to find the ones it may show.
 const MIRROR_SCAN_ROWS = 50;
+// Three questions with their answers; the page says the same number.
+const MIRROR_TURNS = 6;
 // Turns written in these Unicode scripts (MIRROR_HIDDEN_SCRIPTS, comma separated) stay stored but are not mirrored.
 const hiddenFromMirror = hiddenScriptMatcher(process.env.MIRROR_HIDDEN_SCRIPTS);
 
@@ -433,7 +435,7 @@ export function startTurnRetention({ db: d = realDefaultDb(), everyMs = TURN_PUR
  * database), and so is a message whose answer is skipped: alone it looks like nobody answered it. More rows than
  * `limit` are read first, so the mirror still shows `limit` turns when enough of the recent ones may be shown.
  */
-export function publicTurns(d, limit = 5) {
+export function publicTurns(d, limit = MIRROR_TURNS) {
   const rows = turnStmts(d).lastPublic.all(Math.max(MIRROR_SCAN_ROWS, limit * 10));
   /** Messages in a row are answered by the replies in a row after them: all of those skipped, or (no reply yet) none. */
   const answerHidden = (i) => {
@@ -456,6 +458,6 @@ export function publicTurns(d, limit = 5) {
 }
 
 /** The mirror of the default database: GET /api/turns. */
-export function recentTurns(limit = 5) {
+export function recentTurns(limit = MIRROR_TURNS) {
   return publicTurns(realDefaultDb(), limit);
 }
