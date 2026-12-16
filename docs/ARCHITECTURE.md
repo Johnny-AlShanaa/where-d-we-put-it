@@ -256,7 +256,7 @@ input = {
   // "COOKING AND SHOPPING" next to it. What is used up (count 0) and what is on the shopping list is worked out from `catalog`
   // in code and named there. The shopping list is an ordinary place called "shopping list": no new action, no new table.
   // "What can I cook?" (COOK_IDEAS) is the one kind of message answered with thinking on: without it one answer in four named
-  // food that is not there. notInTheLarder() (second look) asks once more when an idea still names a staple nobody saved.
+  // food that is not there. A first try that failed or took too long is repeated without thinking. notInTheLarder() (second look) asks once more when an idea still names a staple nobody saved.
   // ranOutNote(): "the milk is gone" sets count 0 (it is then "to buy"), never a delete. foodPhotoNote(): a photo sent with
   // "fridge" or "pantry" is saved at once, under plain names and the names already saved. A photo of the inside of a fridge
   // needs no words at all (NO_WORDS_NOTE). Such a photo is read without the food that is used up and without the shopping

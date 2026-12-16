@@ -1,6 +1,7 @@
 // Food at home, what to cook and the shopping list: what the brain is told next to the message.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import Anthropic from '@anthropic-ai/sdk';
 import { createBrain } from '../src/brain.js';
 import { COPY } from '../src/agent.js';
 import { foodKey, isShoppingList, namesFoodPlace } from '../src/core/food.js';
@@ -110,6 +111,17 @@ test('dish ideas get thinking time, every other message is answered as fast as b
   }
 });
 
+test('a dish idea that failed or took too long once is answered on the second try without thinking', async () => {
+  const sent = [];
+  const answer = { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ lang: 'en', reply: 'Tomato soup (tomatoes).', actions: [{ type: 'none' }], show_photos: [] }) }], usage: {} };
+  const slow = new Anthropic.APIConnectionError({ cause: new Error('ECONNRESET') });
+  const client = { messages: { create: async (params) => { sent.push(params); if (sent.length === 1) throw slow; return answer; } } };
+  const brain = createBrain({ apiKey: 'k', model: 'm', client, log: () => {}, sleep: async () => {} });
+  const d = await brain.think({ text: 'What can I cook?', catalog: [row('t', 'Tomatoes', 'fridge')], places: [], memberName: 'Sara' });
+  assert.equal(d.reply, 'Tomato soup (tomatoes).');
+  assert.deepEqual(sent.map((p) => [p.thinking.type, p.output_config.effort]), [['adaptive', 'medium'], ['disabled', 'low']]);
+});
+
 test('a photo of the fridge is read without what is used up or on the list: the model would go by that, not by the photo', async () => {
   const ask = askBrain();
   const image = { image: { data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), mime: 'image/jpeg' } };
@@ -126,7 +138,7 @@ test('a photo of the fridge is read without what is used up or on the list: the 
 });
 
 test('places for food, shopping lists and the plural of a food', () => {
-  for (const p of ['kitchen, fridge', 'Gefrierschrank', 'la despensa', 'le frigo', '\u0627\u0644\u0628\u0631\u0627\u062f']) assert.equal(namesFoodPlace(p), true, p);
+  for (const p of ['kitchen, fridge', 'Gefrierschrank', 'la despensa', 'le frigo', '\u0627\u0644\u0628\u0631\u0627\u062f', 'frigorifero', 'geladeira', 'buzdolab\u0131', 'koelkast', 'lod\u00f3wka', '\u0425\u043e\u043b\u043e\u0434\u0438\u043b\u044c\u043d\u0438\u043a', '\u51b0\u7bb1']) assert.equal(namesFoodPlace(p), true, p);
   for (const p of ['garage, shelf', 'kitchen drawer', '', null]) assert.equal(namesFoodPlace(p), false, String(p));
   for (const p of ['shopping list', 'Einkaufsliste', 'lista de la compra', 'liste de courses']) assert.equal(isShoppingList(p), true, p);
   assert.equal(isShoppingList('shopping bag'), false);

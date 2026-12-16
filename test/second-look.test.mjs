@@ -140,6 +140,10 @@ test('a dish idea with a staple nobody saved, or one that is used up, is answere
   assert.match(cheese.note, /names cheese, which they do not have at home/);
   assert.match((await ask(what, say('An omelette with rice.'), { second: good, catalog: food })).note, /names rice, eggs,/, 'used up, and still to buy');
   assert.equal((await ask('Was kann ich heute kochen?', say('Reis mit Tomaten.', 'de'), { second: good, catalog: food })).asked, 2);
+  // named because it is missing: that is no idea for a dish
+  for (const reply of ['Only sauces are saved. Without rice or eggs I can\'t name a dish.', 'Tell me when you have eggs, rice or chicken.', 'Tomato soup (tomatoes, salt). If you have eggs, I know more.'])
+    assert.equal((await ask(what, say(reply), { second: good, catalog: food })).asked, 1, reply);
+  assert.equal((await ask(what, say('Fried rice (rice, tomatoes). Tomato soup (tomatoes).'), { second: good, catalog: food })).asked, 2);
   // pasta is there under another name; a recipe they ask for may name what has to be bought; no food saved: nothing to check
   assert.equal((await ask(what, good, { catalog: food })).asked, 1);
   assert.equal((await ask('recipe for pancakes', say('First buy eggs. Mix eggs, flour and milk.'), { catalog: food })).asked, 1);

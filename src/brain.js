@@ -481,13 +481,16 @@ function kitchenNote(input, text) {
   const usedUp = rows.filter((r) => r.count === 0 && !listed.includes(r));
   const names = (list) => list.slice(0, MAX_NOTED).map((r) => oneLine(r.name, 60)).join(', ') || 'nothing';
   const toBuy = names([...listed, ...usedUp]);
+  // "Was kann ich kochen?" with English names in the catalog was answered in English 7 of 10 times
+  const lang = detectLang(text);
+  const foreign = lang && lang !== 'en' ? ` The whole reply is in the language of MESSAGE ("${lang}"), dishes and food too, also when the CATALOG is in another one.` : '';
   // named here so that a dish is not made of things that only sound right ("a simple pasta" in a home without pasta)
   const atHome = rows.filter((r) => r.count !== 0 && namesFoodPlace(r.place) && !listed.includes(r));
   const larder = [...new Set(atHome.map((r) => oneLine(r.name, 60)))].slice(0, MAX_FOOD_NAMES).join(', ');
   return [
     'COOKING AND SHOPPING, only for a MESSAGE about that:',
     `- Not at home now: ${toBuy}. Food at home is the other food in the CATALOG${larder ? `, above all: ${larder}` : ''}.`,
-    `- What can we cook: name 2 or 3 simple dishes, each as its name and then, in brackets, what goes in, copied from the food at home (salt, oil and water are always there). A dish whose main ingredient is not in that list is not one they can cook.${toBuy === 'nothing' ? '' : ` They cannot make anything that contains ${toBuy}: leave such dishes out.`} Do not mention pots or cookbooks.`,
+    `- What can we cook: name 2 or 3 simple dishes, each as its name and then, in brackets, what goes in, copied from the food at home (salt, oil and water are always there). A dish whose main ingredient is not in that list is not one they can cook.${toBuy === 'nothing' ? '' : ` They cannot make anything that contains ${toBuy}: leave such dishes out.`} Do not mention pots or cookbooks.${foreign}`,
     '- What is missing for a dish: what is at home, what is used up, and what is not saved.',
     `- A recipe, or how to cook something: give a simple one in at most 5 short steps, under 500 characters, with food at home where that works. Never refuse it.${toBuy === 'nothing' ? '' : ` If it uses ${toBuy}, the reply starts by saying that this has to be bought first.`}`,
     toBuy === 'nothing'
@@ -1108,12 +1111,29 @@ const STAPLES = [
   ['eggs', 'eggs?|omelett?es?|frittata|eier|ei|r\u00fchrei|huevos?|oeufs?|\u0153ufs?|\u0628\u064a\u0636'],
 ].map(([name, words]) => [name, new RegExp(`(?<!\\p{L})(?:${words})(?!\\p{L})`, 'iu')]);
 
+// "Without rice or eggs I can't name a dish", "tell me when you have pasta": the food is named because it is missing.
+const ONLY_IF = new RegExp(
+  [
+    String.raw`(?<!\p{L})(?:without|no|not|cannot|\p{L}+n['\u2019]t|like|such as|if|tell|send|need)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:ohne|keine?[mnrs]?|nicht|wenn|falls|wie|sag|schick\p{L}*|fehl\p{L}*)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:sin|no|si|como|dime|env\u00eda\p{L}*|falta\p{L}*)(?!\p{L})|(?<!\p{L})(?:sans|pas|si|comme|dis|dites|envoie|envoyez|manque\p{L}*)(?!\p{L})`,
+    String.raw`(?<!\p{L})(?:\u0628\u062f\u0648\u0646|\u0644\u0627|\u0645\u0627|\u0645\u0648|\u0645\u062b\u0644|\u0625\u0630\u0627|\u0627\u0630\u0627|\u0644\u0648|\u0623\u0631\u0633\u0644|\u0627\u0631\u0633\u0644)(?!\p{L})`,
+  ].join('|'),
+  'iu',
+);
+/** The parts of a reply that offer a dish: "Scrambled eggs (eggs, milk)", and without brackets every plain sentence. */
+function dishesIn(reply) {
+  const named = [...reply.matchAll(/([^().!?:;\n]{0,60})\(([^)]{1,200})\)/g)].map((m) => `${m[1]} ${m[2]}`);
+  return (named.length ? named : reply.split(/(?<=[.!?])\s+|\n+/)).filter((part) => !ONLY_IF.test(part)).join(' ; ');
+}
+
 /** Ideas for a dish that name a staple nobody saved, or one that is used up ("a simple pasta" in a home without pasta). */
 function notInTheLarder(decision, { text, rows }) {
   if (!COOK_IDEAS.test(text) || !rows || decision.actions.some((a) => a.type !== 'none')) return null;
   const atHome = [...rows.values()].filter((r) => r.count !== 0 && !isShoppingList(r.place)).map((r) => `${r.name} ${r.description ?? ''} ${(Array.isArray(r.tags) ? r.tags : []).join(' ')}`).join(' ; ');
   if (!atHome) return null;
-  const missing = STAPLES.filter(([, words]) => words.test(decision.reply) && !words.test(atHome)).map(([name]) => name);
+  const dishes = dishesIn(decision.reply);
+  const missing = STAPLES.filter(([, words]) => words.test(dishes) && !words.test(atHome)).map(([name]) => name);
   if (missing.length === 0) return null;
   return `the reply names ${missing.join(', ')}, which they do not have at home. Suggest only dishes made of food that is in the CATALOG, and leave ${missing.join(', ')} out completely, do not even write that it is missing`;
 }
@@ -1268,7 +1288,7 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
     return { sdk, thinkingParam };
   }
 
-  function buildParams(prepared, thinkingParam, retryNote) {
+  function buildParams(prepared, thinkingParam, retryNote, hurry = false) {
     const content = [];
     for (const img of prepared.images) {
       if (prepared.labelled) content.push({ type: 'text', text: `Photo ${img.n}:` });
@@ -1290,8 +1310,9 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
     };
     if (thinkingParam) params.thinking = thinkingParam;
     // Dish ideas have to be checked against what is at home, and without thinking one answer in four named food that
-    // is not there (30 of 30 right with it, in about 4 s). Every other message is answered as fast as before.
-    if (effortSetting === 'low' && thinkingSetting === 'off' && COOK_IDEAS.test(prepared.text)) {
+    // is not there (30 of 30 right with it, in about 4 s). Every other message is answered as fast as before. When it
+    // failed or took too long once (a language it thinks longer in), the second try answers straight away.
+    if (!hurry && effortSetting === 'low' && thinkingSetting === 'off' && COOK_IDEAS.test(prepared.text)) {
       params.thinking = { type: 'adaptive' };
       params.output_config.effort = 'medium';
     }
@@ -1324,7 +1345,7 @@ export function createBrain({ apiKey, model, timeoutMs = 10000, client, effort, 
         const limit = early ? share : remaining;
         let msg;
         try {
-          msg = await callApi(api, buildParams(prepared, thinkingParam, retryNote), limit);
+          msg = await callApi(api, buildParams(prepared, thinkingParam, retryNote, retried), limit);
         } catch (err) {
           tally.cause = err?.status ? String(err.status) : err?.code === 'TIMEOUT' ? 'timeout' : 'network';
           if (questioned) return questioned; // the second look failed or took too long: the first answer was valid
