@@ -68,17 +68,16 @@ export function pollOptions(question, catalog) {
   const names = [...new Set(catalog.map((item) => fold(item?.name).trim()).filter((name) => name.length >= 2))];
   const found = [];
   for (const name of names) {
-    const word = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'gu');
+    // Arabic glues "and" to the second one: "الشاحن الأسود والشاحن الأحمر".
+    const word = new RegExp(`(?:(?<![\\p{L}\\p{N}])|(?<=(?<![\\p{L}\\p{N}])و))${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, 'gu');
     for (const m of text.matchAll(word)) found.push({ name, start: m.index, end: m.index + name.length });
   }
   // A name inside the span of a longer name that is there too is part of that name, not a thing of its own.
   const own = found.filter((a) => !found.some((b) => b.name.length > a.name.length && b.start <= a.start && a.end <= b.end));
   let named = [...new Set(own.sort((a, b) => a.start - b.start).map((a) => a.name))];
-  if (named.length < MIN_POLL_OPTIONS) {
-    // Arabic glues "and" to the second one ("الشاحن الأسود والشاحن الأحمر"), so one full name may be found where two are meant.
+  if (named.length === 0) {
     const things = catalog.map((item) => ({ name: fold(item?.name).trim(), place: fold(item?.place) }));
-    const short = namedInShort(text, things.filter((t) => t.name.length >= 2));
-    if (named.length === 0 || (short.length >= MIN_POLL_OPTIONS && named.every((n) => short.includes(n)))) named = short;
+    named = namedInShort(text, things.filter((t) => t.name.length >= 2));
   }
 
   const options = [];
