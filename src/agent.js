@@ -69,7 +69,8 @@ import { asksSomething, rememberQuestion, takeQuestion } from './core/last-quest
 import { FIRST_AFTER_MS, openReminderQuestion, scheduleLoans } from './core/reminders.js';
 import { remindText } from './core/remind-copy.js';
 import { reminderCommand } from './reminders.js';
-import { pollOptions } from './core/poll-options.js';
+import { alikeOptions, alikeThings, MAX_ASKED } from './core/alike.js';
+import { MAX_POLL_OPTIONS, pollOptions } from './core/poll-options.js';
 import { isOpenGroupCommand } from './core/groups.js';
 import {
   asksAboutPresent,
@@ -207,6 +208,9 @@ const photoNotice = (lang) => (entries, only = false) =>
 // ---- fixed replies (English, Arabic, German, Spanish, French) ----
 // Every entry has all five languages, with the same meaning. The command word stays "JOIN" in all of them. The lines that
 // are added to an answer of the model are in more languages, see src/core/more-languages.js.
+
+/** "a, b or c" */
+const orList = (names, or) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${or} ${names.at(-1)}`);
 
 export const COPY = {
   welcome: {
@@ -571,6 +575,21 @@ export const COPY = {
     de: `🎁 Über Geschenke und Geheimnisse verrate ich nie etwas, egal ob es welche gibt oder nicht.`,
     es: `🎁 Nunca hablo de regalos ni de secretos, los haya o no.`,
     fr: `🎁 Je ne parle jamais des cadeaux ni des secrets, qu'il y en ait ou non.`,
+  },
+  // "I moved the charger", and two saved things are a charger (src/core/alike.js): nothing is changed before the member says which one.
+  whichOne: {
+    en: (names) => `Which one do you mean: ${orList(names, 'or')}?`,
+    ar: (names) => `أيّها تقصد: ${orList(names, 'أم')}؟`,
+    de: (names) => `Welches davon meinst du: ${orList(names, 'oder')}?`,
+    es: (names) => `¿Cuál de estos: ${orList(names, 'o')}?`,
+    fr: (names) => `Lequel veux-tu dire : ${orList(names, 'ou')} ?`,
+  },
+  whichOfMany: {
+    en: (n) => `I have ${n} things that fit. Which one do you mean?`,
+    ar: (n) => `عندي ${n} أشياء تنطبق عليها كلماتك. أيّها تقصد؟`,
+    de: (n) => `Dazu passen ${n} Dinge. Welches davon meinst du?`,
+    es: (n) => `Tengo ${n} cosas que encajan. ¿Cuál de ellas?`,
+    fr: (n) => `${n} choses correspondent. Laquelle veux-tu dire ?`,
   },
   // The question for the place of something the member wants kept secret, when the model's own question promised something.
   wherePut: {
@@ -1791,6 +1810,20 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     return reply(call(owner ? COPY.inviteHelpOwner : COPY.inviteHelpMember, useLang, home.invite_code));
   }
 
+  // 4f. "I moved the charger", and the words fit another saved thing just as well: the model's guess is not run, the app asks. Not for an
+  // answer to a question (it was asked once), nor with a photo (it may show which one).
+  const alike = question === null && pending === null && mediaParts.length === 0
+    ? alikeThings({ text, actions: decision?.actions, catalog: input.catalog, memberName: member.display_name })
+    : null;
+  if (alike) {
+    const brainLang = baseLang(decision?.lang);
+    const askLang = SUPPORTED_LANGS.includes(brainLang) ? brainLang : lang;
+    const ask = alike.length > MAX_ASKED
+      ? call(COPY.whichOfMany, askLang, alike.length)
+      : call(COPY.whichOne, askLang, alike.map((r) => (r.place ? `${r.name} (${r.place})` : r.name)));
+    decision = { ...decision, reply: ask, actions: [{ type: 'none' }], show_photos: [] };
+  }
+
   // 5. Run the actions in order, all or nothing.
   let outcome;
   try {
@@ -1896,7 +1929,8 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   if (text && outcome.applied === 0 && asksSomething(decision?.reply)) {
     rememberQuestion(pkey, { said: text, asked: value, before: question }, now);
     // A "which one?" that names several saved things: the choices for a poll under the question (src/native.js sends it).
-    const choices = msg.service === 'web' ? null : pollOptions(value, input.catalog);
+    const options = alike ? (alike.length <= MAX_POLL_OPTIONS ? alikeOptions(alike) : null) : pollOptions(value, input.catalog);
+    const choices = msg.service === 'web' ? null : options;
     if (choices) answer.pollOptions = choices;
   }
   // A photo of this message was saved with items: the bot puts a heart on it (src/native.js).

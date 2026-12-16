@@ -138,6 +138,15 @@ test('pollOptions: things the question names in short ("the black one or the red
   assert.deepEqual(pollOptions('Which box, 2 or 1?', things(['box 1', 'attic'], ['box 2', 'attic'])), ['box 2', 'box 1'], 'a number counts');
 });
 
+test('pollOptions: other endings and the Arabic article are the same word', () => {
+  const chargers = things(['black charger', 'kitchen'], ['red charger', 'kitchen']);
+  assert.deepEqual(pollOptions('You have two chargers saved in the kitchen: a black one and a red one. Which one should I delete?', chargers), ['black charger', 'red charger']);
+  const ar = things(['الشاحن الأحمر', 'المكتب'], ['الشاحن الأسود', 'غرفة النوم']);
+  assert.deepEqual(pollOptions('أي شاحن تقصد؟ عندي شاحن أسود في غرفة النوم وشاحن أحمر في المكتب.', ar), ['الشاحن الأسود', 'الشاحن الأحمر']);
+  const de = things(['rotes Ladegerät', 'Büro'], ['schwarzes Ladegerät', 'Schlafzimmer']);
+  assert.deepEqual(pollOptions('Welches Ladegerät meinst du, das schwarze oder das rote?', de), ['schwarzes Ladegerät', 'rotes Ladegerät']);
+});
+
 test('pollOptions: a short name that is not clear cut gives no poll', () => {
   const chargers = things(['red charger', 'office drawer'], ['black charger', 'bedroom closet']);
   assert.equal(pollOptions('Which charger do you mean?', chargers), null, 'no word sets them apart');

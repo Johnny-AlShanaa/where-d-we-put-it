@@ -106,6 +106,8 @@ test('resolveLang uses the language part of a regional code', () => {
 
 // Entries with their own arguments. Every other function entry takes the invite code and must show "JOIN <code>".
 const OTHER_ARGS = {
+  whichOne: [['red charger (office)', 'black charger (bedroom)']],
+  whichOfMany: [7],
   forgetAsk: [3],
   joinOwnerAsk: ['***14', '4821'],
   joinOwnerJoined: ['***14', 'Tom'],

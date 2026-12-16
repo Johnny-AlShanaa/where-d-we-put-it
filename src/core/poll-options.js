@@ -1,6 +1,9 @@
 // The options of a "which one?" poll, found in plain code from the question the bot just wrote and the saved things.
+// (src/core/alike.js has the words: other endings and the Arabic article count as the same word.)
 // A wrong poll is worse than none, so every doubt means no poll: the question must name 2 to 4 saved things (whole words,
 // not as a part of a longer saved name), and the options must be different from each other.
+import { has, plainWords } from './alike.js';
+
 export const MIN_POLL_OPTIONS = 2;
 export const MAX_POLL_OPTIONS = 4;
 const MAX_OPTION_CHARS = 100;
@@ -8,8 +11,8 @@ const MAX_OPTION_CHARS = 100;
 /** The letters of a text in one form: lower case, no accents, so "Café" and "cafe" meet. Same length in and out for plain text. */
 const fold = (text) => String(text ?? '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-/** The words of a folded text: "leo's charger" is leo, s, charger. */
-const wordsOf = (text) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** The words of a text: "leo's charger" is leo, s, charger. */
+const wordsOf = plainWords;
 
 /**
  * The names a question says in short: "Which charger, the black one or the red one?", "Which passport, Leo's or Mia's?".
@@ -25,17 +28,17 @@ function namedInShort(text, things) {
   const names = [...new Set(things.map((t) => t.name))].map((name) => ({ name, words: wordsOf(name) }));
   let result = null;
   for (const word of new Set(asked)) {
-    const group = names.filter((n) => n.words.includes(word));
+    const group = names.filter((n) => has(n.words, word));
     if (group.length < MIN_POLL_OPTIONS) continue;
     const meant = [];
     for (const { name, words } of group) {
-      const apart = words.filter((w) => !group.every((n) => n.words.includes(w)));
+      const apart = words.filter((w) => !group.every((n) => has(n.words, w)));
       const strong = apart.filter((w) => !/^\p{L}{1,2}$/u.test(w)); // "of", "de" and the s of "Leo's" say nothing
       const own = strong.length > 0 ? strong : apart;
-      if (own.length === 0 || !own.every((w) => asked.includes(w))) continue;
+      if (own.length === 0 || !own.every((w) => has(asked, w))) continue;
       const others = things.filter((t) => t.name !== name && group.some((n) => n.name === t.name));
-      if (others.some((t) => wordsOf(t.place).some((w) => own.includes(w)))) return [];
-      meant.push({ name, at: Math.min(...own.map((w) => asked.indexOf(w))) });
+      if (others.some((t) => wordsOf(t.place).some((w) => has(own, w)))) return [];
+      meant.push({ name, at: Math.min(...own.map((w) => asked.findIndex((a) => has([a], w)))) });
     }
     if (meant.length < MIN_POLL_OPTIONS) continue;
     const found = meant.sort((a, b) => a.at - b.at).map((m) => m.name);

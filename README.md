@@ -32,6 +32,7 @@ Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Aw
 | "where is the drill?", "wo ist die Bohrmaschine?" | Answers with the place and the photo |
 | "what's in the garage?" | Lists what is stored there |
 | "I moved the drill to the shed" | Updates the place and keeps the history |
+| "I moved the charger", with two chargers saved | Asks which one, with a poll to tap, and changes nothing before you answer |
 | "box 7 is in the garage, it has the Christmas lights" | Saves the box by its number. Ask "what's in box 7?" later. Numbered labels with a QR code to print are at [`/labels`](https://where-d-we-put-it-production.up.railway.app/labels) |
 | "I can't find the scissors" | Says what it knows: where they belong, who has them, and who put them there and when |
 | A voice message, up to 60 seconds | Understood like typed text |
