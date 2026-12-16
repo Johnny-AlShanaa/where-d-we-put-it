@@ -70,10 +70,10 @@ test('public/labels.html is the built page: one file, nothing from outside, in s
   assert.ok(!/<script[^>]+src=|<link[^>]+stylesheet|@import|https?:\/\/(?!where-d-we-put-it-production|www\.w3\.org)/.test(html), 'nothing is loaded from another site');
   let build;
   try {
-    build = await import('../scripts/build-labels.mjs');
+    build = await import('../scripts/build-pages.mjs');
   } catch (err) {
     if (err.code === 'ERR_MODULE_NOT_FOUND') return t.skip('esbuild is not installed (npm install --omit=dev)');
     throw err;
   }
-  assert.ok((await build.buildLabels()) === html, 'out of date: run npm run build:labels');
+  assert.ok((await build.buildPage('labels')) === html, 'out of date: run npm run build:pages');
 });

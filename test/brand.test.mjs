@@ -108,6 +108,7 @@ test('brandFilePath: only plain relative paths with an allowed extension, inside
   }
   assert.equal(brandFilePath(dir, 'logo/mark.svg').type, 'image/svg+xml');
   assert.equal(brandFilePath(dir, 'a.png').type, 'image/png');
+  assert.equal(brandFilePath(dir, 'a.webp').type, 'image/webp');
   assert.equal(brandFilePath(dir, 'a.woff2').type, 'font/woff2');
   assert.equal(brandFilePath(dir, 'a.css').type, 'text/css; charset=utf-8');
   assert.equal(brandFilePath(dir, 'a.txt').type, 'text/plain; charset=utf-8');

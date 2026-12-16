@@ -1,18 +1,19 @@
-// Builds the label maker into one file: web/labels/ -> public/labels.html. The result is committed, so the server needs
-// no build step. Run it after every change in web/labels/ or public/qr.mjs:  npm run build:labels
+// Builds the pages that are written in JSX into one file each: web/labels/ -> public/labels.html, web/map/ -> public/map.html.
+// The results are committed, so the server needs no build step. Run it after every change in web/ or public/qr.mjs:
+//   npm run build:pages
 import { build } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SRC = path.join(ROOT, 'web', 'labels');
-export const OUT = path.join(ROOT, 'public', 'labels.html');
+export const PAGES = ['labels', 'map'];
 
-/** @returns {Promise<string>} the whole page */
-export async function buildLabels() {
+/** @param {string} name a folder in web/ @returns {Promise<string>} the whole page */
+export async function buildPage(name) {
+  const src = path.join(ROOT, 'web', name);
   const out = await build({
-    entryPoints: [path.join(SRC, 'main.jsx')],
+    entryPoints: [path.join(src, 'main.jsx')],
     absWorkingDir: ROOT,
     bundle: true,
     write: false,
@@ -27,12 +28,14 @@ export async function buildLabels() {
   });
   const text = (ext) => out.outputFiles.find((f) => f.path.endsWith(ext)).text.trim();
   const js = text('.js').replace(/<\/(script)/gi, '<\\/$1'); // the code sits inside a script element
-  const page = (await readFile(path.join(SRC, 'page.html'), 'utf8')).replace(/\r\n/g, '\n');
+  const page = (await readFile(path.join(src, 'page.html'), 'utf8')).replace(/\r\n/g, '\n');
   return page.replace('/*CSS*/', () => text('.css')).replace('/*JS*/', () => js);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const html = await buildLabels();
-  await writeFile(OUT, html);
-  console.log(`public/labels.html: ${(html.length / 1024).toFixed(0)} KB`);
+  for (const name of PAGES) {
+    const html = await buildPage(name);
+    await writeFile(path.join(ROOT, 'public', `${name}.html`), html);
+    console.log(`public/${name}.html: ${(html.length / 1024).toFixed(0)} KB`);
+  }
 }

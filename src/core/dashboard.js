@@ -6,7 +6,7 @@ import { baseLang, languageOptions, SUPPORTED_LANGS } from '../lang.js';
 import { canDelete, canErase, getHome, getMember, listMembers, memberNames, setMemberName, setMemberPreferredLang, setMemberRights } from './homes.js';
 import { addInvite, listInvites, removeInvite } from './invites.js';
 import { listJoinRequests } from './joins.js';
-import { CATALOG_LIMIT, deleteItem, undoGroup } from './items.js';
+import { CATALOG_LIMIT, deleteItem, getItem, moveItem, undoGroup } from './items.js';
 import { keyedHash, newToken, TOKEN_RE } from './secrets.js';
 
 export const TOKEN_TTL_MS = 15 * 60 * 1000;
@@ -232,6 +232,22 @@ export function setHomeMemberName(db, { homeId, memberId, name }) {
 export function deleteHomeItem(db, { homeId, ownerId, itemId, now = Date.now() }) {
   const done = deleteItem(db, { home: homeId, member: ownerId, itemId, undo: undoGroup(), now });
   return done ? { ok: true } : { ok: false, reason: 'not_found' };
+}
+
+/**
+ * Move an item from the live map. It is an ordinary move by the owner, so "undo" takes it back, here and in chat.
+ * `from` is the place the page showed. When somebody moved the thing in the meantime nothing is changed and the answer
+ * names where it is now: the last person to look must not silently win over the last person to carry it.
+ * @returns {{ok: true, place: string} | {ok: false, reason: 'not_found'} | {ok: false, reason: 'place_changed', place: string}}
+ */
+export function moveHomeItem(db, { homeId, ownerId, itemId, place, from, now = Date.now() }) {
+  return transaction(db, () => {
+    const item = getItem(db, homeId, itemId);
+    if (!item) return { ok: false, reason: 'not_found' };
+    if (from !== undefined && from !== item.place) return { ok: false, reason: 'place_changed', place: item.place };
+    const moved = moveItem(db, { home: homeId, member: ownerId, itemId, newPlace: place, now });
+    return moved ? { ok: true, place: moved.place } : { ok: false, reason: 'not_found' };
+  });
 }
 
 /** The stored photo of an item of this home, or null: `{id, path, mime}` (read it with readPhotoBytes from photo-files.js). */

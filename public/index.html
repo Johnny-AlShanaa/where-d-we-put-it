@@ -143,6 +143,10 @@ a { color: var(--spruce); }
 .head { max-width: 40rem; margin-bottom: 28px; }
 .kicker { font: 700 var(--text-label)/var(--lh-label) var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--spruce); margin-bottom: 10px; }
 .head .sub { font-size: var(--text-lead); line-height: var(--lh-lead); color: var(--ink-soft); margin-top: 10px; }
+#how + .map { padding-top: 0; }
+.house { display: block; border-radius: 20px; }
+.house img { display: block; width: 100%; height: auto; border-radius: inherit; box-shadow: var(--shadow-lg); }
+.map .alt { margin-top: 12px; padding: 0; }
 .badge { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--tag-soft); color: var(--on-tag); flex: none; }
 .card, .steps li { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); min-width: 0; }
 .steps, .feats, .plist { list-style: none; margin: 0; padding: 0; display: grid; }
@@ -337,6 +341,18 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
     </div>
   </section>
 
+  <section class="sec map" id="map" aria-labelledby="map-h">
+    <div class="wrap">
+      <div class="head rv">
+        <p class="kicker">The live map</p>
+        <h2 id="map-h">Text it, and watch it move</h2>
+        <p class="sub">Every thing hangs in its room. Text &ldquo;the drill is in the car now&rdquo; and the tag flies to the car. Drag a tag, and the bot knows the new place.</p>
+      </div>
+      <a class="house rv" href="/map?demo=1"><img src="/brand/home-map.webp" alt="A drawn house, cut open: every saved thing is a paper tag in its room. The tag of the drill is flying to the car, the spare keys hang outside under Lent out, with Sam." width="1770" height="978" loading="lazy"></a>
+      <a class="alt" href="/map?demo=1"><span>Open the sample home</span><span aria-hidden="true">&rarr;</span></a>
+    </div>
+  </section>
+
   <section class="sec band" id="features" aria-labelledby="feat-h">
     <div class="wrap">
       <div class="head rv">
@@ -350,7 +366,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
         <li><span class="badge"><span class="ico i-home" aria-hidden="true"></span></span><div><h3>The whole family</h3><p>One code, one shared memory. Whoever put it away, anyone at home can find it.</p></div></li>
         <li><span class="badge"><span class="ico i-box" aria-hidden="true"></span></span><div><h3>Numbered boxes</h3><p>Print <a href="/labels">free labels</a> and photograph each open box once. Then ask &ldquo;what&rsquo;s in box 7?&rdquo; without opening it.</p></div></li>
         <li><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-pot"/></svg></span><div><h3>What&rsquo;s for dinner?</h3><p>Photograph your fridge and pantry. Then ask &ldquo;do we have flour?&rdquo; in the shop, or &ldquo;what can I cook?&rdquo; at home.</p></div></li>
-        <li><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg></span><div><h3>Who has it</h3><p>Text &ldquo;I lent the drill to Sam&rdquo;. Whoever looks for it later hears that Sam has it.</p></div></li>
+        <li><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-hand"/></svg></span><div><h3>Who has it</h3><p>Text &ldquo;I lent the drill to Sam&rdquo;. Whoever looks for it later hears that Sam has it. After two weeks Tag asks you if it is back.</p></div></li>
         <li><span class="badge"><span class="ico i-undo" aria-hidden="true"></span></span><div><h3>Fix or undo in your own words</h3><p>&ldquo;I moved the drill to the shed&rdquo; updates it. &ldquo;Oops, undo that&rdquo; takes it back.</p></div></li>
         <li><span class="badge"><span class="ico i-search" aria-hidden="true"></span></span><div><h3>Not where it should be?</h3><p>Text &ldquo;I can&rsquo;t find the tent&rdquo; and hear where it belongs and when it was last moved.</p></div></li>
         <li><span class="badge"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg></span><div><h3>Your home list as a PDF</h3><p>Text &ldquo;send me the list of everything&rdquo;. You get every place, with photos, made in an isolated Luxor sandbox.</p></div></li>
@@ -373,7 +389,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
             <img class="av" src="/brand/avatar.svg" alt="" width="40" height="40">
             <div>
               <h3 id="try-h" class="try-h">Try it here <span class="sample">Sample home, not your real one</span></h3>
-              <p class="sub">No phone needed. Write in any language.</p>
+              <p class="sub">No phone needed. Write in any language. <a href="/map?demo=1">Watch this home on the live map</a></p>
             </div>
           </div>
           <div id="log" class="log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Conversation with the bot">
@@ -446,6 +462,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
     <nav aria-label="Footer">
       <a href="#how">How it works</a>
       <a href="#features">Features</a>
+      <a href="/map?demo=1">Live map</a>
       <a href="#live">See it live</a>
       <a href="/labels">Box labels</a>
       <a href="#privacy">Privacy</a>

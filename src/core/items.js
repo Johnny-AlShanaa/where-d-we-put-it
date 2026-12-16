@@ -13,6 +13,7 @@ export const CATALOG_LIMIT = 500;
 export const MAX_COUNT = 99999; // how many of a thing: a whole number from 0 (none left) to this
 export const MAX_HOLDER_CHARS = 60;
 export const MAX_DESCRIPTION_CHARS = 500;
+export const MAX_PLACE_CHARS = 200;
 
 const idOf = (x) => (x && typeof x === 'object' ? x.id : x);
 const text = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -446,7 +447,7 @@ export function addItems(db, { home, member, place, items, photoId = null, undo 
 export function moveItem(db, { home, member, itemId, newPlace, undo = null, now = Date.now() }) {
   const homeId = idOf(home);
   const memberId = idOf(member);
-  const place = text(newPlace, 200);
+  const place = text(newPlace, MAX_PLACE_CHARS);
   if (!place) return null;
   return transaction(db, () => {
     const before = setPlace(db, homeId, itemId, place, memberId, now);

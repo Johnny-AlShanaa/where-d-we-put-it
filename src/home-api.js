@@ -26,6 +26,7 @@ import {
   exchangeToken,
   getSession,
   homeSnapshot,
+  moveHomeItem,
   photoOfItem,
   removeInvite,
   SESSION_TTL_MS,
@@ -33,6 +34,7 @@ import {
   setHomeMemberName,
   setHomeMemberRights,
 } from './core/dashboard.js';
+import { MAX_PLACE_CHARS, undoLast } from './core/items.js';
 import { detectType } from './media.js';
 import { readPhotoBytes } from './core/photo-files.js';
 import { SESSION_RE } from './demo.js';
@@ -53,6 +55,8 @@ const ROUTES = [
   { method: 'PATCH', pattern: /^\/members\/([^/]+)$/, name: 'memberPatch' },
   { method: 'DELETE', pattern: /^\/members\/([^/]+)$/, name: 'memberRemove' },
   { method: 'DELETE', pattern: /^\/items\/([^/]+)$/, name: 'itemRemove' },
+  { method: 'PATCH', pattern: /^\/items\/([^/]+)$/, name: 'itemMove' },
+  { method: 'POST', pattern: /^\/undo$/, name: 'undo' },
   { method: 'GET', pattern: /^\/photos\/([^/]+)$/, name: 'photo' },
   { method: 'POST', pattern: /^\/reset$/, name: 'reset', demoOnly: true },
   { method: 'POST', pattern: /^\/export$/, name: 'export' },
@@ -251,6 +255,23 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
       if (!UUID_RE.test(id)) return fail(res, 404, 'not_found');
       const done = deleteHomeItem(db, { homeId: ctx.homeId, ownerId: ctx.memberId, itemId: id, now: now() });
       return done.ok ? respond(res, 200, { ok: true }) : fail(res, 404, 'not_found');
+    },
+
+    /** Move a thing from the live map. `from` is the place the page showed: when it is somewhere else by now, nothing moves. */
+    itemMove(ctx, res, _req, body, [id]) {
+      if (!UUID_RE.test(id)) return fail(res, 404, 'not_found');
+      const { place, from } = body;
+      if (typeof place !== 'string' || !place.trim() || place.length > MAX_PLACE_CHARS) return fail(res, 400, 'invalid_place');
+      if (from !== undefined && typeof from !== 'string') return fail(res, 400, 'invalid_place');
+      const done = moveHomeItem(db, { homeId: ctx.homeId, ownerId: ctx.memberId, itemId: id, place, from, now: now() });
+      if (done.ok) return respond(res, 200, { ok: true, place: done.place });
+      return done.reason === 'place_changed' ? respond(res, 409, { error: 'place_changed', place: done.place }) : fail(res, 404, 'not_found');
+    },
+
+    /** Take back this person's last change: the same step as the word "undo" in chat. */
+    undo(ctx, res) {
+      const done = undoLast(db, { home: ctx.homeId, member: ctx.memberId, now: now() });
+      return done.ok ? respond(res, 200, { ok: true }) : fail(res, 409, 'nothing_to_undo');
     },
 
     async photo(ctx, res, _req, _body, [id]) {

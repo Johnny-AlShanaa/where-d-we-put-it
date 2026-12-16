@@ -226,6 +226,11 @@ async function labelsPage(res) {
   await pageWithNumber(res, 'labels.html');
 }
 
+/** public/map.html: the home as a drawn house (built from web/map/), with the visitor's own login or the sample home. */
+async function mapPage(res) {
+  await pageWithNumber(res, 'map.html');
+}
+
 async function pageWithNumber(res, file) {
   const number = (process.env.LINQ_NUMBER || '').replace(/[^\d+]/g, '');
   const html = (await readFile(path.join(PUBLIC_DIR, file), 'utf8')).replaceAll('{{LINQ_NUMBER}}', number);
@@ -328,6 +333,7 @@ const server = http.createServer(async (req, res) => {
     if (route === 'GET /home') return await homePage(res);
     if (route === 'GET /box') return await boxPage(res);
     if (route === 'GET /labels') return await labelsPage(res);
+    if (route === 'GET /map') return await mapPage(res);
     // The operator's page (the token is in the # part too). With the feature off it is a plain 404 like any other path.
     if (route === 'GET /admin' && adminApi.enabled()) return await adminPage(res);
 

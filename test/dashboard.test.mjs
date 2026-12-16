@@ -345,6 +345,8 @@ test('the content type guard: every state-changing request needs application/jso
     ['PATCH', '/api/home/members/00000000-0000-4000-8000-000000000000', { preferred_lang: 'de' }],
     ['DELETE', '/api/home/members/00000000-0000-4000-8000-000000000000'],
     ['DELETE', '/api/home/items/00000000-0000-4000-8000-000000000000'],
+    ['PATCH', '/api/home/items/00000000-0000-4000-8000-000000000000', { place: 'attic' }],
+    ['POST', '/api/home/undo', {}],
     ['POST', '/api/home/logout', {}],
     ['POST', '/api/home/session', { token: 'a'.repeat(43) }],
   ];
@@ -777,6 +779,41 @@ test('deleting an item removes it for everyone and leaves the owner undo step al
   assert.deepEqual(w.brain.calls.at(-1).catalog.map((c) => c.name), ['spade'], 'the brain does not see it either');
 });
 
+test('moving an item from the map: an ordinary move with undo, and never over a newer move', async (t) => {
+  const ctx = await setup(t);
+  const { w } = ctx;
+  w.brain.next = decision({ actions: [addAction('basement, red toolbox', ['drill'])] });
+  await w.send(A, 'drill in the red toolbox in the basement');
+  const cookie = await login(ctx);
+  const read = async () => (await ctx.call('GET', '/api/home', { cookie })).json.items[0];
+  const drill = await read();
+  const move = (body, id = drill.id) => ctx.call('PATCH', `/api/home/items/${id}`, { cookie, body });
+
+  const moved = await move({ place: 'car', from: 'basement, red toolbox' });
+  assert.deepEqual([moved.status, moved.json], [200, { ok: true, place: 'car' }]);
+  assert.equal((await read()).place, 'car');
+
+  // The page still shows the old place, but somebody was faster: nothing changes and the answer says where it is.
+  const late = await move({ place: 'attic', from: 'basement, red toolbox' });
+  assert.deepEqual([late.status, late.json], [409, { error: 'place_changed', place: 'car' }]);
+  assert.equal((await read()).place, 'car');
+  assert.equal((await move({ place: 'attic' })).status, 200, 'without "from" the move always counts');
+
+  const undone = await ctx.call('POST', '/api/home/undo', { cookie, body: {} });
+  assert.deepEqual([undone.status, undone.json], [200, { ok: true }]);
+  assert.equal((await read()).place, 'car');
+  assert.deepEqual((await ctx.call('POST', '/api/home/undo', { cookie, body: {} })).json, { error: 'nothing_to_undo' });
+
+  for (const body of [{}, { place: '' }, { place: '   ' }, { place: 7 }, { place: 'x'.repeat(201) }, { place: 'attic', from: 3 }]) {
+    const bad = await move(body);
+    assert.deepEqual([bad.status, bad.json], [400, { error: 'invalid_place' }], JSON.stringify(body));
+  }
+  assert.equal((await move({ place: 'attic' }, 'x')).status, 404);
+  assert.equal((await move({ place: 'attic' }, '00000000-0000-4000-8000-000000000000')).status, 404);
+  assert.equal((await ctx.call('PATCH', `/api/home/items/${drill.id}`, { body: { place: 'attic' } })).status, 401);
+  assert.equal((await read()).place, 'car');
+});
+
 // ---- photos ----
 
 test('a photo is served only to a valid session of that home, never cached', async (t) => {
@@ -997,6 +1034,13 @@ test('demo: invites, members, items and reset work on the sample home, and homes
   assert.equal(second.members.length, 2);
   assert.equal((await d.call('DELETE', `/api/demo/home/items/${first.items[1].id}`, d.as(S2))).status, 404);
   assert.equal((await d.call('DELETE', `/api/demo/home/members/${sample.id}`, d.as(S2))).status, 404);
+
+  const thing = (await get()).items[0];
+  assert.equal((await d.call('PATCH', `/api/demo/home/items/${thing.id}`, { ...as1, body: { place: 'car', from: thing.place } })).status, 200);
+  assert.equal((await get()).items.find((i) => i.id === thing.id).place, 'car');
+  assert.equal((await d.call('PATCH', `/api/demo/home/items/${thing.id}`, { ...d.as(S2), body: { place: 'attic' } })).status, 404, 'another session cannot move it');
+  assert.equal((await d.call('POST', '/api/demo/home/undo', { ...as1, body: {} })).status, 200);
+  assert.equal((await get()).items.find((i) => i.id === thing.id).place, thing.place);
 
   // reset starts the home over
   const reset = await d.call('POST', '/api/demo/home/reset', { ...as1, body: {} });

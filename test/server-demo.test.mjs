@@ -363,7 +363,7 @@ test('the page: tester, live mirror, how it works, privacy line, three chips, la
 
 test('a HEAD request is answered like GET, without a body', async (t) => {
   const server = await startServer(t, undefined, { LINQ_NUMBER: '+14155550100' });
-  for (const path of ['/', '/api/health', '/labels', '/box', '/home', '/brand/favicon.svg']) {
+  for (const path of ['/', '/api/health', '/labels', '/map', '/box', '/home', '/brand/favicon.svg']) {
     const res = await fetch(server.base + path, { method: 'HEAD' });
     assert.equal(res.status, 200, path);
     assert.equal(await res.text(), '');

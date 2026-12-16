@@ -38,6 +38,7 @@ There is no way to log in with a password, and no way to extend a session: the o
 | 400 | `invalid_name` | `display_name` of a member is not a usable name (more than 40 characters, a number, an address, two lines, markup) |
 | 400 | `cannot_change_owner` | `PATCH` of `can_delete` or `can_erase` on the owner (the owner always has both) |
 | 400 | `cannot_remove_owner` | `DELETE` of the owner member |
+| 400 | `invalid_place` | `PATCH` of an item: `place` is missing, empty or over 200 characters, or `from` is not a string |
 | 400 | `invalid_session` | demo only: no valid session id |
 | 401 | `invalid_token` | the magic link token is unknown, used, expired or malformed (all the same answer) |
 | 401 | `unauthorized` | no session, session expired, or the owner left the home. The server also clears the cookie |
@@ -45,6 +46,8 @@ There is no way to log in with a password, and no way to extend a session: the o
 | 404 | `not_found` | unknown route, or an id that is not in this home |
 | 405 | `method_not_allowed` | known path, wrong method |
 | 409 | `not_pending` | approve or deny of a join request that is not pending; the answer also has `"status"` |
+| 409 | `place_changed` | `PATCH` of an item: it is not at `from` any more; the answer also has `"place"`, where it is now |
+| 409 | `nothing_to_undo` | `POST /api/home/undo`: there is no last change |
 | 409 | `nothing_saved` | `POST /api/home/export` of a home with no things |
 | 413 | `body_too_large` | body over 20,000 bytes |
 | 415 | `unsupported_media_type` | a state-changing request without `Content-Type: application/json` |
@@ -69,6 +72,8 @@ There is no way to log in with a password, and no way to extend a session: the o
 | PATCH | `/api/home/members/:id` | set a member's default language |
 | DELETE | `/api/home/members/:id` | remove a member |
 | DELETE | `/api/home/items/:id` | delete an item |
+| PATCH | `/api/home/items/:id` | move an item (the live map) |
+| POST | `/api/home/undo` | take back the owner's last change |
 | GET | `/api/home/photos/:id` | the photo of an item (`:id` is the item id) |
 | POST | `/api/home/export` | the home list as a PDF, made in a Luxor sandbox (section 6) |
 
@@ -84,6 +89,8 @@ Demo twin (section 8), only when the server runs with `DEMO_API=1`:
 | PATCH | `/api/demo/home/members/:id` |
 | DELETE | `/api/demo/home/members/:id` |
 | DELETE | `/api/demo/home/items/:id` |
+| PATCH | `/api/demo/home/items/:id` |
+| POST | `/api/demo/home/undo` |
 | GET | `/api/demo/home/photos/:id` (always 404, the sandbox has no photos) |
 | POST | `/api/demo/home/reset` |
 | POST | `/api/demo/home/export` (2 an hour per session) |
@@ -235,6 +242,14 @@ Removes a member from the home. Never the owner (`400 cannot_remove_owner`). The
 ### DELETE /api/home/items/:id
 
 Deletes an item for everybody (the bot no longer finds it). Answer `200 {"ok": true}`. Ask for confirmation first. It does not change the owner's own "undo" in chat.
+
+### PATCH /api/home/items/:id
+
+Moves an item: `{"place": "car", "from": "basement, red toolbox"}`. `from` is the place the page showed when the person picked the thing up. If the thing is somewhere else by now (somebody texted a newer place), nothing is changed and the answer is `409 {"error": "place_changed", "place": "attic"}`: ask the person, and send again without `from`, or with the new one, to move it anyway. Answer `200 {"ok": true, "place": "car"}`. It is an ordinary move: whoever had the thing no longer has it, and "undo" takes it back.
+
+### POST /api/home/undo
+
+Takes back the owner's last change, the same step as the word "undo" in chat. Body `{}`. Answer `200 {"ok": true}`, or `409 nothing_to_undo`. The map offers it only right after a move.
 
 ### GET /api/home/photos/:id
 

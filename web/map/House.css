@@ -1,0 +1,197 @@
+/* The drawn house. Every class starts with h-. The picture is built from real boxes (rooms) so that tags can live
+   inside them; the art in each room is anchored to its floor and scales with the room.
+   Four layouts, chosen by the width the house gets (container queries, not the screen):
+   under 700 two columns, from 700 three, from 940 the door beside the house, from 1140 the one wide picture. */
+.h-scene {
+  --h-ink: #14232B; --h-card: #FFFDF8; --h-teal: #0B5754; --h-amber: #F2B134;
+  --h-sky: #BFCFD3; --h-soil: #96765A; --h-lawn: #A5BAA2;
+  --h-snow: #FFFDF8; /* for a house without snow: --h-snow: transparent, and hide .h-snowman */
+  position: relative; overflow: hidden; container: h-scene / inline-size;
+  border-radius: 22px; background: var(--h-sky); color: var(--h-ink); line-height: 1.2;
+}
+.h-scene *, .h-scene *::before, .h-scene *::after { box-sizing: border-box; }
+.h-sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+.h-snow { fill: var(--h-snow); }
+.h-flakes { opacity: .8; }
+.h-moon { transform: translate(19cqw, 80px); }
+.h-cloud, .h-halo { display: none; }
+
+.h-plot {
+  --h-eave: 12px; --h-roof: 236px; --h-rt: 16px; --h-ltop: 62px; --h-atop: 124px; /* overhang, roof height, its thickness at the ridge, where the attic label and tags start */
+  --h-art: 118px; --h-min: 180px; --h-keep: 56px; /* art height, least room height, floor strip that tags never cover */
+  position: relative; display: grid; padding-top: 34px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "house house" "base base" "garage car" "garden else" "door door" "foot foot";
+}
+.h-house { grid-area: house; margin-inline: 8px; padding-inline: var(--h-eave); }
+.h-soil { grid-area: base; position: relative; background: linear-gradient(to top, #8A6C52 0 24px, var(--h-soil) 24px); border-top: 5px solid var(--h-snow); }
+.h-soil svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.h-hill svg { position: absolute; left: 0; bottom: 0; width: 50%; height: 62%; }
+.h-basement { grid-area: base; margin: 0 calc(var(--h-eave) + 8px) 16px; border: solid var(--h-card); border-width: 0 6px 6px; background: var(--h-card); }
+.h-garage { grid-area: garage; }
+.h-car { grid-area: car; }
+.h-garden { grid-area: garden; }
+.h-elsewhere { grid-area: else; }
+.h-door { grid-area: door; }
+.h-foot { grid-area: foot; height: 14px; background: var(--h-soil); }
+.h-hill { display: none; }
+
+/* Roof and attic. The band and the room are triangles cut with clip-path, so they follow any width. */
+.h-roof { position: relative; height: var(--h-roof); }
+.h-chimney { position: absolute; left: 72%; top: calc(44% - var(--h-chim, 56px)); width: 30px; height: 96px; background: #B9654A; }
+.h-chimney::before { content: ""; position: absolute; left: -4px; right: -4px; top: -4px; height: 8px; border-radius: 2px; background: #9C5139; box-shadow: 0 -4px 0 var(--h-snow); }
+.h-chimney::after { content: ""; position: absolute; right: 0; top: 4px; bottom: 0; width: 8px; background: #A9583F; }
+.h-smoke { position: absolute; left: 0; bottom: 100%; width: 60px; height: 40px; overflow: visible; }
+.h-smoke circle { fill: var(--h-card); opacity: .8; animation: h-puff 7s ease-in-out infinite; }
+.h-smoke circle:nth-child(2) { animation-delay: -2.3s; }
+.h-smoke circle:nth-child(3) { animation-delay: -4.6s; }
+@keyframes h-puff { 50% { translate: 4px -4px; opacity: .5; } }
+.h-roofband { position: absolute; inset: 0; background: var(--h-teal); clip-path: polygon(50% 0, 100% calc(100% - 10px), 100% 100%, 0 100%, 0 calc(100% - 10px)); }
+.h-roofband::before { content: ""; position: absolute; inset: 0; background: #1C736E; clip-path: polygon(50% 0, 100% calc(100% - 10px), 100% calc(100% - 6px), 50% 5px, 0 calc(100% - 6px), 0 calc(100% - 10px)); }
+/* Snow lies on the roof line as round strokes of a fixed width, so the stretched drawing stays crisp. */
+.h-roofsnow { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 10px); overflow: visible; pointer-events: none; }
+.h-roofsnow path { fill: none; stroke: var(--h-snow); stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.h-roof::after { content: ""; position: absolute; left: var(--h-eave); right: var(--h-eave); bottom: 0; height: 6px; background: var(--h-card); } /* the attic floor */
+.h-room.h-attic { position: absolute; inset: 0; min-height: 0; padding: 0; display: block; --wl: #DBC49E; --fl: #A98259; clip-path: polygon(50% var(--h-rt), calc(100% - var(--h-eave) - 6px) calc(100% - 6px), calc(var(--h-eave) + 6px) calc(100% - 6px)); } /* only the triangle is the room, also for the pointer */
+.h-attic::before, .h-attic .h-wall { clip-path: polygon(50% calc(var(--h-rt) + var(--i, 0px) * 2), calc(100% - var(--h-eave) - 6px - var(--i, 0px) * 2) calc(100% - 6px - var(--i, 0px)), calc(var(--h-eave) + 6px + var(--i, 0px) * 2) calc(100% - 6px - var(--i, 0px))); }
+.h-attic::before { content: ""; position: absolute; inset: 0; --i: 0px; background: var(--ring, var(--h-card)); } /* shows as a ring when the wall steps back */
+.h-attic .h-wall { background: linear-gradient(to top, var(--fl) 0 15px, #0000001f 15px 17px, var(--wl) 17px); }
+.h-attic .h-art { bottom: 6px; height: min(84px, 44%); }
+.h-attic .h-l { left: 14%; width: 21%; }
+.h-attic .h-r { right: 14%; width: 23%; }
+.h-attic .h-label { left: 50%; top: var(--h-ltop); translate: -50% 0; }
+/* Under the roof the tags are lines of text between two floats with the shape of the slopes, so every line is as wide
+   as the roof is at its height. The box starts 9px above the ridge: that much of a tag is only its string. */
+.h-flow { position: absolute; z-index: 2; left: calc(var(--h-eave) + 6px); right: calc(var(--h-eave) + 6px); top: calc(var(--h-rt) - 9px); bottom: 6px; pointer-events: none; }
+.h-slope { float: left; width: calc(50% - .5px); height: 100%; shape-outside: polygon(0 0, 100% 0, 0 100%); shape-margin: 3px; }
+.h-slope-r { float: right; shape-outside: polygon(0 0, 100% 0, 100% 100%); }
+.h-attic .h-content { display: block; align-content: normal; min-height: 0; margin-top: calc(var(--h-atop) - var(--h-rt) + 9px); text-align: center; }
+.h-attic .h-content > * { margin: 0 3px 2px; vertical-align: top; pointer-events: auto; }
+.h-attic .h-content > :not([data-tag]) { margin-top: 10px; }
+.h-attic .h-content::before { display: none; }
+.h-attic .h-wall::after { content: ""; position: absolute; left: 0; right: 0; top: var(--h-atop); border-top: 1.5px solid #14232B42; } /* its string runs from slope to slope */
+.h-room.h-attic::after { display: none; }
+
+/* The storeys: the gaps of the grid are the cut walls and floors. */
+.h-floors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(var(--h-min), auto); gap: 5px; padding: 0 6px 6px; background: var(--h-card); }
+
+.h-room { position: relative; isolation: isolate; display: flex; flex-direction: column; min-width: 0; min-height: var(--h-min); padding: calc(var(--h-pt, 0px) + 25px) 4px var(--h-keep); }
+.h-wall { position: absolute; inset: 0; overflow: hidden; background: linear-gradient(to top, var(--fl) 0 9px, #0000001f 9px 11px, var(--wl) 11px); transition: opacity .3s; }
+.h-art { position: absolute; bottom: 0; display: block; height: var(--h-art); overflow: visible; }
+.h-l { left: 2px; width: 62%; }
+.h-r { right: 2px; width: 36%; }
+.h-c { left: 0; width: 100%; }
+.h-shade { position: absolute; inset: 0; background: #8E9CBF; mix-blend-mode: multiply; opacity: .46; transition: opacity .7s ease; } /* evening in a room without things */
+.h-label { position: absolute; z-index: 3; top: calc(var(--h-pt, 0px) + 7px); left: 9px; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.h-content { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px 6px; min-height: 46px; }
+/* The string the tags hang from, with a pin at each end. */
+.h-content::before { content: ""; position: absolute; left: -2px; right: -2px; top: -2px; height: 5px; background: radial-gradient(circle at 2.5px 50%, #14232B80 2px, #0000 2.6px), radial-gradient(circle at calc(100% - 2.5px) 50%, #14232B80 2px, #0000 2.6px), linear-gradient(#14232B42, #14232B42) 0 50% / 100% 1.5px no-repeat; }
+
+.h-bedroom { --wl: #D6BFC9; --fl: #B88A5C; }
+.h-bathroom { --wl: #B5CCD2; --fl: #7C9DA5; }
+.h-bathroom .h-wall { background: repeating-linear-gradient(90deg, #0000 0 15px, #C9D8D8 15px 16px) 0 calc(100% - 11px) / 100% 44px no-repeat, linear-gradient(to top, var(--fl) 0 9px, #0000001f 9px 11px, #E7EEEC 11px 55px, #F7F8F4 55px 58px, var(--wl) 58px); }
+.h-office { --wl: #C2CEB3; --fl: #B88A5C; }
+.h-living { --wl: #E6D0A8; --fl: #B88A5C; }
+.h-kitchen { --wl: #E2BDA1; --fl: #9BA498; }
+.h-hall { --wl: #DAD0B6; --fl: #A67C52; }
+.h-basement { --wl: #C3C8C3; --fl: #868E8A; --h-art: 108px; }
+.h-basement .h-l { width: 34%; }
+.h-basement .h-c { left: 36%; width: 24%; }
+.h-basement .h-r { width: 38%; }
+.h-garage { --wl: #CDCABF; --fl: #9A988E; border: solid var(--h-card); border-width: 7px 6px 0; background: var(--h-card); }
+.h-garage::before { content: ""; position: absolute; left: -12px; right: -12px; top: -11px; height: 6px; border-radius: 2px; background: var(--h-teal); box-shadow: 0 -4px 0 var(--h-snow); } /* flat roof */
+
+/* Rooms without walls: the art stands on a strip of ground, the sky is the wall. */
+.h-out .h-wall { overflow: visible; background: linear-gradient(to top, var(--gd) 0 9px, var(--gs, var(--h-snow)) 9px 13px, #0000 13px); }
+.h-out .h-shade { display: none; }
+.h-out .h-art { bottom: 7px; }
+.h-out .h-content::before { left: 3px; right: 3px; }
+.h-car { --gd: #B4AD9F; --gs: #C9C3B6; --h-art: 84px; --h-keep: 70px; }
+.h-garden { --gd: var(--h-lawn); --h-art: 172px; --h-keep: 104px; }
+.h-garden .h-l { width: 64%; }
+.h-garden .h-r { width: 44%; }
+.h-elsewhere { --gd: var(--h-lawn); --h-art: 108px; }
+.h-door { --gd: #CFC8B9; --gs: #DDD7CA; --h-art: 124px; min-height: 150px; }
+.h-door .h-art { left: auto; right: 6px; width: 112px; }
+
+/* States. Light: the evening leaves and the lamps come on. */
+.h-glow { opacity: 0; transition: opacity .7s ease; }
+.h-lamp { fill: #A9A493; transition: fill .7s ease; }
+.h-lampd { fill: #3E5A66; }
+.h-lit .h-shade { opacity: 0; }
+.h-lit .h-glow { opacity: 1; }
+.h-lit .h-lamp { fill: var(--h-amber); }
+.h-dim .h-wall { opacity: .36; }
+.h-room::after { content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none; border: 0 solid #0000; }
+.h-out::after { inset: 3px; border-radius: 12px; }
+@media (hover: hover) {
+  .h-room:hover .h-shade { opacity: .28; }
+  .h-lit:hover .h-shade { opacity: 0; }
+  .h-room:hover::after { border: 2px solid #14232B4D; }
+  .h-attic:hover { --ring: #6E7F85; --i: 2px; }
+}
+.h-room.h-active::after { border: 3px solid var(--h-amber); box-shadow: inset 0 0 0 1px #14232B80, 0 0 0 1px #14232B80; }
+.h-attic.h-active { --ring: var(--h-amber); --i: 3px; }
+.h-target .h-shade { background: var(--h-amber); mix-blend-mode: normal; opacity: .2; }
+.h-target .h-glow { opacity: 1; }
+.h-target .h-lamp { fill: var(--h-amber); }
+.h-room.h-target::after { border: 3px dashed var(--h-teal); }
+.h-out.h-target::after { background: #F2B13433; }
+.h-attic.h-target { --ring: var(--h-amber); --i: 3px; }
+
+@container h-scene (min-width: 700px) {
+  .h-plot {
+    --h-eave: 18px; --h-roof: 180px; --h-ltop: 32px; --h-atop: 66px; --h-art: 136px; --h-min: 208px; --h-keep: 70px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-areas: "house house house house house house" "base base base base base base" "garage garage car car door door" "garden garden garden else else else" "foot foot foot foot foot foot";
+  }
+  .h-floors { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .h-basement { --h-art: 124px; }
+  .h-car { --h-art: 96px; }
+  .h-door { min-height: var(--h-min); }
+  .h-door .h-art { left: 0; right: auto; width: 100%; }
+  .h-moon { transform: translate(91cqw, 76px); }
+  .h-cloud { display: inline; transform: translate(5cqw, 40px); }
+}
+@container h-scene (min-width: 940px) {
+  .h-plot {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 106px;
+    grid-template-areas: "house house house house door" "base base base base base" "garage car garden else else" "foot foot foot foot foot";
+  }
+  .h-house { margin-inline: 8px 0; }
+  .h-door { align-self: end; height: 330px; margin-left: calc(0px - var(--h-eave)); --h-pt: 70px; }
+  .h-basement { margin-right: calc(var(--h-eave) + 106px); }
+}
+/* The wide picture is four rows of one height. The page may set --h-row (128px to 160px) on .h-scene to fit the screen;
+   roof, storeys, art and the places of the labels follow it. */
+@container h-scene (min-width: 1140px) {
+  .h-plot {
+    --h-r: var(--h-row, 160px);
+    --h-roof: var(--h-r); --h-ltop: calc(var(--h-r) * .1875); --h-atop: calc(var(--h-r) * .5625 - 30px); --h-chim: calc(var(--h-r) * .34);
+    --h-art: calc(var(--h-r) * .775); --h-min: 0px; --h-keep: 0px;
+    padding-top: 28px;
+    grid-template-columns: 194px 200px minmax(0, 1fr) 96px;
+    grid-template-rows: repeat(4, var(--h-r));
+    grid-template-areas: "else garden house ." "else garden house door" "car garage house door" "base base base base";
+  }
+  .h-house { grid-area: 1 / 3 / 4 / 4; margin: 0; }
+  .h-room { padding-inline: 3px; }
+  .h-floors { height: calc(var(--h-r) * 2); grid-auto-rows: minmax(0, 1fr); }
+  .h-soil { grid-area: 4 / 1 / 5 / -1; }
+  .h-basement { grid-area: 4 / 3; margin: 0 var(--h-eave) 16px; --h-art: calc(var(--h-r) * .69); }
+  .h-foot { display: none; }
+  .h-hill { display: block; position: relative; grid-area: 3 / 1 / 4 / 3; background: var(--h-lawn); }
+  .h-halo { display: inline; }
+  .h-garage { margin-right: calc(0px - var(--h-eave)); border-right-width: 0; }
+  .h-garage::before { right: 0; }
+  .h-car { --h-art: calc(var(--h-r) * .56); --h-keep: 0px; }
+  .h-car .h-art { transform: scaleX(-1); } /* here the car stands left of the garage: nose to the door */
+  .h-door { grid-area: 2 / 4 / 4 / 5; align-self: stretch; height: auto; --h-art: calc(var(--h-r) * .775); --h-pt: calc(var(--h-r) * .75 - 56px); }
+  .h-garden, .h-elsewhere { --h-pt: calc(var(--h-r) * 1.125 - 104px); }
+  .h-garden { --h-art: calc(var(--h-r) * 1.075); }
+  .h-elsewhere { --h-art: calc(var(--h-r) * .675); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .h-scene *, .h-scene *::before, .h-scene *::after { animation: none !important; transition: none !important; }
+}

@@ -14,7 +14,7 @@
     "test:encrypted": "node --env-file=test/test-data-key.env --disable-warning=ExperimentalWarning --test \"test/*.test.mjs\"",
     "new-data-key": "node scripts/new-data-key.mjs",
     "check:model": "node --env-file=.env scripts/check-model.mjs",
-    "build:labels": "node scripts/build-labels.mjs"
+    "build:pages": "node scripts/build-pages.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
