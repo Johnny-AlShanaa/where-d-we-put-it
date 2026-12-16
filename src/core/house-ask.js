@@ -8,7 +8,7 @@
 // So the sentence has to ask for the house as a whole, in en, ar, de, es or fr (the words may be mixed).
 //
 // Small slips of the thumb in the words that carry the request are forgiven ("show me the hous", "shwo me the huose"):
-// a letter left out, two letters swapped, a letter twice. Never a letter for another one: "horse" and "hose" are things.
+// a letter left out, two letters swapped, a letter twice, a space inside the word ("S how me the house"). Never a letter for another one: "horse" and "hose" are things.
 //
 // What counts: a request verb with the house ("show me the house", "can you draw my home?"), with a picture of it
 // ("send me a picture of the house"), or with the map ("show me the map"); a picture of the house on its own
@@ -145,9 +145,13 @@ function slips(word) {
   return out;
 }
 
+const CARRYING = new Set(FORGIVEN); // these words and their slips
 for (const word of FORGIVEN) {
   for (const slip of slips(word)) {
-    if (slip.length >= 3 && !REAL_WORDS.has(slip) && !LEXICON.has(slip)) LEXICON.set(slip, LEXICON.get(word));
+    if (slip.length >= 3 && !REAL_WORDS.has(slip) && !LEXICON.has(slip)) {
+      LEXICON.set(slip, LEXICON.get(word));
+      CARRYING.add(slip);
+    }
   }
 }
 
@@ -167,8 +171,14 @@ export function asksForHouse(text) {
   const raw = String(text ?? '');
   if (raw.length > MAX_CHARS) return false;
   const list = words(raw).split(' ').filter(Boolean);
-  if (list.length === 0 || list.length > MAX_WORDS) return false;
+  if (list.length < 2 || list.length > MAX_WORDS) return false; // one word alone is no request
+  if (asksWith(list)) return true;
+  // a space inside one of the words that carry the request: "S how me the house", "show me the hou se"
+  return list.some((word, at) => at + 1 < list.length && CARRYING.has(word + list[at + 1]) && asksWith([...list.slice(0, at), word + list[at + 1], ...list.slice(at + 2)]));
+}
 
+/** The same question for the words of a message. */
+function asksWith(list) {
   let req = false;
   let see = false;
   let lead = false;
@@ -181,8 +191,6 @@ export function asksForHouse(text) {
   let determiner = null; // 'det' or 'indef': the last one seen, which is the one in front of the house word
   let homeHasItsDet = true; // false as soon as a house word stands behind "a" or behind nothing
   const showing = list.some((word) => SHOWING.has(word) && LEXICON.get(word)?.has('req'));
-
-  if (list.length < 2) return false; // one word alone is no request
 
   for (const [at, word] of list.entries()) {
     const kinds = LEXICON.get(word);

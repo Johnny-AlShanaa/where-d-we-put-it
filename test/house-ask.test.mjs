@@ -26,13 +26,14 @@ const YES = [
 // written fast on a phone: a letter left out, two swapped, one twice, or no "the"
 const SLIPS = [
   'show me the hous', 'shwo me the house', 'show me the huose', 'show me the houes', 'sho me the house', 'show me the housse', 'shw me the hosue', 'draw my huse', 'show me our hom', 'pictre of the house', 'can you show me the hous?',
+  'S how me the hous', 'S how me the house\n', 'sh ow me the house', 'show me the hou se', 'zeig mir das Ha us',
   'show me house', 'show me home', 'Show house', 'draw house', 'show me hous',
   'فرجيني البييت', 'ورجيني اليبت', 'صورة البيتت', 'zeig mir das Hasu', 'zegi mir das Haus', 'muéstrame la caasa', 'montre-moi la masion',
 ];
 
 const NO = [
   // one letter away, and something else
-  'show me the hose', 'show me the horse', 'show me the mouse', 'show me the hoe', 'show me the blouse', 'picture of the hose', 'zeig mir die Maus', 'zeig mir die Hose', 'zeig mir das Zeichen', 'muéstrame la caja', 'muéstrame la cama', 'اسم البيت', 'show me a house', 'send me house', 'text me home',
+  'show me the hose', 'show me the horse', 'show me the mouse', 'show me the hoe', 'show me the blouse', 'picture of the hose', 'zeig mir die Maus', 'zeig mir die Hose', 'zeig mir das Zeichen', 'muéstrame la caja', 'muéstrame la cama', 'اسم البيت', 'show me a house', 's how me', 'how me the hose', 'how are we at home', 'send me house', 'text me home',
   // about a thing, a place or another list, not the picture of the home
   'show me the house keys', 'show me the map of Berlin', 'where is the picture of the house?', 'the dollhouse is in the attic', 'show me the garage', "what's in the house?", 'I moved to a new house', 'show me the home list',
   'save the house map in the attic', 'move the house plan to the garage', 'send me the map of the garage', 'show me where the house keys are', 'I can see the house from the garden', 'see you at home',
