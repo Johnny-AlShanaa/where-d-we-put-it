@@ -143,6 +143,7 @@ test('pollOptions: other endings and the Arabic article are the same word', () =
   assert.deepEqual(pollOptions('You have two chargers saved in the kitchen: a black one and a red one. Which one should I delete?', chargers), ['black charger', 'red charger']);
   const ar = things(['الشاحن الأحمر', 'المكتب'], ['الشاحن الأسود', 'غرفة النوم']);
   assert.deepEqual(pollOptions('أي شاحن تقصد؟ عندي شاحن أسود في غرفة النوم وشاحن أحمر في المكتب.', ar), ['الشاحن الأسود', 'الشاحن الأحمر']);
+  assert.deepEqual(pollOptions('أي شاحن تقصد؟ عندي الشاحن الأسود في غرفة النوم والشاحن الأحمر في المكتب.', ar), ['الشاحن الأسود', 'الشاحن الأحمر'], 'the glued "and"');
   const de = things(['rotes Ladegerät', 'Büro'], ['schwarzes Ladegerät', 'Schlafzimmer']);
   assert.deepEqual(pollOptions('Welches Ladegerät meinst du, das schwarze oder das rote?', de), ['schwarzes Ladegerät', 'rotes Ladegerät']);
 });

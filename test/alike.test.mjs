@@ -1,7 +1,7 @@
 // Two saved things fit the member's words: the app asks which one is meant and changes nothing (src/core/alike.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alikeOptions, alikeThings } from '../src/core/alike.js';
+import { alikeOptions, alikeThings, newThingAt } from '../src/core/alike.js';
 import { decision, makeWorld } from './helpers.mjs';
 
 const thing = (id, name, place, more = {}) => ({ id, name, place, description: '', tags: [], held_by: null, added_by_name: 'Anna', ...more });
@@ -58,6 +58,17 @@ test('"my passport": the one with the name of the member, or the one they saved'
   assert.deepEqual(ids('my passport is in the kitchen', move('m'), named, 'Tom'), ['l', 'm']);
   const saved = [thing('1', 'red bike', 'garage'), thing('2', 'blue bike', 'cellar', { mine: true })];
   assert.equal(ids('my bike is in the kitchen', move('2'), saved, 'Mia'), null);
+});
+
+test('a plain sentence that places a thing nobody saved yet gives its name, in five languages', () => {
+  const saved = [thing('d', 'Cordless drill', 'basement', { tags: ['drill', 'tool', 'bohrmaschine'] }), thing('k', 'Spare keys', 'kitchen', { tags: ['keys'] })];
+  for (const [text, name] of [
+    ['The red charger is in the office', 'red charger'], ['my glasses are on the kitchen table', 'glasses'], ['Das Ladegerät ist im Büro', 'Ladegerät'], ['Die Schere liegt jetzt in der Küche', 'Schere'],
+    ['El cargador está en la oficina', 'cargador'], ['Le chargeur est dans le bureau', 'chargeur'], ["L'aspirateur est sous l'escalier", 'aspirateur'], ['الشاحن بالمكتب', 'الشاحن'], ['المقص في المطبخ', 'المقص'],
+  ]) assert.equal(newThingAt(text, saved), name, text);
+  for (const text of ['The drill is in the garage', 'Die Bohrmaschine ist in der Garage', 'The car keys are in the kitchen', 'Where is the charger?', 'is the charger in the office', 'it is in the kitchen', 'What is in the garage', 'Dinner is at 8', 'The party is on Friday', 'Christmas is in 9 days', 'Box 7 is in the garage', 'Das Treffen ist am Montag', 'Leo is in the kitchen', 'The dog is in the garden', 'my mom is in the hospital', 'Die Kinder sind im Garten', 'I moved the charger to the kitchen', 'ok', 'undo']) {
+    assert.equal(newThingAt(text, saved), null, text);
+  }
 });
 
 // ---- in the chat ----

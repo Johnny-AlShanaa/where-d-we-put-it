@@ -1232,6 +1232,21 @@ const CASES = [
     catalog: TRACK_HOME, text: "I can't find the drill",
     expect: { only: ['trace_item'], lang: 'en' },
   },
+  {
+    label: 'NEW 1 EN a charger nobody saved yet, with its place: saved at once, no question',
+    catalog: TRACK_HOME, text: 'The red charger is in the office',
+    expect: { only: ['add_items'], lang: 'en', place: /office/i, added: [/charger/i] },
+  },
+  {
+    label: 'NEW 2 DE the same in German',
+    catalog: TRACK_HOME, text: 'Das Ladegerät ist im Büro',
+    expect: { only: ['add_items'], lang: 'de', place: /büro|office/i, added: [/ladegerät|charger/i] },
+  },
+  {
+    label: 'NEW 3 EN a person is no thing to save',
+    catalog: TRACK_HOME, text: 'My mom is in the garden',
+    expect: { only: ['none'], lang: 'en' },
+  },
 ];
 
 // ---- photos of boxes with a printed label ("BOX 7"): need picture files, so they are optional ------------

@@ -12,6 +12,7 @@ import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 import { foodPlaceCaption, isShoppingList, knownFoodPlace, namesFoodPlace } from './core/food.js';
 import { parseLoanPlace } from './core/loan.js';
+import { newThingAt } from './core/alike.js';
 import { asksAboutPresent, foldName, hasSecretMark, isGiftPart, parseSecretPlace, PRESENT_WORDS, SECRET_WORDS } from './core/secret.js';
 import { cleanPersonName, MAX_NAME_CHARS } from './core/names.js';
 import { baseLang, detectLang, isCommonWord, SUPPORTED_LANGS } from './lang.js';
@@ -418,6 +419,7 @@ function prepare(input) {
     ...secretCatalogNote(catalog),
     ...presentNote(text, catalog, input.memberName),
     ...cantFindNote(text),
+    ...newThingNote(text, catalog, { pending: input.pending, photos: images.length }),
     'MESSAGE:',
     `<message>\n${text || '(no text)'}\n</message>`,
   ].join('\n');
@@ -677,6 +679,22 @@ const OWN_PRESENT = new RegExp(
   ].join('|'),
   'iu',
 );
+
+/**
+ * "The red charger is in the office" with no charger saved: the model asked what it charges, or where exactly (charger: 12 of 15 in
+ * five languages, other things were saved at once). The sentence has the thing and the place, so it is saved.
+ */
+function newThingNote(text, catalog, { pending, photos }) {
+  if (SECRET_WORDS.test(text) || loanNote(text).length > 0 || ranOutNote(text).length > 0) return []; // these have a hint of their own
+  if (photos > 0 || (pending && pending.kind !== 'ask_name')) return [];
+  const name = newThingAt(text, catalog);
+  if (!name) return [];
+  return [
+    `NEW THING: MESSAGE says where "${oneLine(name, 60)}" is, and no CATALOG line has that name. Use add_items with it at the place MESSAGE says, at once. ` +
+      'Do not ask what it is, what it is for, which one, or where exactly. (A CATALOG line that is the same thing in another language: move_item. ' +
+      'A person, an animal or an event is no thing to save: none.)',
+  ];
+}
 
 // Somebody who cannot find a thing, in the languages the app greets in.
 const CANT_FIND = /(?:can['\u2019]?t|cannot|can not|couldn['\u2019]?t) find|(?<!\p{L})(?:lost|missing|looking for)(?!\p{L})|finde\p{L}*(?: \p{L}+){0,4} nicht|nicht (?:finden|gefunden)|verloren|no (?:lo |la |los |las )?encuentr\p{L}*|perd[i\u00ed]|(?:ne |n['\u2019])?(?:trouve|retrouve)\p{L}*(?: \p{L}+)? (?:pas|plus)|perdu|\u0644\u0627 \u0623\u062c\u062f|\u0644\u0645 \u0623\u062c\u062f|(?:\u0645\u0648|\u0645\u0634|\u0645\u0627 \u0639\u0645) ?\u0644\u0627\u0642\p{L}*|\u0636\u0627\u0639|\u0636\u064a\u0639\p{L}*/iu;

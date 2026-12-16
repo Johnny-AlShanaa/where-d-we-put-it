@@ -74,9 +74,11 @@ export function pollOptions(question, catalog) {
   // A name inside the span of a longer name that is there too is part of that name, not a thing of its own.
   const own = found.filter((a) => !found.some((b) => b.name.length > a.name.length && b.start <= a.start && a.end <= b.end));
   let named = [...new Set(own.sort((a, b) => a.start - b.start).map((a) => a.name))];
-  if (named.length === 0) {
+  if (named.length < MIN_POLL_OPTIONS) {
+    // Arabic glues "and" to the second one ("الشاحن الأسود والشاحن الأحمر"), so one full name may be found where two are meant.
     const things = catalog.map((item) => ({ name: fold(item?.name).trim(), place: fold(item?.place) }));
-    named = namedInShort(text, things.filter((t) => t.name.length >= 2));
+    const short = namedInShort(text, things.filter((t) => t.name.length >= 2));
+    if (named.length === 0 || (short.length >= MIN_POLL_OPTIONS && named.every((n) => short.includes(n)))) named = short;
   }
 
   const options = [];

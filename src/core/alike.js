@@ -109,6 +109,47 @@ export function alikeThings({ text, actions, catalog, memberName = '' }) {
   return null;
 }
 
+// "The red charger is in the office", in the languages the app greets in: the thing, a small word for "is in", the place.
+const IS_AT = [
+  /^\s*(?:hi|hey|ok|so)?,?\s*(?:(?:the|my|our|a|an|this|these|those)\s+)?((?:[\p{L}\p{N}'’-]+\s+){1,5})(?:is|are)\s+(?:now\s+|still\s+)?(?:in|on|at|under|behind|inside|next to|near|above|below|beside|between)\s+\S/iu,
+  /^\s*(?:(?:der|die|das|mein|meine|unser|unsere|ein|eine)\s+)?((?:[\p{L}\p{N}'’-]+\s+){1,5})(?:ist|sind|liegt|liegen|steht|stehen|h[aä]ngt|h[aä]ngen)\s+(?:jetzt\s+)?(?:in|im|auf|unter|hinter|neben|bei|beim|am|an|[uü]ber|vor|zwischen)\s+\S/iu,
+  /^\s*(?:(?:el|la|los|las|mi|mis|un|una|nuestro|nuestra)\s+)?((?:[\p{L}\p{N}'’-]+\s+){1,5})est[aá]n?\s+(?:ahora\s+)?(?:en|sobre|bajo|debajo|detr[aá]s|encima|dentro|junto|al)\s+\S/iu,
+  /^\s*(?:(?:le|la|les|mon|ma|mes|un|une|notre|nos)\s+|l['’])?((?:[\p{L}\p{N}'’-]+\s+){1,5})(?:est|sont)\s+(?:maintenant\s+)?(?:dans|sur|sous|derri[eè]re|au|aux|[aà]|en|chez|pr[eè]s)\s+\S/iu,
+  /^\s*((?:\p{Script=Arabic}+\s+){1,3}?)(?:موجود[ةه]?\s+|صار[ت]?\s+)?(?:(?:في|على|تحت|فوق|خلف|ورا|جنب|داخل)\s+\S|(?:بال|عال)\p{L}{2,})/u,
+];
+
+// "Dinner is at 8", "the party is on Friday": a time, not a place.
+const IS_WHEN = /(?:^|\s)(?:in|on|at|um|am|im|en|el|[aà]|au|dans|le|في|على)\s+(?:\d|an?\s+(?:hour|minute|week|month|day)|half|noon|midnight|the\s+(?:morning|evening|afternoon|weekend)|(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:january|february|march|april|may|june|july|august|september|october|november|december)|(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|morgen|abend|wochenende)|(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)|(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche))/iu;
+
+/** People and animals: where they are is nothing to save. */
+const LIVING = list(
+  'mom mum mama mother dad papa father parents wife husband son daughter brother sister grandma grandpa grandmother grandfather kid kids child children baby uncle aunt cousin ' +
+    'friend friends boss neighbor neighbour neighbors neighbours family everyone everybody nobody somebody someone dog dogs cat cats puppy kitten hamster ' +
+    'mutter vater eltern frau mann sohn tochter bruder schwester oma opa kind kinder freund freundin hund katze nachbar ' +
+    'madre padre padres esposa esposo marido hijo hija hermano hermana abuela abuelo nino nina ninos amigo amiga perro gato vecino ' +
+    'maman mere pere femme mari fils fille frere soeur mamie papi enfant enfants ami amie chien chat voisin ' +
+    'امي ابي بابا ماما اخي اختي زوجي زوجتي ابني بنتي تيتا جدو جدتي جدي الولاد ولاد كلب قطه',
+);
+
+/**
+ * The thing a plain sentence places somewhere ("The red charger is in the office"), when no saved thing has a word of it in its name
+ * or tags; null for a question, two things, or a thing that may be saved already.
+ */
+export function newThingAt(text, catalog) {
+  const t = String(text ?? '').trim();
+  if (t.length > 120 || /[?؟\n]/.test(t) || IS_WHEN.test(t)) return null;
+  const name = IS_AT.map((re) => re.exec(t)?.[1]).find(Boolean)?.trim();
+  if (!name) return null;
+  if (t.startsWith(name) && /^\p{Lu}/u.test(name)) return null; // "Leo is in the kitchen": no article, so it may be a person
+  const its = nameWords(name).filter((w) => !BEFORE.has(w) && !AFTER.has(w));
+  if (its.length === 0 || its.some((w) => LIVING.has(w)) || /\d/.test(name) || /^(?:it|this|that|they|these|he|she|here|there|who|what|where|es|sie|er|wo|was|wer|hier|da|esto|eso|donde|qui|que|ou|il|elle|c|هو|هي|هاد|هذا|وين|اين|مين)$/u.test(words(name)[0])) return null;
+  const known = (Array.isArray(catalog) ? catalog : []).some((r) => {
+    const theirs = [r?.name, ...(Array.isArray(r?.tags) ? r.tags : [])].flatMap(plainWords);
+    return its.some((w) => has(theirs, w));
+  });
+  return known ? null : name;
+}
+
 /** How the question and the poll name them: by name, with the place where two of them have the same name. */
 export function alikeOptions(rows) {
   const names = rows.map((r) => fold(r.name).trim());
