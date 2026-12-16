@@ -7,38 +7,70 @@
 
 # Where'd We Put It?
 
-A shared memory for everything stored at home, inside iMessage.
+**A shared memory for everything stored at home, inside iMessage.**
 
-You text a photo of a box and where it went ("Christmas lights, garage, top shelf"). Weeks later anyone in your home texts "where are the Christmas lights?" in any language and gets the place back, with the photo. No app, no login, no form.
+Text a photo of a box and where it went: "Christmas lights, garage, top shelf". Weeks later anyone in your home asks "where are the Christmas lights?", in any language, and gets the place back, with the photo. No app, no login, no form.
 
-Built for the Merry Shipmas hackathon, Linq challenge "One Text Away".
+<a href="https://where-d-we-put-it-production.up.railway.app/map?demo=1"><img src="public/brand/home-map.webp" alt="The live map: a drawn house, cut open, with a paper tag for every saved thing. The tag of the drill is flying to the car." width="820"></a>
+
+## Try it
+
+- **With an iPhone:** open [the page](https://where-d-we-put-it-production.up.railway.app) and tap "Text START". Any first message works.
+- **Without one:** the same page has a chat with a sample home.
+- **The live map:** open [the sample home](https://where-d-we-put-it-production.up.railway.app/map?demo=1), type "the drill is in the car now" and watch the tag fly. Then try "the lego is in the kids' room": the house has no kids' room yet, so it grows one.
+
+Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Away".
 
 ## What you can text it
 
+**Save and find**
+
 | You send | It does |
 |---|---|
-| A photo, with or without words | Describes what is in it and saves it with the place (asks for the place if you did not say it) |
-| "the drill is in the basement, blue case" | Saves the item and the place |
-| "where is the drill?" or "wo ist die Bohrmaschine?" | Answers with the place and the photo |
+| A photo, with or without words | Says what is in it and saves it with the place. Asks for the place if you did not say it |
+| "the drill is in the basement, blue case" | Saves the thing and the place |
+| "where is the drill?", "wo ist die Bohrmaschine?" | Answers with the place and the photo |
 | "what's in the garage?" | Lists what is stored there |
 | "I moved the drill to the shed" | Updates the place and keeps the history |
-| "box 7 is in the garage, it has the Christmas lights" | Saves the box with its number. Ask "what's in box 7?" later. Numbered labels to print are at `/labels` |
-| "I lent the drill to Sam" | Remembers who has it. Whoever asks for the drill hears that Sam has it, and "Sam gave it back" returns it to its place |
-| (nothing, two weeks after you said who has a thing) | It asks you in private whether the thing is back, and once more two weeks later. Say "remind me in 3 days" to pick the time (minutes and hours work too, like "in 2 hours"), "no reminder" to stop, "remind me again" to turn it back on |
-| A photo of the fridge and one of the pantry, then "do we have flour?", "what can I cook?" or "what am I missing for pancakes?" | Answers from the food you have, gives a short recipe, and leaves out what is used up ("we're out of milk") |
-| "put sugar on the shopping list", "what do we need to buy?", "bought the sugar" | Keeps the list for the whole family: what you put on it, plus everything that is used up. What you bought goes back to its place |
-| "oops, undo that" (any wording, any language) | Undoes your last change |
-| `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code, gives it to you, and you text it back. Then the whole family shares one memory |
-| `dashboard` (the owner only) | Sends a one-time link to the owner's dashboard (members, invites, join requests, items) |
-| Open `/map` | The same home as a drawn house: every thing is a tag in its room. Text "the drill is in the car now" and the tag flies to the car. Drag a tag and the bot knows the new place. Put something in a room the house does not have ("the kids' room", "second kitchen", "Mia's room") and the house grows by that room. [Try it with a sample home](https://where-d-we-put-it-production.up.railway.app/map?demo=1) |
-| "send me the list of everything", "PDF of our stuff", "inventory for the insurance", "schick mir die Liste" (any member, any language) | Answers with a short note at once, then sends a PDF of everything saved: grouped by place, each thing with its photo, who saved it and when. The PDF is made by headless Chrome inside an isolated Luxor sandbox (see `docs/LUXOR.md`) |
-| A voice message (an iPhone voice memo, up to 60 seconds) | Understood like typed text: it saves, answers, undoes. The speech becomes words in an open speech model inside an isolated Luxor sandbox that is closed right after, and the audio is never stored. If it cannot (off, too long, nothing heard), it says so in one line and asks you to type it. Only the final "yes" of "forget everything" must be typed (see `docs/LUXOR.md`) |
-| Anything, in iMessage | Typing dots while it works, a heart on a photo it saved and on your "thanks", its answer attached to your message when you wrote again in between, a tap-to-answer poll for "which one?" (`LINQ_POLLS=1`), and its contact card after the first answer |
-| `Tag, where is the charger?` in the family's iMessage group chat | The bot answers there, but only when it is called by name (or by a mention, or as the answer to its own question). Everything else said in the group is dropped at once: not stored, not logged, not counted. The owner links a group to the home by calling the bot in it once ("Tag, hi"), anyone in the home can then ask and save, people outside it can only ask, and "Tag, leave" stops it |
-| `group` (the owner, in the private chat) | Asks "Reply YES to open it", then the bot opens one group chat with everybody of the home itself and names it. Everyone in the group sees each other's number, which is why it asks first |
+| "box 7 is in the garage, it has the Christmas lights" | Saves the box by its number. Ask "what's in box 7?" later. Numbered labels with a QR code to print are at [`/labels`](https://where-d-we-put-it-production.up.railway.app/labels) |
+| "I can't find the scissors" | Says what it knows: where they belong, who has them, and who put them there and when |
+| A voice message, up to 60 seconds | Understood like typed text |
+| "oops, undo that" (any wording, any language) | Takes back your last change |
+
+**Who has it**
+
+| You send | It does |
+|---|---|
+| "I lent the drill to Sam" | Remembers who has it, also when the drill was never saved before. Whoever asks for it hears that Sam has it |
+| (nothing, two weeks later) | Asks you in private if it is back, and once more two weeks after that. "Remind me in 3 days" picks another time, "no reminder" stops it |
+| "Sam gave it back" | The drill is at its place again |
+
+**The kitchen**
+
+| You send | It does |
+|---|---|
+| A photo of the fridge and one of the pantry, then "what can I cook?" or "what am I missing for pancakes?" | Answers from the food you have, with a short recipe, and leaves out what is used up |
+| "we're out of milk", "what do we need to buy?", "bought the sugar" | Keeps one shopping list for the whole family |
+
+**The family**
+
+| You send | It does |
+|---|---|
+| `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code and gives it to you, you text it back, and you share one memory |
+| `Tag, where is the charger?` in the family's iMessage group | Answers there, only when it is called by name. Everything else said in the group is dropped at once: not stored, not logged, not counted. "Tag, leave" stops it |
+| `group` (the owner, in private) | After a YES, opens one group chat with everybody of the home |
+| `dashboard` (the owner) | A one-time link to the home's page: things, members, join requests |
+| "send me the list of everything", "inventory for the insurance" | A PDF of everything saved, by place, each thing with its photo |
 | "forget everything" | Asks yes or no first, then wipes the home |
 
-The first message can be anything: a greeting, a photo or a question. The bot creates the home, answers, and tells you the code to share with the rest of the family.
+In iMessage it also behaves like a person: typing dots while it works, a heart on a photo it saved and on your "thanks", its answer attached to the message it belongs to, and its own contact card.
+
+## What it is built on
+
+- **Linq** carries everything: private chats, the family group, photos, voice messages, files, reactions, typing, the contact card. Every webhook is checked for its signature before anything else happens.
+- **Luxor** runs the two heavy jobs, each in a fresh isolated sandbox that is closed right after: headless Chrome turns the home list into a PDF, and an open speech model turns a voice message into words. The audio is never stored. What runs there and how to check a run: [`docs/LUXOR.md`](docs/LUXOR.md).
+- **Shelled** made the first version of the label maker (`/labels`) and of the live map (`/map`). Both were then fitted to the real data here.
+- One small, fast language model reads each message and answers with a checked decision. Node 22 and SQLite do the rest.
 
 ## How it works
 
@@ -74,19 +106,20 @@ iPhone (iMessage) -> Linq -> POST /webhook
 | Route | What |
 |---|---|
 | `GET /` | Companion page: one-tap "Text START" button, web tester, live mirror |
+| `GET /map`, `GET /labels` | The live home map and the label maker. With `?demo=1` the map always shows the sample home |
 | `GET /brand/*` | Logo, icons, font and colour tokens from `public/brand` (`src/brand.js`): svg, png, woff2, css and txt only |
 | `GET /api/health` | Health check |
 | `GET /api/turns` | Last 5 turns of the `MIRROR_NUMBERS` senders only, redacted. Nothing when the list is empty |
 | `POST /api/brain` | Web tester for people without an iPhone. Body `{"text": "...", "session": "..."}`, answer `{"reply": "...", "photos": []}`. Off unless `DEMO_API=1`, and rate limited |
 | `POST /webhook` | Signed Linq events |
-| `/api/home/*` | The owner's dashboard API (magic link, session cookie, members, invites, join requests, items, photos). See `docs/DASHBOARD_API.md` |
+| `/api/home/*` | The owner's dashboard API (magic link, session cookie, members, invites, join requests, items, photos, moving a thing on the map, undo). See `docs/DASHBOARD_API.md` |
 | `POST /api/home/export` | The home list as a PDF (`application/pdf`, attachment), rendered in a Luxor sandbox. The "Download the home list (PDF)" button of the dashboard. Needs `LUXOR_API_KEY`; 3 an hour per home |
 | `/api/admin/*`, `GET /admin` | The operator's stats page: counts only, never anyone's data. A message of exactly `admin` from a contact in `ADMIN_NUMBERS` gets a one-time link; the routes do not exist while `ADMIN_NUMBERS` is empty. See `docs/ADMIN.md` |
 | `/api/demo/home/*` | The same for the web tester's sample home, with no login and no messages. Off unless `DEMO_API=1`. Its export button (`POST /api/demo/home/export`) allows 2 lists an hour per session |
 
 ## Run it locally
 
-Needs Node 22.13 or newer.
+Needs Node 22.16 or newer.
 
 ```
 npm install
@@ -107,7 +140,7 @@ npm test
 npm run test:encrypted    # the same suite with a throwaway DATA_KEY (test/test-data-key.env)
 ```
 
-To encrypt user data, make a key once and keep a copy somewhere safe (`node scripts/new-data-key.mjs --env` adds it to `.env` without printing it). Encryption needs Node 22.16 or newer.
+To encrypt user data, make a key once and keep a copy somewhere safe (`node scripts/new-data-key.mjs --env` adds it to `.env` without printing it).
 
 `scripts/brain-eval.mjs` runs a set of sample messages against the real model and prints each decision with its latency.
 
@@ -137,7 +170,10 @@ src/linq.js         webhook verification, sending, attachments
 src/inbound.js      one inbound message from start to finish, text-free log lines
 src/agent.js        commands, language, calls the brain, runs actions, builds the reply
 src/brain.js        the model call, prompt and decision validation
-src/core/           homes, members, invite codes, items, places, history, undo
+src/core/           homes, members, invite codes, items, places, history, undo, loans
+src/group.js        the family group chat: who may ask, who may save, when it stays silent
+src/reminders.js    "is it back?", two weeks after a thing was lent
+src/native.js       typing dots, hearts, replies, polls, the contact card
 src/media.js        photo download, type check, storage, Linq upload cache, file upload for the PDF
 src/luxor.js        the Luxor Sandbox client: one fresh VM per list, Chrome to PDF, always closed
 src/home-list.js    the home list as an A4 HTML document (escaped, five languages)
@@ -156,9 +192,10 @@ src/demo.js         web tester homes
 src/demo-guard.js   web tester switch and rate limits
 src/brand.js        /brand/ static files and the public base URL
 public/index.html   companion page
+web/map/, web/labels/  source of the live map and the label maker, built into public/ by npm run build:pages
 docs/ARCHITECTURE.md  module contract and data model
 docs/LUXOR.md       what runs in the sandbox, setup, limits, how to verify a run
 docs/PRIVACY.md     what is stored, what is encrypted and how, retention, who else sees data
 ```
 
-The only dependencies are the Anthropic SDK and the Luxor Sandbox SDK (`@luxorai/sandbox`). No framework, no build step.
+Three dependencies at run time: the model SDK, the Luxor sandbox SDK and `sharp` for photos. No framework on the server. `/map` and `/labels` are small Preact pages, built ahead of time into one file each.
