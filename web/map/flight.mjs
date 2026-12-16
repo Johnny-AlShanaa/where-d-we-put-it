@@ -1,5 +1,7 @@
 // A tag that changed its room flies there, so one sees that the text did something. Plain DOM and the Web Animations
 // API: React draws the new state at once, this only plays the way from the old spot to the new one.
+import { giftMarkup } from './gift.mjs';
+
 const MS = 900;
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -44,10 +46,11 @@ async function showRoom(room) {
 
 /**
  * Fly a thing from `from` (spotOf before the change) to where it hangs now.
- * @param {{id: string, name: string, room: string, from: {x: number, y: number} | null, follow: boolean}} flight
+ * @param {{id: string, name: string, secret?: boolean, room: string, from: {x: number, y: number} | null, follow: boolean}} flight
+ *   secret: the tag carries the present of a secret thing, the flying copy too
  *   follow: the page may scroll to the room (the person just wrote the text; not for somebody else's change)
  */
-export async function fly({ id, name, room, from, follow }) {
+export async function fly({ id, name, secret = false, room, from, follow }) {
   const real = tagOf(id);
   if (real) real.style.visibility = 'hidden'; // until it has landed
   try {
@@ -61,7 +64,7 @@ export async function fly({ id, name, room, from, follow }) {
     const copy = document.createElement('div');
     copy.className = 'tag is-flying';
     copy.setAttribute('aria-hidden', 'true');
-    copy.innerHTML = '<span class="paper"><span class="hole"></span><span class="word"></span></span>';
+    copy.innerHTML = `<span class="paper"><span class="hole"></span>${secret ? `<span class="name-row">${giftMarkup()}<span class="word"></span></span>` : '<span class="word"></span>'}</span>`;
     copy.querySelector('.word').textContent = name;
     copy.style.left = `${to.x}px`;
     copy.style.top = `${to.y}px`;

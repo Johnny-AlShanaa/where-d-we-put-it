@@ -63,15 +63,15 @@ export function reminderCommand(db, { home, member, text, now }) {
 
   const when = parseRemindIn(text);
   if (!when) return null;
-  const item = when.about ? namedLoan(db, home.id, when.about) : (recentLoan(db, member.id, now, RECENT_LEND_MS)?.item ?? null);
+  const item = when.about ? namedLoan(db, home.id, member.id, when.about, now) : (recentLoan(db, member.id, now, RECENT_LEND_MS)?.item ?? null);
   if (!item) return null;
   remindIn(db, { homeId: home.id, member, item, ms: when.ms, now });
   return remindText('scheduled', when.lang, item.name, when.ms);
 }
 
 /** The one lent thing whose name fits the words ("the drill"), or null when none or more than one does. */
-function namedLoan(db, homeId, about) {
-  const fits = lentItems(db, homeId).filter((item) => namesTheSame(about, item.name));
+function namedLoan(db, homeId, memberId, about, now) {
+  const fits = lentItems(db, homeId, memberId, now).filter((item) => namesTheSame(about, item.name));
   return fits.length === 1 ? fits[0] : null;
 }
 
@@ -98,7 +98,7 @@ export async function sendDueReminders({ db, send, now = Date.now(), log = conso
   const byMember = new Map(); // member id -> [{row, item}]
   for (const row of dueReminders(db, t)) {
     const member = getMember(db, row.member_id);
-    const item = member && member.home_id === row.home_id && member.chat_id && !remindersOff(db, member.id) ? stillLent(db, row) : null;
+    const item = member && member.home_id === row.home_id && member.chat_id && !remindersOff(db, member.id) ? stillLent(db, row, t) : null;
     if (!item) {
       dropReminder(db, row.id); // returned, deleted, moved, undone, member gone or away, reminders off: nothing to say
       out.dropped++;

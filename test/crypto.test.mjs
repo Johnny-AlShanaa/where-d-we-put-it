@@ -155,7 +155,7 @@ test('seal passes null, undefined and the empty string through, and everything w
 test('the list of encrypted columns holds every column with user content, and each exists in the schema', () => {
   const d = openDb(':memory:', { dataKey: null });
   const expected = {
-    items: ['name', 'description', 'place', 'tags', 'seasonal', 'held_by'],
+    items: ['name', 'description', 'place', 'tags', 'seasonal', 'held_by', 'secret'],
     item_history: ['from_place', 'to_place'],
     members: ['chat_id', 'display_name', 'hint'],
     invites: ['name', 'hint'],

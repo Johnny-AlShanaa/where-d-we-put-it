@@ -39,6 +39,7 @@ import { openDb } from '../src/store.js';
 import { chatIdFor, decision, fakeMedia, joinWithApproval, makeWorld, memberRowByChat } from './helpers.mjs';
 import { findInFiles, KEY_A, tempDir } from './protect-helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 const B = '+10000000002';
 const D = '+10000000004';
@@ -63,7 +64,7 @@ function coreWorld() {
 }
 
 const rawRow = (db, id) => db.prepare('SELECT * FROM items WHERE id = ?').get(id);
-const catalogLine = (db, homeId, id) => catalog(db, homeId).find((c) => c.id === id);
+const catalogLine = (db, homeId, id) => catalog(db, homeId, SYSTEM).find((c) => c.id === id);
 
 test('cleanCount and cleanHolder: a count is a whole number 0 to the limit, a holder is one short line', () => {
   for (const ok of [0, 1, 7, MAX_COUNT]) assert.equal(cleanCount(ok), ok);
@@ -80,14 +81,14 @@ test('setHolder marks a thing as with someone since now, keeps its place, never 
   const w = coreWorld();
   const [drill] = w.add('basement shelf', ['Cordless drill']);
   const [other] = w.add('basement shelf', ['Spirit level']);
-  const historyBefore = historyFor(w.db, drill.id).length;
+  const historyBefore = historyFor(w.db, drill.id, SYSTEM).length;
 
   const out = setHolder(w.db, { ...w.ctx, itemId: drill.id, holder: 'Maria', now: T1 });
   assert.equal(out.held_by, 'Maria');
   assert.equal(out.held_since, T1);
   assert.equal(out.place, 'basement shelf', 'the place is where it belongs, it stays');
-  assert.equal(countItems(w.db, w.ctx.home), 2, 'nothing is deleted');
-  assert.equal(historyFor(w.db, drill.id).length, historyBefore, 'the history only knows places (its action list is closed)');
+  assert.equal(countItems(w.db, w.ctx.home, SYSTEM), 2, 'nothing is deleted');
+  assert.equal(historyFor(w.db, drill.id, SYSTEM).length, historyBefore, 'the history only knows places (its action list is closed)');
 
   const line = catalogLine(w.db, w.ctx.home, drill.id);
   assert.equal(line.held_by, 'Maria');
@@ -124,7 +125,7 @@ test('setHolder with no holder says it is back: the mark goes, the place stays, 
 
   const undone = undoLast(w.db, { ...w.ctx, now: T2 });
   assert.deepEqual(undone, { ok: true, summary: 'Marked Camping tent as back at attic', names: 'Camping tent' });
-  const row = getItem(w.db, w.ctx.home, tent.id);
+  const row = getItem(w.db, w.ctx.home, tent.id, SYSTEM);
   assert.equal(row.held_by, 'Tom');
   assert.equal(row.held_since, T1, 'it is with Tom since the day he took it, not since the undo');
 });
@@ -138,9 +139,9 @@ test('setHolder: an unknown id, an id of another home and a thing that is not sa
   assert.equal(rawRow(w.db, theirs.id).held_by, null);
   assert.equal(setCount(w.db, { ...w.ctx, itemId: theirs.id, count: 3, now: T1 }), null);
   assert.equal(rawRow(w.db, theirs.id).count, null);
-  assert.equal(itemTrail(w.db, w.ctx.home, theirs.id), null);
-  assert.equal(itemTrail(w.db, w.b.home.id, mine.id), null);
-  assert.equal(catalog(w.db, w.b.home.id).some((c) => 'held_by' in c), false);
+  assert.equal(itemTrail(w.db, w.ctx.home, theirs.id, SYSTEM), null);
+  assert.equal(itemTrail(w.db, w.b.home.id, mine.id, SYSTEM), null);
+  assert.equal(catalog(w.db, w.b.home.id, SYSTEM).some((c) => 'held_by' in c), false);
 });
 
 test('the mark follows a member who gives a name later: "Member 2" becomes the name, others and other homes stay', () => {
@@ -155,10 +156,10 @@ test('the mark follows a member who gives a name later: "Member 2" becomes the n
   const [saw] = addItems(db, { home: b.home.id, member: b.member.id, place: 'shed', items: [{ name: 'saw' }], now: T0 }).items;
   setHolder(db, { home: b.home.id, member: b.member.id, itemId: saw.id, holder: 'Member 2', now: T1 });
   assert.equal(setMemberName(db, tom.id, 'Tom').ok, true);
-  assert.equal(getItem(db, a.home.id, drill.id).held_by, 'Tom');
-  assert.equal(getItem(db, a.home.id, drill.id).held_since, T1, 'the date stays');
-  assert.equal(getItem(db, a.home.id, tent.id).held_by, 'Grandma');
-  assert.equal(getItem(db, b.home.id, saw.id).held_by, 'Member 2', 'the other home is not touched');
+  assert.equal(getItem(db, a.home.id, drill.id, SYSTEM).held_by, 'Tom');
+  assert.equal(getItem(db, a.home.id, drill.id, SYSTEM).held_since, T1, 'the date stays');
+  assert.equal(getItem(db, a.home.id, tent.id, SYSTEM).held_by, 'Grandma');
+  assert.equal(getItem(db, b.home.id, saw.id, SYSTEM).held_by, 'Member 2', 'the other home is not touched');
   assert.equal(setMemberName(db, 'nobody', 'Tom').reason, 'unknown_member');
 });
 
@@ -173,7 +174,7 @@ test('a held thing that is moved to a place is back: the mark goes with the move
   assert.equal(moved.held_since ?? null, null);
 
   assert.equal(undoLast(w.db, { ...w.ctx, now: T2 }).ok, true);
-  const row = getItem(w.db, w.ctx.home, tent.id);
+  const row = getItem(w.db, w.ctx.home, tent.id, SYSTEM);
   assert.equal(row.place, 'garage');
   assert.equal(row.held_by, 'Tom');
   assert.equal(row.held_since, T1);
@@ -195,15 +196,15 @@ test('movePlace moves a whole box and leaves the marks alone: a thing in the box
 
   const result = movePlace(w.db, { ...w.ctx, place: 'garage, Christmas box', newPlace: 'attic, Christmas box', now: T2 });
   assert.equal(result.moved, 2);
-  for (const id of [lights.id, stand.id]) assert.equal(getItem(w.db, w.ctx.home, id).place, 'attic, Christmas box');
-  const held = getItem(w.db, w.ctx.home, lights.id);
+  for (const id of [lights.id, stand.id]) assert.equal(getItem(w.db, w.ctx.home, id, SYSTEM).place, 'attic, Christmas box');
+  const held = getItem(w.db, w.ctx.home, lights.id, SYSTEM);
   assert.equal(held.held_by, 'Tom', 'the box moved, nobody picked the lights up from it');
   assert.equal(held.held_since, T1);
-  assert.equal(getItem(w.db, w.ctx.home, stand.id).held_by ?? null, null);
+  assert.equal(getItem(w.db, w.ctx.home, stand.id, SYSTEM).held_by ?? null, null);
 
   assert.equal(undoLast(w.db, { ...w.ctx, now: T2 }).ok, true);
-  assert.equal(getItem(w.db, w.ctx.home, lights.id).place, 'garage, Christmas box');
-  assert.equal(getItem(w.db, w.ctx.home, lights.id).held_by, 'Tom');
+  assert.equal(getItem(w.db, w.ctx.home, lights.id, SYSTEM).place, 'garage, Christmas box');
+  assert.equal(getItem(w.db, w.ctx.home, lights.id, SYSTEM).held_by, 'Tom');
 });
 
 // ---- how many ----
@@ -219,7 +220,7 @@ test('setCount: a number from 0, zero keeps the thing with its place, a wrong nu
   const none = setCount(w.db, { ...w.ctx, itemId: bat.id, count: 0, now: T2 });
   assert.equal(none.count, 0);
   assert.equal(none.place, 'kitchen drawer');
-  assert.equal(countItems(w.db, w.ctx.home), 1, 'none left is not deleted');
+  assert.equal(countItems(w.db, w.ctx.home, SYSTEM), 1, 'none left is not deleted');
   assert.equal(catalogLine(w.db, w.ctx.home, bat.id).count, 0, 'zero is shown, not hidden');
 
   for (const bad of [-1, 2.5, '4', null, undefined, MAX_COUNT + 1]) {
@@ -228,7 +229,7 @@ test('setCount: a number from 0, zero keeps the thing with its place, a wrong nu
   assert.equal(rawRow(w.db, bat.id).count, 0);
 
   assert.equal(undoLast(w.db, { ...w.ctx, now: T2 }).summary, 'Set AA batteries to 0');
-  assert.equal(getItem(w.db, w.ctx.home, bat.id).count, 6);
+  assert.equal(getItem(w.db, w.ctx.home, bat.id, SYSTEM).count, 6);
   assert.equal(undoLast(w.db, { ...w.ctx, now: T2 }).ok, false, 'one step at a time: undo keeps only the last action');
 
   // from "not counted": undo returns to not counted, not to zero
@@ -258,7 +259,7 @@ test('addItems keeps a count given with the thing (zero too) and drops one that 
     { name: 'Plain' },
   ]);
   assert.deepEqual(items.map((i) => i.count ?? null), [4, 0, null, null, null, null]);
-  const lines = Object.fromEntries(catalog(w.db, w.ctx.home).map((c) => [c.name, c]));
+  const lines = Object.fromEntries(catalog(w.db, w.ctx.home, SYSTEM).map((c) => [c.name, c]));
   assert.equal(lines['Light bulbs'].count, 4);
   assert.equal(lines['Empty jar'].count, 0);
   assert.equal('count' in lines.Plain, false);
@@ -269,23 +270,23 @@ test('addItems keeps a count given with the thing (zero too) and drops one that 
 test('itemTrail: who put it where it is and when, where it was before, who has it; nothing the rows do not show', () => {
   const w = coreWorld();
   const [drill] = w.add('basement shelf', ['Cordless drill']);
-  let trail = itemTrail(w.db, w.ctx.home, drill.id);
+  let trail = itemTrail(w.db, w.ctx.home, drill.id, SYSTEM);
   assert.deepEqual(trail.last, { action: 'add', by: 'Sara', by_member: w.a.member.id, at: T0, from: null });
 
   moveItem(w.db, { ...w.ctx, itemId: drill.id, newPlace: 'garage', now: T1 });
-  trail = itemTrail(w.db, w.ctx.home, drill.id);
+  trail = itemTrail(w.db, w.ctx.home, drill.id, SYSTEM);
   assert.deepEqual(trail.last, { action: 'move', by: 'Sara', by_member: w.a.member.id, at: T1, from: 'basement shelf' });
 
   setHolder(w.db, { ...w.ctx, itemId: drill.id, holder: 'Maria', now: T2 });
-  trail = itemTrail(w.db, w.ctx.home, drill.id);
+  trail = itemTrail(w.db, w.ctx.home, drill.id, SYSTEM);
   assert.equal(trail.item.held_by, 'Maria');
   assert.equal(trail.last.at, T1, 'a mark is not a move: the last time the place was set is still the move');
 
   // a last row that does not end at the current place is not used (the file was edited by hand): no half story
   w.db.prepare("UPDATE item_history SET to_place = 'somewhere else' WHERE item_id = ? AND action = 'move'").run(drill.id);
-  assert.equal(itemTrail(w.db, w.ctx.home, drill.id).last, null);
+  assert.equal(itemTrail(w.db, w.ctx.home, drill.id, SYSTEM).last, null);
   w.db.prepare('DELETE FROM item_history WHERE item_id = ?').run(drill.id);
-  assert.equal(itemTrail(w.db, w.ctx.home, drill.id).last, null, 'an old item with no history rows: no invented story');
+  assert.equal(itemTrail(w.db, w.ctx.home, drill.id, SYSTEM).last, null, 'an old item with no history rows: no invented story');
 });
 
 // ---- two homes ----
@@ -297,15 +298,15 @@ test('two homes never see each other: catalog, snapshot, export, trail and the m
   setHolder(w.db, { ...w.ctx, itemId: mine.id, holder: 'Maria', now: T1 });
   setHolder(w.db, { home: w.b.home.id, member: w.b.member.id, itemId: theirs.id, holder: NEEDLE, now: T1 });
 
-  const mineCatalog = JSON.stringify(catalog(w.db, w.a.home.id));
-  const theirCatalog = JSON.stringify(catalog(w.db, w.b.home.id));
+  const mineCatalog = JSON.stringify(catalog(w.db, w.a.home.id, SYSTEM));
+  const theirCatalog = JSON.stringify(catalog(w.db, w.b.home.id, SYSTEM));
   assert.ok(!mineCatalog.includes(NEEDLE) && !mineCatalog.includes('"count"'));
   assert.ok(!theirCatalog.includes('Maria'));
   const snap = (home, member) => JSON.stringify(homeSnapshot(w.db, { homeId: home.home.id, memberId: home.member.id, now: T2 }).items);
   assert.ok(!snap(w.a).includes(NEEDLE));
   assert.ok(!snap(w.b).includes('Maria'));
   assert.ok(!JSON.stringify(listForExport(w.db, w.a.home.id)).includes(NEEDLE));
-  assert.equal(itemTrail(w.db, w.a.home.id, theirs.id), null);
+  assert.equal(itemTrail(w.db, w.a.home.id, theirs.id, SYSTEM), null);
 });
 
 // ---- the agent: who has it, back, how many ----
@@ -318,8 +319,8 @@ async function agentWorld(t) {
   const me = () => memberRowByChat(w.db, chatIdFor(A));
   setMemberName(w.db, me().id, 'Sara');
   const home = () => me().home_id;
-  const idOf = (name, home_ = home()) => catalog(w.db, home_).find((c) => c.name === name).id;
-  const row = (name) => getItem(w.db, home(), idOf(name));
+  const idOf = (name, home_ = home()) => catalog(w.db, home_, SYSTEM).find((c) => c.name === name).id;
+  const row = (name) => getItem(w.db, home(), idOf(name), SYSTEM);
   /** Save `items` (names or objects) at `place` with one message. */
   const save = async (place, items) => {
     w.brain.next = decision({ actions: [{ type: 'add_items', place, use_photo: false, items: items.map((i) => (typeof i === 'string' ? { name: i } : i)) }] });
@@ -346,7 +347,7 @@ test('"Maria has the drill": the thing keeps its place and is with Maria since n
   assert.equal(drill.held_by, 'Maria');
   assert.equal(drill.held_since, T1);
   assert.equal(drill.place, 'basement shelf');
-  assert.equal(countItems(w.db, home()), 1);
+  assert.equal(countItems(w.db, home(), SYSTEM), 1);
 
   const calls = w.brain.calls.length;
   const undone = await w.send(A, 'undo');
@@ -451,9 +452,9 @@ test('"we sold the tent" stays a delete, also for a thing someone has, and undo 
   const id = idOf('Camping tent');
   await act([{ type: 'set_holder', item_id: id, holder: 'Tom', by_me: false }]);
   await act([{ type: 'delete_item', item_id: id }], 'we sold the tent');
-  assert.equal(countItems(w.db, home()), 0);
+  assert.equal(countItems(w.db, home(), SYSTEM), 0);
   await w.send(A, 'undo');
-  assert.equal(getItem(w.db, home(), id).held_by, 'Tom');
+  assert.equal(getItem(w.db, home(), id, SYSTEM).held_by, 'Tom');
 });
 
 test('"2 batteries left" and "none left": set_count changes only the count, zero keeps the thing and its place, undo returns the old number', async (t) => {
@@ -465,7 +466,7 @@ test('"2 batteries left" and "none left": set_count changes only the count, zero
   await act([{ type: 'set_count', item_id: id, count: 0 }], 'no batteries left');
   assert.equal(row('AA batteries').count, 0);
   assert.equal(row('AA batteries').place, 'kitchen drawer');
-  assert.equal(countItems(w.db, home()), 2);
+  assert.equal(countItems(w.db, home(), SYSTEM), 2);
 
   await w.send(A, 'undo');
   assert.equal(row('AA batteries').count, 2);
@@ -480,7 +481,7 @@ test('saving with a count ("4 packs of light bulbs") stores the count, and a que
   await save('shelf', [{ name: 'Light bulbs', count: 4 }, { name: 'Empty jar', count: 0 }]);
   assert.equal(row('Light bulbs').count, 4);
   assert.equal(row('Empty jar').count, 0);
-  assert.equal(catalog(w.db, home()).find((c) => c.name === 'Empty jar').count, 0);
+  assert.equal(catalog(w.db, home(), SYSTEM).find((c) => c.name === 'Empty jar').count, 0);
 
   await act([{ type: 'need_place', items: [{ name: 'Stockings', count: 4 }] }], '4 stockings');
   const pending = getPending(w.db, w.db.prepare('SELECT id FROM members').get().id, w.clock.t);
@@ -492,7 +493,7 @@ test('a set_holder or set_count for an id the member does not have is answered a
   const { w, row, save, act } = await agentWorld(t);
   await save('shelf', ['Lamp']);
   await w.send(D, 'START');
-  const other = catalog(w.db, memberRowByChat(w.db, chatIdFor(D)).home_id);
+  const other = catalog(w.db, memberRowByChat(w.db, chatIdFor(D)).home_id, SYSTEM);
   assert.equal(other.length, 0);
   const r = await act([{ type: 'set_holder', item_id: 'no-such-id', holder: 'Tom', by_me: false }, { type: 'set_count', item_id: 'no-such-id', count: 3 }]);
   assert.equal(replyText(r), COPY.notFound.en);
@@ -584,7 +585,7 @@ test('"not there" with other actions in the same decision: only the answer is gi
   const id = idOf('Cordless drill');
   const r = await act([{ type: 'delete_item', item_id: id }, { type: 'trace_item', item_id: id }, { type: 'move_item', item_id: id, new_place: 'trash' }], 'it is not there');
   assert.equal(snapshot(w), before);
-  assert.equal(countItems(w.db, home()), 2);
+  assert.equal(countItems(w.db, home(), SYSTEM), 2);
   assert.ok(replyText(r).includes('should be in garage'));
 });
 
@@ -593,7 +594,7 @@ test('a trace for an id that is not an item of this home gets the usual "not fou
   await w.send(D, 'START');
   w.brain.next = decision({ actions: [{ type: 'add_items', place: 'Secret cellar', use_photo: false, items: [{ name: 'Hidden stash' }] }] });
   await w.send(D, 'a stash in the secret cellar');
-  const foreign = catalog(w.db, memberRowByChat(w.db, chatIdFor(D)).home_id)[0].id;
+  const foreign = catalog(w.db, memberRowByChat(w.db, chatIdFor(D)).home_id, SYSTEM)[0].id;
 
   const r = await act([{ type: 'trace_item', item_id: foreign }], 'it is not there');
   assert.equal(replyText(r), COPY.notFound.en);
@@ -753,7 +754,7 @@ test('a database made before tracking: the three columns are added when it is op
   assert.equal('count' in line, false);
   const snap = homeSnapshot(db, { homeId: ctx.home, memberId: ctx.member, now: T2 }).items[0];
   assert.deepEqual([snap.held_by, snap.held_since, snap.count], [null, null, null]);
-  assert.equal(itemTrail(db, ctx.home, drill.id).last.action, 'add');
+  assert.equal(itemTrail(db, ctx.home, drill.id, SYSTEM).last.action, 'add');
 
   assert.equal(setHolder(db, { ...ctx, itemId: drill.id, holder: 'Maria', now: T1 }).held_by, 'Maria');
   assert.equal(setCount(db, { ...ctx, itemId: drill.id, count: 2, now: T1 }).count, 2);
@@ -762,7 +763,7 @@ test('a database made before tracking: the three columns are added when it is op
 
   const again = openDb(file);
   assert.equal(again.prepare('PRAGMA table_info(items)').all().length, columns.length);
-  assert.equal(getItem(again, ctx.home, drill.id).held_by, 'Maria');
+  assert.equal(getItem(again, ctx.home, drill.id, SYSTEM).held_by, 'Maria');
   again.close();
 });
 
@@ -782,7 +783,7 @@ async function holderStory({ dir, key }) {
   setMemberName(db, owner.id, 'Fatima Zahra');
   brain.next = decision({ actions: [{ type: 'add_items', place: 'bedroom drawer', use_photo: false, items: [{ name: 'Passport', count: 7 }, { name: 'Keys' }] }] });
   await send('passport and keys in the bedroom drawer');
-  const [passport, keys] = ['Passport', 'Keys'].map((n) => catalog(db, owner.home_id).find((c) => c.name === n).id);
+  const [passport, keys] = ['Passport', 'Keys'].map((n) => catalog(db, owner.home_id, SYSTEM).find((c) => c.name === n).id);
   clock.t = T1;
   brain.next = decision({ actions: [{ type: 'set_holder', item_id: passport, holder: NEEDLE, by_me: false }, { type: 'set_holder', item_id: keys, holder: null, by_me: true }] });
   await send(`${NEEDLE} has the passport and I have the keys`);
@@ -804,8 +805,8 @@ test('control: without a key the holder is plain text in the files, so the scan 
 test('with a key the holder, in the item and in the undo step and the summary, is not readable in the files; the date and the count are numbers', async (t) => {
   const dir = await tempDir(t);
   const s = await holderStory({ dir, key: KEY_A });
-  assert.equal(getItem(s.db, s.owner.home_id, s.passport).held_by, NEEDLE, 'the application reads it back');
-  assert.equal(getItem(s.db, s.owner.home_id, s.keys).held_by, 'Fatima Zahra');
+  assert.equal(getItem(s.db, s.owner.home_id, s.passport, SYSTEM).held_by, NEEDLE, 'the application reads it back');
+  assert.equal(getItem(s.db, s.owner.home_id, s.keys, SYSTEM).held_by, 'Fatima Zahra');
   assert.deepEqual(await findInFiles(dir, [NEEDLE, 'Fatima Zahra']), [], 'open, WAL not checkpointed yet');
   closeDb(s.db);
   assert.deepEqual(await findInFiles(dir, [NEEDLE, 'Fatima Zahra']), [], 'checkpointed and closed');
@@ -828,8 +829,8 @@ test('a plain database that already has holders is sealed at the next start with
   assert.ok((await findInFiles(dir, [NEEDLE])).length > 0, 'it starts plain');
 
   const db = openDb(path.join(dir, 'app.db'), { dataKey: KEY_A });
-  assert.equal(getItem(db, before.owner.home_id, before.passport).held_by, NEEDLE);
-  assert.equal(getItem(db, before.owner.home_id, before.passport).count, 7);
+  assert.equal(getItem(db, before.owner.home_id, before.passport, SYSTEM).held_by, NEEDLE);
+  assert.equal(getItem(db, before.owner.home_id, before.passport, SYSTEM).count, 7);
   closeDb(db);
   assert.deepEqual(await findInFiles(dir, [NEEDLE, 'Fatima Zahra']), [], 'sealed, and the old plain pages are gone');
   const raw_ = new DatabaseSync(path.join(dir, 'app.db'), { readOnly: true });
@@ -899,10 +900,10 @@ test('"forget everything", the admin numbers, a second member joining a home and
 
   const joined = joinHome(w.db, w.b.member, w.a.home.invite_code, { now: T2 });
   assert.equal(joined.ok, true);
-  assert.equal(getItem(w.db, w.a.home.id, drill.id).held_by, 'Maria', 'the home the member joined is as it was');
-  assert.equal(getItem(w.db, w.a.home.id, bat.id).count, 5);
+  assert.equal(getItem(w.db, w.a.home.id, drill.id, SYSTEM).held_by, 'Maria', 'the home the member joined is as it was');
+  assert.equal(getItem(w.db, w.a.home.id, bat.id, SYSTEM).count, 5);
 
   forgetAll(w.db, w.a.home.id);
-  assert.equal(countItems(w.db, w.a.home.id), 0);
+  assert.equal(countItems(w.db, w.a.home.id, SYSTEM), 0);
   assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM items WHERE home_id = ?').get(w.a.home.id).n, 0);
 });

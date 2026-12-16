@@ -45,6 +45,13 @@ Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Aw
 | (nothing, two weeks later) | Asks you in private if it is back, and once more two weeks after that. "Remind me in 3 days" picks another time, "no reminder" stops it |
 | "Sam gave it back" | The drill is at its place again |
 
+**Presents and secrets**
+
+| You send | It does |
+|---|---|
+| "a present for Mia is in the attic, don't tell her" | Keeps it secret from Mia: she cannot find it by asking, on the map or anywhere else, and neither can the family group, the PDF list or the public feed. The reply says who will not see it and until when (25 December by default for a Christmas present). "you can tell Mia now" opens it. Only the person who saved it can |
+| "is there a present for me?" | Always the same friendly answer, whether one is hidden or not |
+
 **The kitchen**
 
 | You send | It does |
@@ -170,7 +177,7 @@ src/linq.js         webhook verification, sending, attachments
 src/inbound.js      one inbound message from start to finish, text-free log lines
 src/agent.js        commands, language, calls the brain, runs actions, builds the reply
 src/brain.js        the model call, prompt and decision validation
-src/core/           homes, members, invite codes, items, places, history, undo, loans
+src/core/           homes, members, invite codes, items, places, history, undo, loans, secrets
 src/group.js        the family group chat: who may ask, who may save, when it stays silent
 src/reminders.js    "is it back?", two weeks after a thing was lent
 src/native.js       typing dots, hearts, replies, polls, the contact card

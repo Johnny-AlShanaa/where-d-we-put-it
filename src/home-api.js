@@ -270,13 +270,13 @@ function buildApi({ prefix, demo, db, now, send, dataDir, hiddenLangs, authentic
 
     /** Take back this person's last change: the same step as the word "undo" in chat. */
     undo(ctx, res) {
-      const done = undoLast(db, { home: ctx.homeId, member: ctx.memberId, now: now() });
+      const done = undoLast(db, { home: ctx.homeId, member: ctx.memberId, viewer: ctx.memberId, now: now() });
       return done.ok ? respond(res, 200, { ok: true }) : fail(res, 409, 'nothing_to_undo');
     },
 
     async photo(ctx, res, _req, _body, [id]) {
       if (demo || !UUID_RE.test(id)) return fail(res, 404, 'not_found');
-      const photo = photoOfItem(db, ctx.homeId, id);
+      const photo = photoOfItem(db, ctx.homeId, id, ctx.memberId, now());
       if (!photo || !dataDir) return fail(res, 404, 'not_found');
       // The stored path must lie inside this home's photo folder, whatever the database says.
       const root = path.resolve(dataDir, 'photos', ctx.homeId) + path.sep;

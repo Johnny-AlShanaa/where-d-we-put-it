@@ -21,6 +21,7 @@ import {
   getMemberBySender,
   getOwner,
   homeLang,
+  listMembers,
   markNameAsked,
   memberName,
   memberNames,
@@ -60,6 +61,7 @@ import {
   setCount,
   setHolder,
   setPending,
+  setSecret,
   undoGroup,
   undoLast,
 } from './core/items.js';
@@ -69,6 +71,22 @@ import { remindText } from './core/remind-copy.js';
 import { reminderCommand } from './reminders.js';
 import { pollOptions } from './core/poll-options.js';
 import { isOpenGroupCommand } from './core/groups.js';
+import {
+  asksAboutPresent,
+  christmasUntil,
+  dayAfter,
+  foldName,
+  isGiftPart,
+  isSecretNow,
+  mayChange,
+  NARROW_SECRET_WORDS,
+  PRESENT_WORDS,
+  resolveSecretFrom,
+  saysWhen,
+  SECRET_PROMISE,
+  SECRET_WORDS,
+  usableUntil,
+} from './core/secret.js';
 import { groupOpenAvailable, openGroup, peopleWithChat } from './group-open.js';
 
 const MAX_ACTIONS = 20;
@@ -493,6 +511,75 @@ export const COPY = {
     es: `Eso es para nuestro chat privado. Escríbeme allí.`,
     fr: `Ça se règle dans notre discussion privée. Écris-moi là-bas.`,
   },
+  // A thing kept secret from somebody at home (src/core/secret.js). These lines are written here and not by the model: they say
+  // what the app really does. Who can see it, and until when. The day is the first one on which it is no secret any more.
+  secretFromDate: {
+    en: (who, many, day) => `🤫 ${who} won't see it here before ${day}.`,
+    ar: (who, many, day) => `🤫 لن يراه ${who} هنا قبل ${day}.`,
+    de: (who, many, day) => `🤫 ${who} ${many ? 'sehen' : 'sieht'} das hier nicht vor dem ${day}.`,
+    es: (who, many, day) => `🤫 ${who} no ${many ? 'lo verán' : 'lo verá'} aquí antes del ${day}.`,
+    fr: (who, many, day) => `🤫 ${who} ne ${many ? 'le verront' : 'le verra'} pas ici avant le ${day}.`,
+  },
+  secretFromOpen: {
+    en: (who) => `🤫 ${who} won't see it here until you tell me.`,
+    ar: (who) => `🤫 لن يراه ${who} هنا حتى تخبرني.`,
+    de: (who, many) => `🤫 ${who} ${many ? 'sehen' : 'sieht'} das hier erst, wenn du es mir sagst.`,
+    es: (who, many) => `🤫 ${who} no ${many ? 'lo verán' : 'lo verá'} aquí hasta que me lo digas.`,
+    fr: (who, many) => `🤫 ${who} ne ${many ? 'le verront' : 'le verra'} pas ici tant que tu ne me le dis pas.`,
+  },
+  secretOnlyDate: {
+    en: (day) => `🤫 Only you can see it before ${day}.`,
+    ar: (day) => `🤫 أنت وحدك تستطيع رؤيته قبل ${day}.`,
+    de: (day) => `🤫 Nur du kannst es vor dem ${day} sehen.`,
+    es: (day) => `🤫 Solo tú puedes verlo antes del ${day}.`,
+    fr: (day) => `🤫 Toi seul peux le voir avant le ${day}.`,
+  },
+  secretOnlyOpen: {
+    en: `🤫 Only you can see it until you tell me.`,
+    ar: `🤫 أنت وحدك تستطيع رؤيته حتى تخبرني.`,
+    de: `🤫 Nur du kannst es sehen, bis du es mir sagst.`,
+    es: `🤫 Solo tú puedes verlo hasta que me lo digas.`,
+    fr: `🤫 Toi seul peux le voir tant que tu ne me le dis pas.`,
+  },
+  secretOpened: {
+    en: `Not a secret any more: everybody at home can see it.`,
+    ar: `لم يعد سراً: يستطيع الجميع في البيت رؤيته.`,
+    de: `Kein Geheimnis mehr: Alle zu Hause können es sehen.`,
+    es: `Ya no es un secreto: todos en casa pueden verlo.`,
+    fr: `Ce n'est plus un secret : tout le monde à la maison peut le voir.`,
+  },
+  // Only the person who keeps a secret may open or change it. The name is theirs when they have one.
+  secretNotYours: {
+    en: (name) => (name ? `Only ${name} can change this secret.` : `Only the person who saved it can change this secret.`),
+    ar: (name) => (name ? `فقط ${name} يستطيع تغيير هذا السر.` : `فقط من حفظه يستطيع تغيير هذا السر.`),
+    de: (name) => (name ? `Nur ${name} kann dieses Geheimnis ändern.` : `Nur die Person, die es gespeichert hat, kann dieses Geheimnis ändern.`),
+    es: (name) => (name ? `Solo ${name} puede cambiar este secreto.` : `Solo quien lo guardó puede cambiar este secreto.`),
+    fr: (name) => (name ? `Seul(e) ${name} peut modifier ce secret.` : `Seule la personne qui l'a enregistré peut modifier ce secret.`),
+  },
+  // A secret is never kept in the family's group: everybody in it reads along.
+  groupSecret: {
+    en: `Everybody reads along here, so I can't keep a secret in this chat. Tell me in our private chat.`,
+    ar: `الجميع يقرأ هنا، فلا أستطيع حفظ سر في هذه المحادثة. أخبرني في محادثتنا الخاصة.`,
+    de: `Hier lesen alle mit, deshalb kann ich in diesem Chat kein Geheimnis bewahren. Sag es mir in unserem privaten Chat.`,
+    es: `Aquí todos leen, así que no puedo guardar un secreto en este chat. Cuéntamelo en nuestro chat privado.`,
+    fr: `Tout le monde lit ici, je ne peux donc pas garder de secret dans ce groupe. Dis-le-moi dans notre discussion privée.`,
+  },
+  // The one answer to a question about presents that finds none this person may know about: the same whether there is one or not.
+  presentSilent: {
+    en: `🎁 I never talk about presents or secrets, whether there is one or not. No peeking!`,
+    ar: `🎁 لا أتحدث أبدًا عن الهدايا أو الأسرار، سواء وُجدت أم لا.`,
+    de: `🎁 Über Geschenke und Geheimnisse verrate ich nie etwas, egal ob es welche gibt oder nicht.`,
+    es: `🎁 Nunca hablo de regalos ni de secretos, los haya o no.`,
+    fr: `🎁 Je ne parle jamais des cadeaux ni des secrets, qu'il y en ait ou non.`,
+  },
+  // The question for the place of something the member wants kept secret, when the model's own question promised something.
+  wherePut: {
+    en: `Where did you put it?`,
+    ar: `أين وضعته؟`,
+    de: `Wo hast du es hingelegt?`,
+    es: `¿Dónde lo pusiste?`,
+    fr: `Où l'as-tu mis ?`,
+  },
   // The owner asks the bot to open the group chat (private chat only).
   groupOpenAsk: {
     en: (n) => `I'll open one group chat with the ${n} people of your home. Everyone in it will see each other's number. Reply YES to open it.`,
@@ -873,6 +960,89 @@ const call = (entry, lang, ...args) => {
   const v = entry[lang] ?? entry.en;
   return typeof v === 'function' ? v(...args) : v;
 };
+
+// ---- secrets: the lines the app says about them (src/core/secret.js) ----
+
+const DAY_LOCALES = { en: 'en-US', de: 'de-DE', es: 'es-ES', fr: 'fr-FR', ar: 'ar-u-nu-latn' };
+
+/** "December 26", "26. Dezember": a YYYY-MM-DD day in the words of a language. */
+function longDay(day, lang) {
+  return new Intl.DateTimeFormat(DAY_LOCALES[lang] ?? DAY_LOCALES.en, { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(`${day}T00:00:00Z`));
+}
+
+/**
+ * What the app says after a thing was kept secret or opened: who cannot see it, and until when, in the member's language.
+ * Names are joined the way the other lists of this file are. The place is never in these lines.
+ * @param {{kind: string, from?: string[] | null, names?: string[], until?: string | null}[]} entries
+ */
+function secretLines(db, homeId, entries, lang) {
+  const labels = memberNames(db, homeId);
+  const lines = entries.map((e) => {
+    if (e.kind === 'opened') return call(COPY.secretOpened, lang);
+    const day = e.until ? longDay(dayAfter(e.until), lang) : null;
+    const who = Array.isArray(e.from) ? e.from.map((id) => labels.get(id)).filter(Boolean) : [];
+    if (who.length === 0) return day ? call(COPY.secretOnlyDate, lang, day) : call(COPY.secretOnlyOpen, lang);
+    return day ? call(COPY.secretFromDate, lang, who.join(', '), who.length > 1, day) : call(COPY.secretFromOpen, lang, who.join(', '), who.length > 1);
+  });
+  return [...new Set(lines)].join('\n');
+}
+
+/** A question about presents whose answer does nothing and names no thing this person may see (`rows` is their own catalog). */
+function foundNoPresent({ text, decision, value, rows }) {
+  if (!asksAboutPresent(text)) return false;
+  if ((Array.isArray(decision?.actions) ? decision.actions : []).some((a) => a?.type && a.type !== 'none')) return false;
+  const said = foldName(value);
+  return !rows.some((r) => !isGiftPart(r.name) && mentions(said, r.name));
+}
+
+/**
+ * The decision with its secrets worked out, the part the code decides and not the model:
+ *  - the names the model gave become members (only when every name is exactly one member, else it is kept from everyone but the member);
+ *  - the last secret day: the model's, when the member said something about time and it is still to come, else 25 December for a present or Christmas between 15 November and 25 December;
+ *  - the fail safe: when the member's words say "don't tell" (or what they said just before did) and a thing is saved without a secret, it is saved as one,
+ *    kept from everyone but the member. Better too secret than a leak.
+ * `keep` on an add_items or set_secret is what the core stores: {from: member ids | null, names, until}.
+ */
+function withSecrets(decision, { words, strict, members, memberId, now }) {
+  const keepFrom = (names, until) => ({ ...resolveSecretFrom(names, members, memberId), until: (saysWhen(words) ? usableUntil(until, now) : null) ?? christmasUntil(words, now) });
+  const actions = (Array.isArray(decision?.actions) ? decision.actions : []).map((a) => {
+    if (a?.type === 'add_items' && (a.secret || strict)) return { ...a, keep: keepFrom(a.secret?.from ?? [], a.secret?.until ?? null) };
+    if (a?.type === 'set_secret' && a.from !== null) return { ...a, keep: keepFrom(a.from ?? [], a.until ?? null) };
+    return a;
+  });
+  return { ...decision, actions };
+}
+
+/** The sentences of a reply that do not talk about secrecy (the ones that do are the app's to say). */
+function withoutPromises(value) {
+  return value
+    .split(/(?<=[.!?\u061F])\s+/)
+    .filter((sentence) => !SECRET_PROMISE.test(sentence))
+    .join(' ')
+    .trim();
+}
+
+/** A word of a saved name or place that is in a text (letters and accents folded): the text names the thing. */
+function mentions(said, thing) {
+  const folded = foldName(thing);
+  if (!folded) return false;
+  return (folded.length >= 2 && said.includes(folded)) || folded.split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 4 && said.includes(w));
+}
+
+/**
+ * Does this answer show something kept secret from the group or the person it is written to? `rows` are the catalog lines
+ * that member was given: the ones kept secret carry a `secret` line. True when the reply names such a thing or its place, a photo of it is
+ * sent, or the decision is about it. Used only to keep the turn off the public mirror, never to change the answer.
+ */
+function showsSecret({ decision, value, rows }) {
+  const kept = rows.filter((r) => r?.secret);
+  if (kept.length === 0) return false;
+  const ids = new Set(kept.map((r) => r.id));
+  if ((Array.isArray(decision?.show_photos) ? decision.show_photos : []).some((id) => ids.has(id))) return true;
+  if ((Array.isArray(decision?.actions) ? decision.actions : []).some((a) => ids.has(a?.item_id))) return true;
+  const said = foldName(value);
+  return kept.some((r) => mentions(said, r.name) || mentions(said, r.place));
+}
 
 /** One fixed reply by name, in a language (English when it has no copy). Other modules send the same texts. */
 export function fixedReply(name, lang, ...args) {
@@ -1338,8 +1508,10 @@ async function onInvited(msg, deps, { home, member, text, mediaParts, now }) {
  */
 async function converse(msg, deps, ctx) {
   const taken = []; // the ids of the photo rows this message wrote
+  const turn = { secret: false }; // set by converseWith when this turn has to do with a secret: the answer then stays off the public mirror
   try {
-    return await converseWith(msg, deps, { ...ctx, taken });
+    const answer = await converseWith(msg, deps, { ...ctx, taken, turn });
+    return answer && (turn.secret || answer.secret === true) ? { ...answer, secret: true, mirror: false } : answer;
   } finally {
     await releasePhotos(deps, taken, ctx.now);
   }
@@ -1358,7 +1530,7 @@ export function converseInGroup(msg, deps, { member, text, scope }) {
   return serialize(String(msg.sender), () => converse(msg, deps, { member, text, mediaParts, now: clock(deps), group: { scope } }));
 }
 
-async function converseWith(msg, deps, { member, text, mediaParts, now, firstContact = false, taken, group = null }) {
+async function converseWith(msg, deps, { member, text, mediaParts, now, firstContact = false, taken, group = null, turn = { secret: false } }) {
   const { db } = deps;
   // The key of this member's open questions (a photo waiting for its place, what the bot asked last): in a group chat they
   // are the group's own, so they never mix with the ones of the private chat. Ids of members are 36 characters long,
@@ -1392,6 +1564,16 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // stays open until the thing is back ("yes" hours later), so it comes from the database when there is no newer question.
   const question = takeQuestion(pkey, now) ?? (remindable ? openReminderQuestion(db, member.id, now) : null);
   const questionOpen = pending !== null || question !== null || (!group && hasOpenJoinRequest(db, member, now)); // the app waits for this member's answer
+
+  // Who is asking, for every read of the things: the member in the private chat, nobody in particular in the group (where no
+  // secret is ever shown, not even to the member who keeps it).
+  const viewer = group ? null : member.id;
+  // What the member said before this message that still counts: the words of an open "where does it go?" and of the last question.
+  const earlier = [pending?.kind === 'need_place' ? pending.payload?.said : null, question?.said].filter((s) => typeof s === 'string' && s);
+  const words = [text, ...earlier].join(' ');
+  // "Don't tell Mia", said now or just before: the thing is a secret even when the model forgot to write it, and the turn stays off the public mirror.
+  const strict = NARROW_SECRET_WORDS.test(words);
+  if (strict) turn.secret = true;
 
   // The owner said YES to "open the group chat?" (the same question state as "forget everything", marked by its payload).
   // NO or anything else cancels it and the message is answered normally.
@@ -1450,7 +1632,8 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // "undo" alone is run here, before the model, so it can never come back as a move (see undoCommandLang).
   const undoLang = mediaParts.length === 0 ? undoCommandLang(text) : null;
   if (undoLang) {
-    const undone = undoLast(db, { home: home.id, member: member.id, now });
+    const undone = undoLast(db, { home: home.id, member: member.id, viewer, now });
+    if (undone.secret) turn.secret = true;
     return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200), undone.names) : call(COPY.nothingToUndo, undoLang));
   }
 
@@ -1516,8 +1699,9 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const mine = memberNames(db, home.id).get(member.id);
   const input = {
     text,
-    catalog: catalog(db, home.id).map((r) => (r.added_by_name === mine ? { ...r, mine: true } : r)),
-    places: places(db, home.id),
+    catalog: catalog(db, home.id, viewer, undefined, now).map((r) => (r.added_by_name === mine ? { ...r, mine: true } : r)),
+    places: places(db, home.id, viewer, now),
+    people: listMembers(db, home.id).map((m) => m.display_name).filter(Boolean), // the names a secret may be kept from
     defaultLang: resolveLang('', member),
     memberName: mine,
     memberNamed: Boolean(member.display_name),
@@ -1534,7 +1718,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   }
   if (nameOpen && !input.pending) input.pending = { kind: 'ask_name', payload: {} };
   if (question && !input.pending) input.pending = { kind: 'question', payload: question };
-  const last = lastAction(db, member.id, home.id);
+  const last = lastAction(db, member.id, home.id, viewer, now);
   if (last) input.lastAction = last;
   // What is left of the 15 s once the waiting and the photos took theirs (the brain never takes more than its own 10 s).
   if (Number.isFinite(msg.waitedMs) || used.length > 0) input.budgetMs = Math.max(deadline - Date.now(), 0);
@@ -1560,6 +1744,17 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     return reply(call(COPY.groupPrivate, lang));
   }
 
+  // 4a2. A secret is never kept in a group chat: everybody reads along. Nothing of the decision is run and nothing is stored (no
+  // question either: the words would wait for an answer in a chat where everybody sees them).
+  const secretAsked = (a) => a?.type === 'set_secret' || (a?.type === 'add_items' && (a.secret || strict)) || (a?.type === 'need_place' && strict);
+  if (group && Array.isArray(decision?.actions) && decision.actions.some(secretAsked)) {
+    rememberBrainLang(db, member, decision);
+    turn.secret = true;
+    return reply(call(COPY.groupSecret, lang));
+  }
+  // The code works out who the secret is kept from and until when (the model only named people), and applies the fail safe.
+  if (!group) decision = withSecrets(decision, { words, strict, members: listMembers(db, home.id), memberId: member.id, now });
+
   // 4b. The brain recognised a request for the dashboard in free wording (any language, any phrasing):
   // the answer is the same as for the command word, and the brain's own reply text is never sent.
   // The action stands alone: nothing else the decision lists is run.
@@ -1583,7 +1778,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   if (Array.isArray(decision?.actions) && decision.actions.some((a) => a?.type === 'trace_item')) {
     rememberBrainLang(db, member, decision);
     const brainLang = baseLang(decision.lang);
-    return traceReply(db, { home, member, ids: decision.actions.filter((a) => a?.type === 'trace_item').map((a) => a.item_id), text, lang, now, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
+    return traceReply(db, { home, member, viewer, ids: decision.actions.filter((a) => a?.type === 'trace_item').map((a) => a.item_id), text, lang, now, brainLang: SUPPORTED_LANGS.includes(brainLang) ? brainLang : undefined });
   }
 
   // 4e. How to add somebody: the real answer depends on who asks (the owner has the code and the dashboard), so the
@@ -1599,11 +1794,16 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // 5. Run the actions in order, all or nothing.
   let outcome;
   try {
-    outcome = transaction(db, () => runActions(db, { decision, home, member, photos: active, now, pendingKey: pkey }));
+    // `said`: what the member said that may be a secret, kept with an open question so that the answer ("in the attic") knows it
+    const joined = [pending?.kind === 'need_place' ? pending.payload?.said : null, text].filter(Boolean).join(' / ').slice(-400);
+    const said = SECRET_WORDS.test(joined) ? joined : '';
+    outcome = transaction(db, () => runActions(db, { decision, home, member, photos: active, now, pendingKey: pkey, viewer, said }));
   } catch (err) {
     console.error('[agent] actions failed:', err.message);
     return reply(call(COPY.tryAgain, lang));
   }
+
+  if (outcome.secretUndone) turn.secret = true;
 
   // A photo that now belongs to saved items is uploaded ahead of time (not awaited, errors only warn).
   if (deps.uploadsEnabled) for (const id of outcome.storedPhotos) warmOutboundPhoto(deps, id);
@@ -1627,7 +1827,15 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     return reply(call(outcome.applied > 0 ? COPY.deleteNotAllowedRest : COPY.deleteNotAllowed, lang, ownerNameOf(db, home.id)));
   }
   if (outcome.askForget) {
-    return reply(call(COPY.forgetAsk, lang, countItems(db, home.id)));
+    return reply(call(COPY.forgetAsk, lang, countItems(db, home.id, viewer, now)));
+  }
+  // A secret that somebody else keeps is not theirs to open: the model's words ("done") are not sent, the code says what is true.
+  if (outcome.secretDenied && outcome.applied === 0) {
+    turn.secret = true;
+    // "You can tell Mia now", said by Mia: who keeps a secret is only told to somebody who names the thing. Anything else gets the
+    // answer every question about presents gets, or "only Tom can open this" would tell that there is one.
+    if (!mentions(foldName(words), outcome.secretDenied.item)) return reply(call(COPY.presentSilent, lang));
+    return reply(call(COPY.secretNotYours, lang, outcome.secretDenied.name));
   }
   if (outcome.applied === 0 && outcome.failure) {
     return reply(call(COPY[outcome.failure], lang));
@@ -1635,6 +1843,25 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
 
   let value = typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '';
   if (!value) value = call(COPY.done, lang);
+  // A thing was kept secret or opened: the app says what is true, below. A reply of the model that talks about it ("your secret is
+  // safe with me", "nobody will see it") is a promise the app does not make, so it is not sent.
+  const secretLang = SUPPORTED_LANGS.includes(baseLang(decision?.lang)) ? baseLang(decision.lang) : lang;
+  if (outcome.secrets.length > 0 || outcome.secretDenied) {
+    turn.secret = true;
+    if (SECRET_PROMISE.test(value)) value = call(COPY.done, secretLang);
+  }
+  // An answer about a thing somebody keeps secret ("where is Mia's present?") may say where it is, not who sees it or until when: the model
+  // gets that wrong (it said Christmas Eve for the 26th). Those sentences are left out; what is left is the answer.
+  if (outcome.secrets.length === 0 && !outcome.secretDenied && SECRET_PROMISE.test(value) && showsSecret({ decision, value, rows: input.catalog })) {
+    value = withoutPromises(value) || call(COPY.done, secretLang);
+  }
+  // A question about presents that was answered with nothing this person may see: the model says "I have none saved" now and then, which
+  // is no true answer and not the same one every time. So the app says its own.
+  if (outcome.applied === 0 && foundNoPresent({ text, decision, value, rows: input.catalog })) value = call(COPY.presentSilent, secretLang);
+  // The question "where is it?" for something that is to be kept secret: nothing is kept yet, so it promises nothing either.
+  if (strict && outcome.secrets.length === 0 && SECRET_PROMISE.test(value) && (decision?.actions ?? []).some((a) => a?.type === 'need_place')) {
+    value = call(COPY.wherePut, secretLang);
+  }
   // Lent out (or back) with no place at home known: the one question is where it belongs, unless the reply asks already.
   if (outcome.unplaced.length > 0 && !asksSomething(value)) {
     const said = baseLang(decision?.lang);
@@ -1644,6 +1871,8 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     const said = baseLang(decision?.lang);
     value += `\n\n${remindText('set', SUPPORTED_LANGS.includes(said) ? said : lang, lentNow, FIRST_AFTER_MS)}`;
   }
+  if (outcome.secrets.length > 0) value += `\n\n${secretLines(db, home.id, outcome.secrets, secretLang)}`;
+  if (outcome.secretDenied) value += `\n\n${call(COPY.secretNotYours, secretLang, outcome.secretDenied.name)}`;
   // A photo that could be kept but not read is only left out of the notes when it ended up on something.
   const linked = (p) => p.kept && (outcome.storedPhotos.has(stored.get(p.n)) || getPending(db, pkey, now) !== null);
   const notices = readable.length > 0 || kept.length === 0 ? problems : problems.filter((p) => !linked(p));
@@ -1651,7 +1880,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   if (extraPhotos > 0) value += `\n\n${call(COPY.extraPhotos, lang, MAX_PHOTOS_PER_MESSAGE)}`;
 
   const parts = [{ type: 'text', value }];
-  for (const photo of photosForItems(db, home.id, decision?.show_photos, MAX_PHOTOS_BACK)) {
+  for (const photo of photosForItems(db, home.id, decision?.show_photos, viewer, MAX_PHOTOS_BACK, now)) {
     try {
       const part = await deps.media.toOutboundPart(photo.photoId, { db });
       if (part && part.type === 'media') parts.push(part);
@@ -1659,6 +1888,9 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
       console.warn('[agent] could not prepare a photo to send:', err.code || err.message);
     }
   }
+  // A turn that shows a secret thing (its name or place in the reply, its photo, a change to it) or that a person who keeps one
+  // wrote about presents is never public: it is told to the mirror (src/inbound.js).
+  if (showsSecret({ decision, value, rows: input.catalog }) || (input.catalog.some((r) => r.secret) && (SECRET_WORDS.test(text) || PRESENT_WORDS.test(text)))) turn.secret = true;
   const answer = { parts, summary: value };
   // Nothing was done and the reply asks something: the next message may be the answer to it.
   if (text && outcome.applied === 0 && asksSomething(decision?.reply)) {
@@ -1870,7 +2102,8 @@ export async function askInGroup(msg, deps, { home, text, asker }) {
   const now = clock(deps);
   const lang = detectLang(text) ?? homeLang(db, home.id);
   const question = takeQuestion(asker, now);
-  const input = { text, catalog: catalog(db, home.id), places: places(db, home.id), defaultLang: lang };
+  // Nobody in the group is told apart from the others, so no secret is shown here (viewer null).
+  const input = { text, catalog: catalog(db, home.id, null, undefined, now), places: places(db, home.id, null, now), defaultLang: lang };
   if (question) input.pending = { kind: 'question', payload: question };
   if (Number.isFinite(msg.waitedMs)) input.budgetMs = Math.max(replyDeadline(deps, msg) - Date.now(), 0);
 
@@ -1883,12 +2116,15 @@ export async function askInGroup(msg, deps, { home, text, asker }) {
   }
   const actions = Array.isArray(decision?.actions) ? decision.actions : [];
   const traces = actions.filter((a) => a?.type === 'trace_item');
-  if (traces.length > 0) return traceReply(db, { home, member: { id: null }, ids: traces.map((a) => a.item_id), text, lang, now });
+  if (traces.length > 0) return traceReply(db, { home, member: { id: null }, viewer: null, ids: traces.map((a) => a.item_id), text, lang, now });
   if (actions.some((a) => a?.type && a.type !== 'none')) return reply(call(COPY.groupMembersOnly, lang));
 
-  const value = (typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '') || call(COPY.done, lang);
+  const said = (typeof decision?.reply === 'string' ? decision.reply.trim().slice(0, MAX_REPLY_CHARS) : '') || call(COPY.done, lang);
+  // "Is there a present for Mia?" in the family group: the same one answer as in a private chat.
+  if (foundNoPresent({ text, decision, value: said, rows: input.catalog })) return reply(call(COPY.presentSilent, lang));
+  const value = said;
   const parts = [{ type: 'text', value }];
-  for (const photo of photosForItems(db, home.id, decision?.show_photos, MAX_PHOTOS_BACK)) {
+  for (const photo of photosForItems(db, home.id, decision?.show_photos, null, MAX_PHOTOS_BACK, now)) {
     try {
       const part = await deps.media.toOutboundPart(photo.photoId, { db });
       if (part && part.type === 'media') parts.push(part);
@@ -1935,12 +2171,14 @@ async function openGroupReply(deps, { member, home, lang, now }) {
  * one or is gone. Every fact is read from the item and its history rows. An id that is
  * not an item of this home is left out; when none is left the reply is the usual "couldn't find that item".
  */
-function traceReply(db, { home, member, ids, text, lang, now, brainLang }) {
+function traceReply(db, { home, member, viewer, ids, text, lang, now, brainLang }) {
   const useLang = brainLang ?? detectLang(text) ?? lang;
+  let secret = false; // one of the things is kept secret from others: the answer stays off the public mirror
   const blocks = [...new Set(ids)].slice(0, 3).flatMap((id) => {
-    const trail = itemTrail(db, home.id, id);
+    const trail = itemTrail(db, home.id, id, viewer, now);
     if (!trail) return [];
     const { item, last } = trail;
+    if (isSecretNow(item, now)) secret = true;
     const lines = [item.place ? call(COPY.trailPlace, useLang, item.name, item.place) : item.held_by ? '' : call(COPY.trailNoPlace, useLang, item.name)].filter(Boolean);
     if (item.held_by) lines.push(call(COPY.trailHeld, useLang, item.held_by, shortDate(item.held_since ?? item.updated_at, useLang, now)));
     if (last) {
@@ -1954,7 +2192,7 @@ function traceReply(db, { home, member, ids, text, lang, now, brainLang }) {
     return [lines.join(' ')];
   });
   if (blocks.length === 0) return reply(call(COPY.notFound, useLang));
-  return reply([call(COPY.trailKnown, useLang), ...blocks, call(COPY.trailEnd, useLang)].join('\n\n'));
+  return { ...reply([call(COPY.trailKnown, useLang), ...blocks, call(COPY.trailEnd, useLang)].join('\n\n')), ...(secret ? { secret: true } : {}) };
 }
 
 /** The name of the home's owner when they gave one, else ''. */
@@ -2011,14 +2249,21 @@ function withWelcomeLine(answer, code, lang, line) {
  * Execute Decision.actions in order. Only items of this home are ever touched; unknown ids are ignored.
  * @returns {{applied: number, failure: string | null, askForget: boolean, storedPhotos: Set<string>}}
  */
-function runActions(db, { decision, home, member, photos, now, pendingKey = member.id }) {
+/** Whose secret it is, for the reply: the name of the thing and of the member who keeps it ('' when they have none or left). */
+function keptBy(db, homeId, { item, by }) {
+  const keeper = getMember(db, by);
+  return { item, name: keeper?.home_id === homeId ? keeper.display_name || '' : '' };
+}
+
+function runActions(db, { decision, home, member, photos, now, pendingKey = member.id, viewer, said = '' }) {
+  if (viewer === undefined) throw new TypeError('runActions needs a viewer: the member id, or null in the group chat');
   const actions = Array.isArray(decision?.actions) ? decision.actions : [];
   // Never cut a list: the reply was written for all of it and would claim more than was done. The caller's
   // transaction is rolled back and the member gets the "try again" reply.
   if (actions.length > MAX_ACTIONS) throw new Error(`a decision holds at most ${MAX_ACTIONS} actions, got ${actions.length}`);
   const undo = undoGroup();
-  const ctx = { db, home: home.id, member: member.id, undo, now };
-  const out = { applied: 0, failure: null, askForget: false, eraseDenied: false, deleteDenied: false, saved: false, storedPhotos: new Set(), lent: [], unplaced: [] };
+  const ctx = { db, home: home.id, member: member.id, viewer, undo, now };
+  const out = { applied: 0, failure: null, askForget: false, eraseDenied: false, deleteDenied: false, saved: false, storedPhotos: new Set(), lent: [], unplaced: [], secrets: [], secretDenied: null };
   const noPlace = new Set(); // things lent out before their place was known (or back with none): the reply asks where they belong
   let added = false;
   let askedPlace = false;
@@ -2035,11 +2280,13 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
           items: action.items,
           photoId: photoFor(action, photos),
           holder,
+          secret: action.keep ?? null,
         });
         if (result.items.length > 0) {
           out.applied++;
           added = true;
           out.saved = true;
+          if (action.keep) out.secrets.push({ kind: 'kept', from: action.keep.from, until: action.keep.until });
           for (const item of result.items) {
             if (item.photo_id) out.storedPhotos.add(item.photo_id);
             if (holder) noPlace.add(item.id);
@@ -2062,6 +2309,19 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
       case 'move_item':
         step(out, moveItem(db, { ...ctx, itemId: action.item_id, newPlace: action.new_place }));
         break;
+      case 'set_secret': {
+        // keep: who it is kept from and until when (null: open it). Only the member who keeps an active secret may change it.
+        const result = setSecret(db, { ...ctx, itemId: action.item_id, secret: action.keep ?? null, newPlace: action.new_place ?? null });
+        if (result.ok) {
+          out.applied++;
+          out.secrets.push(result.opened ? { kind: 'opened' } : { kind: 'kept', from: action.keep.from, until: action.keep.until });
+        } else if (result.reason === 'not_yours') {
+          out.secretDenied ??= keptBy(db, home.id, result);
+        } else {
+          out.failure ??= 'notFound';
+        }
+        break;
+      }
       case 'move_place': {
         const result = movePlace(db, { ...ctx, place: action.place, newPlace: action.new_place });
         if (result.moved > 0) out.applied++;
@@ -2091,12 +2351,18 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
           out.deleteDenied = true;
           break;
         }
-        step(out, deleteItem(db, { ...ctx, itemId: action.item_id }));
+        {
+          // "Delete the gift", said by somebody who may see it: a secret thing is only removed by the member who keeps it.
+          const kept = getItem(db, home.id, action.item_id, viewer, now);
+          if (kept && !mayChange(db, kept, member.id, now)) out.secretDenied ??= keptBy(db, home.id, { item: kept.name, by: kept.secret.by });
+          else step(out, deleteItem(db, { ...ctx, itemId: action.item_id }));
+        }
         break;
       case 'undo': {
-        const result = undoLast(db, { home: home.id, member: member.id, now });
+        const result = undoLast(db, { home: home.id, member: member.id, viewer, now });
         if (result.ok) out.applied++;
         else out.failure ??= 'nothingToUndo';
+        if (result.secret) out.secretUndone = true;
         break;
       }
       case 'forget_all_request':
@@ -2120,14 +2386,14 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
     }
   }
 
-  if (askedPlace) setPending(db, pendingKey, 'need_place', pendingPayload(waiting, photos), now);
+  if (askedPlace) setPending(db, pendingKey, 'need_place', pendingPayload(waiting, photos, said ? { said } : {}), now);
   if (added && !askedPlace) {
     const pending = getPending(db, pendingKey, now);
     if (pending?.kind === 'need_place') clearPending(db, pendingKey);
   }
   commitUndo(db, { home: home.id, member: member.id, group: undo, now });
   // what still has no place at home after all of it (a later move_item of the same decision gives one)
-  out.unplaced = [...noPlace].map((id) => getItem(db, home.id, id)).filter((item) => item && !item.place).map((item) => item.name);
+  out.unplaced = [...noPlace].map((id) => getItem(db, home.id, id, viewer, now)).filter((item) => item && !item.place).map((item) => item.name);
   return out;
 }
 

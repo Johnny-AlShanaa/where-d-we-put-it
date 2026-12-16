@@ -9,6 +9,7 @@ import { catalog, getItem, places, countItems, historyFor, movePlace } from '../
 import { undoCommandLang } from '../src/agent.js';
 import { makeWorld, decision, chatIdFor, memberRowByChat, itemRowsNamed } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 
 const memberOf = (w) => memberRowByChat(w.db, chatIdFor(A));
@@ -19,8 +20,8 @@ const addAction = (place, names, extra = {}) => ({
   items: names.map((name) => ({ name })),
   ...extra,
 });
-const idOf = (w, name) => catalog(w.db, memberOf(w).home_id).find((c) => c.name === name).id;
-const placeOf = (w, name) => getItem(w.db, memberOf(w).home_id, idOf(w, name)).place;
+const idOf = (w, name) => catalog(w.db, memberOf(w).home_id, SYSTEM).find((c) => c.name === name).id;
+const placeOf = (w, name) => getItem(w.db, memberOf(w).home_id, idOf(w, name), SYSTEM).place;
 
 /** A home with `names` saved at `place`, one message each so nothing depends on the order of the ids. */
 async function saveAt(w, place, names) {
@@ -49,14 +50,14 @@ test('contents with the box and its place: new things go into "garage, Christmas
   assert.equal(placeOf(w, 'tree stand'), 'garage, Christmas box');
   assert.equal(placeOf(w, 'stockings'), 'garage, Christmas box');
   assert.equal(placeOf(w, 'Christmas lights'), 'garage, Christmas box');
-  assert.equal(countItems(w.db, home), 3, 'the lights moved, they were not saved a second time');
-  assert.ok(places(w.db, home).includes('garage, Christmas box'), 'the box place is now a known place for the next message');
+  assert.equal(countItems(w.db, home, SYSTEM), 3, 'the lights moved, they were not saved a second time');
+  assert.ok(places(w.db, home, SYSTEM).includes('garage, Christmas box'), 'the box place is now a known place for the next message');
 
   const calls = w.brain.calls.length;
   const undone = await w.send(A, 'undo');
   assert.equal(w.brain.calls.length, calls, 'the bare word is run in code, the brain is not asked');
   assert.match(undone.parts[0].value, /^Undone: Saved tree stand, stockings in garage, Christmas box; Moved Christmas lights from garage, top shelf to garage, Christmas box\.$/);
-  assert.equal(countItems(w.db, home), 1, 'the added things are gone again');
+  assert.equal(countItems(w.db, home, SYSTEM), 1, 'the added things are gone again');
   assert.equal(placeOf(w, 'Christmas lights'), 'garage, top shelf', 'the moved thing is back where it was');
   await w.cleanup();
 });
@@ -78,7 +79,7 @@ test('a later message sees the box: its things are in the catalog with the box a
   w.brain.next = decision({ actions: [addAction('garage, Christmas box', ['star'])] });
   await w.send(A, 'I put the star in the Christmas box too');
   assert.equal(placeOf(w, 'star'), 'garage, Christmas box');
-  assert.equal(places(w.db, memberOf(w).home_id).filter((p) => /christmas box/i.test(p)).length, 1);
+  assert.equal(places(w.db, memberOf(w).home_id, SYSTEM).filter((p) => /christmas box/i.test(p)).length, 1);
   await w.cleanup();
 });
 
@@ -105,7 +106,7 @@ test('a whole box moves with ONE move_place: every thing in it and the box item,
   assert.equal(placeOf(w, 'Winter tires'), 'garage, left side', 'nothing else is touched');
   assert.equal(placeOf(w, 'Advent wreath'), 'attic');
   for (const n of [...things, 'Christmas box']) {
-    const moves = historyFor(w.db, idOf(w, n)).filter((h) => h.action === 'move');
+    const moves = historyFor(w.db, idOf(w, n), SYSTEM).filter((h) => h.action === 'move');
     assert.equal(moves.length, 1, `${n} is moved once`);
   }
   assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM undo_log').get().n, 1, 'one undo step');
@@ -117,7 +118,7 @@ test('a whole box moves with ONE move_place: every thing in it and the box item,
   assert.equal(undone.parts[0].value, 'Undone: Moved Christmas box (6 things) from garage to attic.');
   assert.equal(placeOf(w, 'Christmas box'), 'garage');
   for (const n of things) assert.equal(placeOf(w, n), 'garage, Christmas box', `${n} is back in the box in the garage`);
-  assert.equal(countItems(w.db, home), 9);
+  assert.equal(countItems(w.db, home, SYSTEM), 9);
 
   // the undo step is used up: a second one has nothing to revert
   const again = await w.send(A, 'undo');
@@ -133,8 +134,8 @@ test('move_place has no limit of its own: 450 things in one place (more than the
   for (let i = 0; i < names.length; i += 40) await saveAt(w, 'garage, box 7', names.slice(i, i + 40));
   await saveAt(w, 'garage', ['box 7']);
   await saveAt(w, 'garage, box 17', ['hat']);
-  assert.equal(countItems(w.db, home), 452);
-  assert.ok(catalog(w.db, home, 400).length === 400, 'the model sees at most 400 lines, the app does not');
+  assert.equal(countItems(w.db, home, SYSTEM), 452);
+  assert.ok(catalog(w.db, home, SYSTEM, 400).length === 400, 'the model sees at most 400 lines, the app does not');
 
   w.brain.next = decision({ reply: 'Done.', actions: [{ type: 'move_place', place: 'garage, box 7', new_place: 'attic, box 7' }] });
   await w.send(A, 'box 7 is in the attic now');
@@ -162,7 +163,7 @@ test('move_place works for any place, merges into a place that has items, and mo
   assert.equal(placeOf(w, 'paint'), 'attic');
   assert.equal(placeOf(w, 'brushes'), 'attic');
   assert.equal(placeOf(w, 'trunk'), 'attic', 'what was already there stays');
-  assert.equal(places(w.db, home).filter((p) => p.toLowerCase().includes('top shelf')).length, 0);
+  assert.equal(places(w.db, home, SYSTEM).filter((p) => p.toLowerCase().includes('top shelf')).length, 0);
   const undone = await w.send(A, 'undo');
   assert.equal(undone.parts[0].value, 'Undone: Moved 2 things from garage, top shelf to attic.');
   assert.equal(placeOf(w, 'paint'), 'garage, top shelf');
@@ -194,7 +195,7 @@ test('move_place: place spelling is compared loosely, other homes are never touc
   await w.send(A, 'the Christmas box is in the attic now');
   assert.equal(placeOf(w, 'lights'), 'attic, Christmas box');
   const theirHome = memberRowByChat(w.db, chatIdFor(B)).home_id;
-  assert.equal(catalog(w.db, theirHome)[0].place, 'garage, Christmas box', 'another home keeps its things');
+  assert.equal(catalog(w.db, theirHome, SYSTEM)[0].place, 'garage, Christmas box', 'another home keeps its things');
 
   w.brain.next = decision({ reply: 'Moved everything.', actions: [{ type: 'move_place', place: 'cellar', new_place: 'attic' }] });
   const none = await w.send(A, 'the cellar is in the attic now');
@@ -280,7 +281,7 @@ test('photo of an open box with no words: the items wait, and the answer "Christ
     actions: [{ type: 'need_place', items: [{ name: 'lights' }, { name: 'tree stand' }] }],
   });
   await w.send(A, '', w.photo());
-  assert.equal(countItems(w.db, memberOf(w).home_id), 0, 'nothing is saved before the place is known');
+  assert.equal(countItems(w.db, memberOf(w).home_id, SYSTEM), 0, 'nothing is saved before the place is known');
   const photoId = w.db.prepare('SELECT id FROM photos').get().id;
 
   w.brain.next = decision({
@@ -314,7 +315,7 @@ test('a new photo of a box that already has things: the brain sees what is in it
   const seen = w.brain.calls.at(-1).catalog.filter((c) => c.place === 'garage, Christmas box').map((c) => c.name).sort();
   assert.deepEqual(seen, ['lights', 'tree stand'], 'the brain can compare the photo with what is already in the box');
   assert.ok(w.brain.calls.at(-1).places.includes('garage, Christmas box'));
-  assert.equal(countItems(w.db, home), 3);
+  assert.equal(countItems(w.db, home, SYSTEM), 3);
   assert.equal(placeOf(w, 'star'), 'garage, Christmas box');
   assert.equal(itemRowsNamed(w.db, 'lights')[0].photo_id, null, 'the old things do not take the new photo');
 
@@ -322,9 +323,9 @@ test('a new photo of a box that already has things: the brain sees what is in it
   const photoRows = w.db.prepare('SELECT COUNT(*) AS n FROM photos').get().n;
   w.brain.next = decision({ reply: 'Everything I can see is in the box already.', actions: [{ type: 'none' }] });
   await w.send(A, 'Christmas box', w.photo());
-  assert.equal(countItems(w.db, home), 3);
+  assert.equal(countItems(w.db, home, SYSTEM), 3);
   for (const n of ['lights', 'tree stand', 'star']) {
-    assert.ok(!historyFor(w.db, idOf(w, n)).some((h) => h.action === 'delete' || h.action === 'move'), `${n} is untouched`);
+    assert.ok(!historyFor(w.db, idOf(w, n), SYSTEM).some((h) => h.action === 'delete' || h.action === 'move'), `${n} is untouched`);
   }
   assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM photos').get().n, photoRows, 'a photo that shows nothing new is attached to nothing, so it is not kept');
   await w.cleanup();
@@ -339,7 +340,7 @@ test('photo of a closed box with its name and place: the box itself is saved wit
     actions: [addAction('garage', ['Christmas box'], { use_photo: true })],
   });
   const r = await w.send(A, 'Christmas box, garage', w.photo());
-  assert.equal(countItems(w.db, home), 1);
+  assert.equal(countItems(w.db, home, SYSTEM), 1);
   const photoId = w.db.prepare('SELECT id FROM photos').get().id;
   assert.equal(placeOf(w, 'Christmas box'), 'garage');
   assert.equal(itemRowsNamed(w.db, 'Christmas box')[0].photo_id, photoId);
@@ -363,14 +364,14 @@ test('photo of an open box with a printed label and no words: saved at "Box 7" a
     actions: [addAction('Box 7', ['red ball', 'yellow ball', 'green ball'], { use_photo: true })],
   });
   await w.send(A, '', w.photo());
-  assert.equal(countItems(w.db, home), 3, 'the label is the box name, so nothing waits for a place');
+  assert.equal(countItems(w.db, home, SYSTEM), 3, 'the label is the box name, so nothing waits for a place');
   assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM pending').get().n, 0, 'no need_place question is open');
   const photoId = w.db.prepare('SELECT id FROM photos').get().id;
   for (const n of ['red ball', 'yellow ball', 'green ball']) {
     assert.equal(placeOf(w, n), 'Box 7');
     assert.equal(itemRowsNamed(w.db, n)[0].photo_id, photoId);
   }
-  assert.deepEqual(places(w.db, home), ['Box 7']);
+  assert.deepEqual(places(w.db, home, SYSTEM), ['Box 7']);
 
   // the next message gives only a location: the brain sees "Box 7" as a known place and what was saved last
   w.brain.next = decision({
@@ -383,7 +384,7 @@ test('photo of an open box with a printed label and no words: saved at "Box 7" a
   assert.match(seen.lastAction.summary, /^Saved red ball, yellow ball, green ball in Box 7$/);
   assert.match(r.parts[0].value, /garage/);
   for (const n of ['red ball', 'yellow ball', 'green ball']) assert.equal(placeOf(w, n), 'garage, Box 7');
-  assert.deepEqual(places(w.db, home), ['garage, Box 7']);
+  assert.deepEqual(places(w.db, home, SYSTEM), ['garage, Box 7']);
 
   const undone = await w.send(A, 'undo');
   assert.match(undone.parts[0].value, /^Undone: Moved 3 things from Box 7 to garage, Box 7\.$/);

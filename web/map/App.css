@@ -42,6 +42,14 @@ header { display: flex; align-items: flex-end; justify-content: space-between; g
 .tag.is-flying { position: fixed; z-index: 30; pointer-events: none; filter: drop-shadow(0 12px 8px #14232B40); }
 .more { position: relative; align-self: center; min-height: 28px; padding: 3px 9px; border: 0; border-radius: 14px; background: #14232BCC; color: #FFFDF8; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .more::after { content: ""; position: absolute; inset: -8px -2px; }
+/* The present of a secret thing: teal box, amber ribbon, an ink line round the bow so it shows on the amber of a found tag too. It stands
+   in front of the name in a row of its own, so the name still wraps in what is left of the tag. */
+.gift { flex: none; width: 14px; height: 14px; }
+.g-box { fill: var(--teal); }
+.g-rib { fill: var(--amber); }
+.g-bow { fill: var(--amber); stroke: var(--ink); stroke-width: .8; stroke-linejoin: round; }
+.name-row { display: flex; align-items: flex-start; justify-content: center; gap: 4px; }
+.name-row .word { min-width: 0; text-align: left; }
 [data-landed] { animation: landed 1.3s ease-out; }
 @keyframes landed { 20% { filter: brightness(1.18) saturate(1.1); } }
 
@@ -92,6 +100,8 @@ header { display: flex; align-items: flex-end; justify-content: space-between; g
 .line { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .line strong, .line small { display: block; overflow-wrap: anywhere; }
 .line small { color: var(--muted); font-size: 13px; }
+.line .gift { display: inline-block; margin: 0 6px -2px 0; }
+.secret-line { margin: 7px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4; text-wrap: pretty; }
 .rooms { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .rooms button { min-height: 40px; padding: 0 13px; border: 1px solid var(--line); border-radius: 20px; background: var(--paper); color: var(--teal); font-weight: 600; }
 .rooms button:hover { border-color: var(--teal); }

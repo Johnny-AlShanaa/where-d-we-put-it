@@ -149,7 +149,7 @@ Needs the session cookie. Answer `200`, exactly these top-level keys:
   "items": [
     { "id": "e710...", "name": "Cordless drill", "place": "basement, red toolbox", "description": "with two batteries",
       "has_photo": false, "saved_by": "Anna", "updated_at": 1800000400000,
-      "held_by": "Tom", "held_since": 1800000200000, "count": 2 }
+      "held_by": "Tom", "held_since": 1800000200000, "count": 2, "secret": null }
   ],
   "export_ready": true
 }
@@ -164,6 +164,7 @@ Field notes:
 - `requests`: join requests created in the last 24 hours, newest first. `status` is one of `pending`, `approved`, `expired`, `locked`, `denied`. A request past its `expires_at` is already `expired` here, even before anyone touched it. The 4-digit code is never sent. Only `pending` rows can be approved or denied.
 - `items`: newest change first, at most 500, deleted ones excluded. `has_photo` tells whether `GET /api/home/photos/<item id>` has an image. `saved_by` is a member's `display_name`, or `"Someone"` when that member was removed.
 - `items[].held_by`, `held_since`, `count` (item tracking, always present): `held_by` is who has the thing right now, as the member said it (free text, or the member's own name), or `null` when it is at its place; `held_since` is the epoch milliseconds since then, `null` together with `held_by`. `place` stays where the thing belongs while someone has it. It is `""` (empty string, never `null`) for a thing that was lent before it was saved and has no home place yet; show it as "No place given" (and never as "it belongs at: ..."). `count` is how many there are, a whole number from 0 (none left, the item is still saved) or `null` when nobody counts it: show 0 as "0", never as nothing. Both are read-only here (they are set by chat). Old items have `null` in all three.
+- `items[].secret` (always present): `null` for an ordinary thing. A thing kept secret from somebody at home is only in the list of the people who may see it (the member who keeps it, and everybody it is not kept from), and then it is `{ "from": ["Mia"], "until": "2026-12-26", "mine": true }`: `from` are the display names it is kept from (`[]` = everybody but the member who keeps it), `until` is the last secret day as `YYYY-MM-DD` (`null` = until the member opens it), `mine` is `true` for the member who keeps it (the only one who may open it). The owner of the home has no special right: a thing kept secret from the owner is not in the owner's list at all, and its id answers `404 not_found` in `DELETE /api/home/items/:id`, `PATCH /api/home/items/:id` and `GET /api/home/photos/:id`.
 - `export_ready`: `true` when this server can make the home list PDF (it has a Luxor key). When `false`, hide the export button.
 - `languages`: the codes the language pickers may offer, with English labels, in a fixed order. Use it for the invite language and the member default language pickers, and to turn a `lang` or `preferred_lang` code into a label. The server may leave a code out (the setting `HIDDEN_LANGS`). A code that is left out of `languages` can still appear in `members[].lang`, `members[].preferred_lang` and `invites[].lang`: it is only left out when nobody in this home uses it, so a picker always has an entry for every code on screen. If a code is somehow not in the list, show the raw code.
 

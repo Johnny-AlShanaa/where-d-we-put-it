@@ -11,6 +11,7 @@ import { LuxorError } from '../src/luxor.js';
 import { fakePdf } from './luxor-fake.mjs';
 import { chatIdFor, decision, fakeBrain, joinWithApproval, makeWorld, memberRowByChat } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 const B = '+10000000002';
 const EXPORT = (extra = {}) => decision({ reply: 'Sure, one moment please.', actions: [{ type: 'export_list' }], ...extra });
@@ -40,7 +41,7 @@ async function setup(t, { render, configured = () => true, cap = 100 } = {}) {
   await w.send(A, 'START');
   w.brain.next = decision({ reply: 'Saved.', actions: [addAction('Garage', ['Camping stove', 'Winter tyres']), addAction('Office', ['Passports'])] });
   await w.send(A, 'camping stove and tyres in the garage, passports in the office');
-  assert.equal(countItems(w.db, homeOf(w, A)), 3, 'three things are saved');
+  assert.equal(countItems(w.db, homeOf(w, A), SYSTEM), 3, 'three things are saved');
   return w;
 }
 const homeOf = (w, sender) => memberRowByChat(w.db, chatIdFor(sender)).home_id;
@@ -52,7 +53,7 @@ test('the brain action export_list: a short note now, the job later; the brain r
   assert.equal(text(reply), COPY.listAck.en);
   assert.equal(reply.parts.length, 1);
   assert.doesNotMatch(text(reply), /Sure, one moment/);
-  assert.equal(countItems(w.db, homeOf(w, A)), 3, 'the other actions of the same decision did not run');
+  assert.equal(countItems(w.db, homeOf(w, A), SYSTEM), 3, 'the other actions of the same decision did not run');
   assert.equal(reply.followUp.chatId, chatIdFor(A));
   assert.equal(typeof reply.followUp.job, 'function');
   assert.equal(w.rendered.length, 0, 'the render has not started: the note comes first');

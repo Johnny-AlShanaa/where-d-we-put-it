@@ -17,6 +17,7 @@ import { findHomeByCode } from '../src/core/homes.js';
 import { catalog, places } from '../src/core/items.js';
 import { fakeBrain, makeWorld, decision } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const S1 = 'session-aaaa1111';
 const S2 = 'session-bbbb2222';
 const HOUR = 60 * 60 * 1000;
@@ -105,7 +106,7 @@ test('a change made in one session is remembered there, and not seen by another 
   assert.equal(w.count('items'), 2 * SEEDED);
 
   const s1Home = w.sandbox.db.prepare('SELECT home_id FROM members ORDER BY rowid').all()[0].home_id;
-  const s1Drill = catalog(w.sandbox.db, s1Home).find((c) => c.name === 'Cordless drill');
+  const s1Drill = catalog(w.sandbox.db, s1Home, SYSTEM).find((c) => c.name === 'Cordless drill');
   w.brain.next = decision({ reply: 'Moved.', actions: [{ type: 'move_item', item_id: s1Drill.id, new_place: 'garage' }] });
   await w.sandbox.reply({ text: 'the drill is now in the garage', session: S1 });
 
@@ -173,7 +174,7 @@ test('the text is capped before it reaches the brain', async () => {
 test('the answer never has photos, even if the brain asks for them', async () => {
   const w = sandboxWorld();
   await w.sandbox.reply({ text: 'hi', session: S1 });
-  const id = catalog(w.sandbox.db, w.sandbox.db.prepare('SELECT home_id FROM members').get().home_id)[0].id;
+  const id = catalog(w.sandbox.db, w.sandbox.db.prepare('SELECT home_id FROM members').get().home_id, SYSTEM)[0].id;
   w.brain.next = decision({ reply: 'There.', show_photos: [id] });
   const out = await w.sandbox.reply({ text: 'show me', session: S1 });
   assert.deepEqual(out, { reply: 'There.', photos: [] });
@@ -301,5 +302,5 @@ test('the places the brain sees are the places of the sample home only', async (
   const w = sandboxWorld();
   await w.sandbox.reply({ text: 'hi', session: S1 });
   const home = w.sandbox.db.prepare('SELECT home_id FROM members').get().home_id;
-  assert.equal(places(w.sandbox.db, home).length, SEED.length);
+  assert.equal(places(w.sandbox.db, home, SYSTEM).length, SEED.length);
 });

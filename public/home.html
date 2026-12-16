@@ -191,6 +191,11 @@ input::placeholder { color: var(--ink-soft); opacity: 1; }
 .item .name { display: block; }
 .desc { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-soft); font-size: 0.9375rem; }
 .held { color: var(--spruce); font-weight: 700; }
+.secret { display: flex; align-items: flex-start; gap: 6px; }
+.gift { flex: none; width: 14px; height: 14px; margin-top: 3px; }
+.g-box { fill: var(--spruce); }
+.g-rib { fill: var(--tag); }
+.g-bow { fill: var(--tag); stroke: var(--ink); stroke-width: 0.8; stroke-linejoin: round; }
 .thumb { display: grid; place-items: center; flex: none; width: 56px; height: 56px; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink-soft); }
 .thumb img, .thumb .pic { display: block; width: 100%; height: 100%; object-fit: cover; }
 .pb { fill: var(--pb, #0B5754); }
@@ -301,6 +306,7 @@ dialog { color: var(--ink); }
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="gift" viewBox="0 0 16 16"><path class="g-bow" d="M8 5.3C6.6 1.7 3.5 2.2 4.3 4.3C4.7 5.3 6.4 5.4 8 5.3ZM8 5.3C9.4 1.7 12.5 2.2 11.7 4.3C11.3 5.3 9.6 5.4 8 5.3Z"/><path class="g-box" d="M2.8 5.3H13.2A.8.8 0 0 1 14 6.1V8A.8.8 0 0 1 13.2 8.8H2.8A.8.8 0 0 1 2 8V6.1A.8.8 0 0 1 2.8 5.3Z"/><path class="g-box" d="M3.8 9.5H12.2A.8.8 0 0 1 13 10.3V14.2A.8.8 0 0 1 12.2 15H3.8A.8.8 0 0 1 3 14.2V10.3A.8.8 0 0 1 3.8 9.5Z"/><path class="g-rib" d="M7 5.3H9V15H7Z"/></symbol>
 </svg>
 
 <main class="gate" id="gate">
@@ -593,6 +599,34 @@ dialog { color: var(--ink); }
     const other = new Date(t).getUTCFullYear() !== new Date(now()).getUTCFullYear();
     return new Date(t).toLocaleDateString('en-GB', Object.assign({ day: 'numeric', month: 'short', timeZone: 'UTC' }, other ? { year: 'numeric' } : {}));
   }
+  // secret-line:start (the same words as web/map/secret.mjs; test/map.test.mjs runs both on the same cases)
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  /** "December 26" for the day after "2026-12-25", counted on the date alone in UTC. null: not a real day. */
+  function dayAfter(until) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(until == null ? '' : until);
+    if (!m) return null;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const probe = new Date(0);
+    probe.setUTCFullYear(y, mo - 1, d);
+    if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 || probe.getUTCDate() !== d) return null;
+    probe.setUTCDate(d + 1);
+    return MONTHS[probe.getUTCMonth()] + ' ' + probe.getUTCDate();
+  }
+  /** The one calm line about a secret thing: {from: [names], until: 'YYYY-MM-DD' | null, mine}. '' when it is none. */
+  function secretLine(secret) {
+    if (!secret || typeof secret !== 'object') return '';
+    const from = Array.isArray(secret.from) ? secret.from.filter((n) => typeof n === 'string' && n.trim()).map((n) => n.trim()) : [];
+    const until = typeof secret.until === 'string' ? secret.until : null;
+    const names = from.length < 3 ? from.join(' and ') : from.slice(0, -1).join(', ') + ' and ' + from[from.length - 1];
+    const who = from.length ? names + " can't see this" : 'Only you can see this';
+    if (until === null) return who + ' until ' + (secret.mine === true ? 'you say so' : 'it is told') + '.';
+    const open = dayAfter(until);
+    if (open) return who + ' before ' + open + '.';
+    return from.length ? who + ' yet.' : 'Only you can see this for now.';
+  }
+  // secret-line:end
   const waitText = (sec) => (sec >= 90 ? 'about ' + Math.ceil(sec / 60) + ' minutes' : sec > 0 ? plural(Math.ceil(sec), 'second') : 'a minute');
   function langLabel(code) {
     const list = S.data ? S.data.languages : [];
@@ -1174,6 +1208,7 @@ dialog { color: var(--ink); }
       h('ul', { class: 'rows' }, g.items.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(itemRow))))));
   }
   function itemRow(i) {
+    const secret = secretLine(i.secret);
     const more = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'More for ' + i.name, 'aria-haspopup': 'menu', 'aria-expanded': 'false', data: { k: 'it-' + i.id } }, icon('dots'));
     more.addEventListener('click', () => openMenu(more, i));
     return h('li', { class: 'row item' },
@@ -1182,6 +1217,7 @@ dialog { color: var(--ink); }
         h('p', { class: 'name', dir: 'auto' }, i.name),
         i.description && h('p', { class: 'desc', dir: 'auto' }, i.description),
         i.held_by && h('p', { class: 'meta held' }, 'With ', h('bdi', null, i.held_by), ' since ', shortDay(i.held_since || i.updated_at)),
+        secret && h('p', { class: 'meta held secret' }, svg('gift', 'gift'), h('span', null, secret)),
         Number.isInteger(i.count) && h('p', { class: 'meta held' }, 'Count: ' + i.count),
         h('p', { class: 'meta' }, 'saved by ', h('bdi', null, i.saved_by), ', ', agoSpan(i.updated_at))),
       more);

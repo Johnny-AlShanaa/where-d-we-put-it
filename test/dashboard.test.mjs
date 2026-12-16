@@ -425,7 +425,7 @@ test('GET /api/home has exactly the agreed keys and field names, times in epoch 
   assert.equal(body.requests[0].expires_at - body.requests[0].created_at, 15 * MIN);
 
   assert.equal(body.items.length, 3);
-  for (const item of body.items) assert.deepEqual(Object.keys(item), ['id', 'name', 'place', 'description', 'has_photo', 'saved_by', 'updated_at', 'held_by', 'held_since', 'count']);
+  for (const item of body.items) assert.deepEqual(Object.keys(item), ['id', 'name', 'place', 'description', 'has_photo', 'saved_by', 'updated_at', 'held_by', 'held_since', 'count', 'secret']);
   const spade = body.items.find((i) => i.name === 'spade');
   assert.deepEqual([spade.has_photo, spade.saved_by, spade.place], [true, 'Member 2', 'shed']);
   assert.equal(body.items.find((i) => i.name === 'umbrella').has_photo, false);

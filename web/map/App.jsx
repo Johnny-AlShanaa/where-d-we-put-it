@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import House from './House.jsx';
 import { createDrag } from './drag.mjs';
 import { barSpot, fly, spotOf } from './flight.mjs';
+import { GIFT_SHAPES } from './gift.mjs';
 import { ELSEWHERE, extraRooms, placeFor, ROOMS, roomName, roomOf } from './rooms.mjs';
+import { secretLine } from './secret.mjs';
 import './App.css';
 
 const TAGS_PER_ROOM = 3; // at most; a low room shows what fits and the rest behind "more"
@@ -36,24 +38,36 @@ const named = (text, name) => ` ${String(text).toLowerCase().replace(/[^\p{L}\p{
 /** The line under a name: who has it and where it belongs. A thing lent before it was saved has no place yet. */
 const whereabouts = ({ place, held_by: who }) => (who ? `with ${who}${place ? `, belongs: ${place}` : ''}` : place || 'no place yet');
 
+/** The small wrapped present of a secret thing. */
+function Gift() {
+  return <svg className="gift" viewBox="0 0 16 16" aria-hidden="true" focusable="false">{GIFT_SHAPES.map(([cls, d]) => <path key={d} className={cls} d={d} />)}</svg>;
+}
+
+/** The name on a tag. A secret thing has the present in front of it, in a row of its own, so the name keeps its two lines. */
+function Name({ item }) {
+  const word = <span className="word">{item.name}</span>;
+  return item.secret ? <span className="name-row"><Gift />{word}</span> : word;
+}
+
 function Tag({ item, found, held, onOpen, onPress }) {
   const className = ['tag', found && 'is-found', held && 'is-held'].filter(Boolean).join(' ');
   return (
     <button type="button" className={className} data-tag={item.id} onClick={onOpen} onPointerDown={(e) => onPress(e, item)}
-      aria-label={`${item.name}, ${item.held_by ? `with ${item.held_by}` : item.place || 'no place yet'}`}>
+      aria-label={`${item.name}, ${item.held_by ? `with ${item.held_by}` : item.place || 'no place yet'}${item.secret ? ', secret' : ''}`}>
       <span className="paper">
         <span className="hole" />
-        <span className="word">{item.name}</span>
+        <Name item={item} />
         {item.held_by && <small>with {item.held_by}</small>}
       </span>
     </button>
   );
 }
 
-/** The tags of one room. A room has a fixed height in the wide picture: what would hang below its floor goes behind "more". */
+/** The tags of one room. A room has a fixed height in the wide picture: what would hang below its floor goes behind "more".
+ *  The key is everything that can change a tag's size (the name, the present on a secret one) or the room's: a new key measures again. */
 function Tags({ items, size, children, onMore }) {
   const mark = useRef(null);
-  const key = `${size} ${items.map((i) => i.id + i.name + (i.held_by ?? '')).join(' ')}`;
+  const key = `${size} ${items.map((i) => i.id + i.name + (i.held_by ?? '') + (i.secret ? ' secret' : '')).join(' ')}`;
   const [fit, setFit] = useState({ key, n: TAGS_PER_ROOM });
   const n = fit.key === key ? fit.n : TAGS_PER_ROOM;
   useLayoutEffect(() => {
@@ -92,9 +106,10 @@ function Panel({ room, extra, items, first, onMove, onClose }) {
           {items.map((item) => (
             <li key={item.id}>
               <div className="line">
-                <div><strong>{item.name}</strong><small>{whereabouts(item)}</small></div>
+                <div><strong>{item.secret && <Gift />}{item.name}</strong><small>{whereabouts(item)}</small></div>
                 <button type="button" className="quiet-btn" aria-expanded={open === item.id} onClick={() => setOpen(open === item.id ? null : item.id)}>Move</button>
               </div>
+              {item.secret && <p className="secret-line">{secretLine(item.secret)}</p>}
               {open === item.id && (
                 <div className="rooms" role="group" aria-label={`Move ${item.name} to`}>
                   {[...ROOMS, ...extra].filter((r) => r.id !== room).map((r) => <button key={r.id} type="button" onClick={() => onMove(item, r.id)}>{r.name}</button>)}
@@ -168,7 +183,7 @@ export default function App({ source }) {
     flights.current = [
       ...moved.filter((i) => i.id !== dropped && i.id !== holding.current).map((i) => ({ i, from: spotOf(i.id, spotIn(before.get(i.id), old)) })),
       ...(follow ? added : []).map((i) => ({ i, from: barSpot() })), // a new thing comes out of the message that named it
-    ].slice(0, MAX_FLIGHTS).map(({ i, from }) => ({ id: i.id, name: i.name, room: spotIn(i, extra), from, follow }));
+    ].slice(0, MAX_FLIGHTS).map(({ i, from }) => ({ id: i.id, name: i.name, secret: Boolean(i.secret), room: spotIn(i, extra), from, follow }));
     const fresh = [...moved, ...added].map((i) => i.id);
     items.current = next;
     rooms.current = extra;
@@ -370,7 +385,7 @@ export default function App({ source }) {
           </div>
         </div>
       )}
-      {drag && <div className="tag is-carried" style={{ left: drag.x, top: drag.y }} aria-hidden="true"><span className="paper"><span className="hole" /><span className="word">{drag.item.name}</span></span></div>}
+      {drag && <div className="tag is-carried" style={{ left: drag.x, top: drag.y }} aria-hidden="true"><span className="paper"><span className="hole" /><Name item={drag.item} /></span></div>}
       {panel && <Panel key={`${panel.room} ${panel.item ?? ''}`} room={panel.room} extra={home.extra} items={inPanel} first={panel.item ?? null} onClose={() => setPanel(null)} onMove={(item, room, named) => { setPanel(null); move(item, room, { named }); }} />}
     </main>
   );

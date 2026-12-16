@@ -29,7 +29,7 @@ const PHOTO_INFO = 'photo-encryption-v1';
  * and the read side opens them. (Photo files are separate: src/core/photo-files.js.)
  */
 export const ENCRYPTED_COLUMNS = Object.freeze({
-  items: Object.freeze(['name', 'description', 'place', 'tags', 'seasonal', 'held_by']),
+  items: Object.freeze(['name', 'description', 'place', 'tags', 'seasonal', 'held_by', 'secret']),
   item_history: Object.freeze(['from_place', 'to_place']),
   members: Object.freeze(['chat_id', 'display_name', 'hint']),
   invites: Object.freeze(['name', 'hint']),

@@ -137,6 +137,10 @@ const OTHER_ARGS = {
   photosUnreadable: [[2, 5]],
   groupOpenAsk: [3],
   groupOpened: [3],
+  secretFromDate: ['Mia', false, '26 December'],
+  secretFromOpen: ['Mia', false],
+  secretOnlyDate: ['26 December'],
+  secretNotYours: ['Anna'],
 };
 
 test('a place at home is a signal of its own: "Fridge" alone is English, whatever was written before', () => {

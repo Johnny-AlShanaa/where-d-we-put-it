@@ -161,7 +161,9 @@ const SCHEMA = `
     deleted_at INTEGER,
     held_by TEXT,
     held_since INTEGER,
-    count INTEGER
+    count INTEGER,
+    secret TEXT,
+    secret_until TEXT
   );
   CREATE INDEX IF NOT EXISTS items_home ON items (home_id, deleted_at);
 
@@ -284,6 +286,11 @@ function migrate(d) {
   // are. All three are NULL on every row that was saved before, which means "at its place" and "not counted".
   const itemColumns = columnNames(d, 'items');
   for (const [column, type] of [['held_by', 'TEXT'], ['held_since', 'INTEGER'], ['count', 'INTEGER']]) {
+    if (!itemColumns.includes(column)) d.exec(`ALTER TABLE items ADD COLUMN ${column} ${type}`);
+  }
+  // A thing kept secret from somebody at home: who keeps it and from whom (JSON, sealed with the key) and the last day it
+  // stays secret (a plain date, or NULL for until the member says so). NULL on every row saved before: not a secret.
+  for (const [column, type] of [['secret', 'TEXT'], ['secret_until', 'TEXT']]) {
     if (!itemColumns.includes(column)) d.exec(`ALTER TABLE items ADD COLUMN ${column} ${type}`);
   }
 }

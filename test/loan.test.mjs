@@ -18,6 +18,7 @@ import { sendDueReminders } from '../src/reminders.js';
 import { openDb } from '../src/store.js';
 import { chatIdFor, decision, makeWorld, memberRowByChat } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 const T0 = Date.UTC(2026, 11, 16, 10); // 16 Dec 2026
 const LEND = "I'll ask you about it in 2 weeks.";
@@ -189,7 +190,7 @@ test('addItems with a holder and no place: saved with who has it since now, an e
   for (const item of result.items) {
     const row = rawRow(w.db, item.id);
     assert.deepEqual([row.place, row.held_by, row.held_since, row.created_at, row.updated_at], ['', 'Sam', T0, T0, T0]);
-    assert.deepEqual(historyFor(w.db, item.id).map((h) => [h.action, h.from_place, h.to_place]), [['add', null, null]]);
+    assert.deepEqual(historyFor(w.db, item.id, SYSTEM).map((h) => [h.action, h.from_place, h.to_place]), [['add', null, null]]);
   }
   assert.equal(result.summary, 'Saved Cordless drill, Ladder, with Sam');
   assert.equal(addItems(w.db, { ...w.ctx, place: '', items: [{ name: 'x' }], now: T0 }).items.length, 0, 'no place and nobody: still refused');
@@ -200,15 +201,15 @@ test('with a home place and a holder: the place is kept and somebody has it', ()
   const w = coreWorld();
   const [drill] = addItems(w.db, { ...w.ctx, place: 'basement', holder: 'Sam', items: [{ name: 'Cordless drill' }], now: T0 }).items;
   assert.deepEqual([drill.place, drill.held_by, drill.held_since], ['basement', 'Sam', T0]);
-  assert.deepEqual(historyFor(w.db, drill.id).map((h) => h.to_place), ['basement']);
+  assert.deepEqual(historyFor(w.db, drill.id, SYSTEM).map((h) => h.to_place), ['basement']);
 });
 
 test('the catalog, the place list and the export: an empty place is no place, and the holder is there', () => {
   const w = coreWorld();
   const [drill] = w.lend([{ name: 'Cordless drill' }]);
   addItems(w.db, { ...w.ctx, place: 'garage, top shelf', items: [{ name: 'Tent' }], now: T0 + 1 });
-  assert.deepEqual(places(w.db, w.a.home.id), ['garage, top shelf']);
-  const line = catalog(w.db, w.a.home.id).find((c) => c.id === drill.id);
+  assert.deepEqual(places(w.db, w.a.home.id, SYSTEM), ['garage, top shelf']);
+  const line = catalog(w.db, w.a.home.id, SYSTEM).find((c) => c.id === drill.id);
   assert.deepEqual([line.place, line.held_by, line.held_since], ['', 'Sam', new Date(T0).toISOString()]);
   const exported = listForExport(w.db, w.a.home.id).find((e) => e.id === drill.id);
   assert.deepEqual([exported.place, exported.held_by, exported.held_since], ['', 'Sam', T0]);
@@ -219,12 +220,12 @@ test('an answer with a place gives the thing its place and it stays with the hol
   const [drill] = w.lend([{ name: 'Cordless drill' }]);
   const moved = moveItem(w.db, { ...w.ctx, itemId: drill.id, newPlace: 'basement', now: T0 + 5 * DAY_MS });
   assert.deepEqual([moved.place, moved.held_by], ['basement', 'Sam']);
-  const now = getItem(w.db, w.a.home.id, drill.id);
+  const now = getItem(w.db, w.a.home.id, drill.id, SYSTEM);
   assert.deepEqual([now.place, now.held_by, now.held_since], ['basement', 'Sam', T0]);
-  assert.deepEqual(historyFor(w.db, drill.id).map((h) => [h.action, h.from_place, h.to_place]), [['add', null, null], ['move', null, 'basement']]);
+  assert.deepEqual(historyFor(w.db, drill.id, SYSTEM).map((h) => [h.action, h.from_place, h.to_place]), [['add', null, null], ['move', null, 'basement']]);
   // from now on it is an ordinary thing with a place: a move ends the loan, as before
   moveItem(w.db, { ...w.ctx, itemId: drill.id, newPlace: 'garage', now: T0 + 6 * DAY_MS });
-  assert.equal(getItem(w.db, w.a.home.id, drill.id).held_by, null);
+  assert.equal(getItem(w.db, w.a.home.id, drill.id, SYSTEM).held_by, null);
 });
 
 test('saving the same thing again at a place does the same (the model may answer with add_items), no second entry', () => {
@@ -242,9 +243,9 @@ test('saved as lent a second time, the holder is the new one; the same holder ch
   const w = coreWorld();
   const [drill] = w.lend([{ name: 'Cordless drill' }]);
   addItems(w.db, { ...w.ctx, place: '', holder: 'sam', items: [{ name: 'Cordless drill' }], now: T0 + DAY_MS });
-  assert.equal(getItem(w.db, w.a.home.id, drill.id).held_since, T0, 'the same holder: the first date stays');
+  assert.equal(getItem(w.db, w.a.home.id, drill.id, SYSTEM).held_since, T0, 'the same holder: the first date stays');
   addItems(w.db, { ...w.ctx, place: '', holder: 'Maria', items: [{ name: 'Cordless drill' }], now: T0 + 2 * DAY_MS });
-  const row = getItem(w.db, w.a.home.id, drill.id);
+  const row = getItem(w.db, w.a.home.id, drill.id, SYSTEM);
   assert.deepEqual([row.held_by, row.held_since], ['Maria', T0 + 2 * DAY_MS]);
   assert.equal(w.db.prepare('SELECT COUNT(*) AS n FROM items').get().n, 1);
 });
@@ -254,7 +255,7 @@ test('two homes never meet: a thing with no place in one home is not found by a 
   const [drill] = w.lend([{ name: 'Cordless drill' }]);
   const other = addItems(w.db, { home: w.b.home.id, member: w.b.member.id, place: 'shed', items: [{ name: 'Cordless drill' }], now: T0 + DAY_MS });
   assert.notEqual(other.items[0].id, drill.id);
-  assert.deepEqual([getItem(w.db, w.a.home.id, drill.id).place, getItem(w.db, w.a.home.id, drill.id).held_by], ['', 'Sam']);
+  assert.deepEqual([getItem(w.db, w.a.home.id, drill.id, SYSTEM).place, getItem(w.db, w.a.home.id, drill.id, SYSTEM).held_by], ['', 'Sam']);
 });
 
 test('back with no place: the mark ends and the thing has no place and nobody, the name is still there; undo puts Sam back', () => {
@@ -262,9 +263,9 @@ test('back with no place: the mark ends and the thing has no place and nobody, t
   const [drill] = w.lend([{ name: 'Cordless drill' }]);
   const back = setHolder(w.db, { ...w.ctx, itemId: drill.id, holder: null, now: T0 + DAY_MS });
   assert.deepEqual([back.place, back.held_by], ['', null]);
-  assert.equal(getItem(w.db, w.a.home.id, drill.id).held_since, null);
+  assert.equal(getItem(w.db, w.a.home.id, drill.id, SYSTEM).held_since, null);
   assert.equal(undoLast(w.db, { ...w.ctx, now: T0 + DAY_MS }).ok, true);
-  assert.deepEqual([getItem(w.db, w.a.home.id, drill.id).held_by, getItem(w.db, w.a.home.id, drill.id).held_since], ['Sam', T0]);
+  assert.deepEqual([getItem(w.db, w.a.home.id, drill.id, SYSTEM).held_by, getItem(w.db, w.a.home.id, drill.id, SYSTEM).held_since], ['Sam', T0]);
 });
 
 test('undo of a lend removes the thing completely; undo of the first place puts it back to none and keeps the holder', () => {
@@ -274,22 +275,22 @@ test('undo of a lend removes the thing completely; undo of the first place puts 
   const undone = undoLast(w.db, { ...group, now: T0 + 1 });
   assert.equal(undone.ok, true);
   assert.equal(undone.names, 'Cordless drill');
-  assert.equal(getItem(w.db, w.a.home.id, drill.id), null);
-  assert.equal(catalog(w.db, w.a.home.id).length, 0);
+  assert.equal(getItem(w.db, w.a.home.id, drill.id, SYSTEM), null);
+  assert.equal(catalog(w.db, w.a.home.id, SYSTEM).length, 0);
 
   const [again] = addItems(w.db, { ...group, place: '', holder: 'Sam', items: [{ name: 'Ladder' }], now: T0 + 2 }).items;
   moveItem(w.db, { ...group, itemId: again.id, newPlace: 'shed', now: T0 + 3 });
   undoLast(w.db, { ...group, now: T0 + 4 });
-  const row = getItem(w.db, w.a.home.id, again.id);
+  const row = getItem(w.db, w.a.home.id, again.id, SYSTEM);
   assert.deepEqual([row.place, row.held_by, row.held_since], ['', 'Sam', T0 + 2]);
 });
 
 test('the history of a thing with no place says nothing about where it was put', () => {
   const w = coreWorld();
   const [drill] = w.lend([{ name: 'Cordless drill' }]);
-  assert.equal(itemTrail(w.db, w.a.home.id, drill.id).last, null);
+  assert.equal(itemTrail(w.db, w.a.home.id, drill.id, SYSTEM).last, null);
   moveItem(w.db, { ...w.ctx, itemId: drill.id, newPlace: 'basement', now: T0 + DAY_MS });
-  const trail = itemTrail(w.db, w.a.home.id, drill.id);
+  const trail = itemTrail(w.db, w.a.home.id, drill.id, SYSTEM);
   assert.deepEqual([trail.last.action, trail.last.from], ['move', null]);
 });
 
@@ -377,7 +378,7 @@ test('"in the basement" right after the lend: the thing gets its place and stays
   const id = s.things()[0].id;
   const reply = await s.say('in the basement', { reply: 'Got it: the drill belongs in the basement.', actions: [{ type: 'move_item', item_id: id, new_place: 'basement' }] });
   assert.equal(s.textOf(reply), 'Got it: the drill belongs in the basement.', 'no second reminder sentence');
-  const row = getItem(s.w.db, s.home(), id);
+  const row = getItem(s.w.db, s.home(), id, SYSTEM);
   assert.deepEqual([row.place, row.held_by, row.held_since], ['basement', 'Sam', T0]);
   assert.equal(s.rows().length, 1);
   assert.equal(stillLent(s.w.db, s.rows()[0]).id, id, 'the reminder still finds its loan');
@@ -432,7 +433,7 @@ test('"the drill is back" with no place known: the mark ends and the app asks wh
     actions: [{ type: 'set_holder', item_id: rope.id, holder: null, by_me: false }, { type: 'move_item', item_id: rope.id, new_place: 'cellar' }],
   });
   assert.equal(s.textOf(both), 'Noted: the rope is in the cellar.');
-  assert.deepEqual([getItem(s.w.db, s.home(), rope.id).place, getItem(s.w.db, s.home(), rope.id).held_by], ['cellar', null]);
+  assert.deepEqual([getItem(s.w.db, s.home(), rope.id, SYSTEM).place, getItem(s.w.db, s.home(), rope.id, SYSTEM).held_by], ['cellar', null]);
 });
 
 test('"undo" right after the lend removes it completely, the reminder goes quietly', async (t) => {
@@ -442,7 +443,7 @@ test('"undo" right after the lend removes it completely, the reminder goes quiet
   s.w.clock.t = T0 + 30_000;
   const undone = await s.w.send(A, 'undo');
   assert.equal(s.textOf(undone), 'Undone: Saved drill, with Sam.');
-  assert.equal(catalog(s.w.db, s.home()).length, 0);
+  assert.equal(catalog(s.w.db, s.home(), SYSTEM).length, 0);
   const sent = [];
   s.w.clock.t = T0 + 14 * DAY_MS + 60_000;
   await sendDueReminders({ db: s.w.db, send: async (chat, parts) => sent.push(parts), now: s.w.clock.t, log: () => {} });
@@ -514,10 +515,10 @@ test('carried into a room by hand on the live map, it is back; undo gives it to 
   const [drill] = w.lend([{ name: 'Cordless drill' }]);
   const ids = { homeId: w.a.home.id, ownerId: w.a.member.id, itemId: drill.id };
   assert.equal(moveHomeItem(w.db, { ...ids, place: 'garage', from: '', now: T0 + 1 }).ok, true);
-  const now = getItem(w.db, w.a.home.id, drill.id);
+  const now = getItem(w.db, w.a.home.id, drill.id, SYSTEM);
   assert.deepEqual([now.place, now.held_by], ['garage', null]);
   assert.equal(undoLast(w.db, { ...w.ctx, now: T0 + 2 }).ok, true);
-  const again = getItem(w.db, w.a.home.id, drill.id);
+  const again = getItem(w.db, w.a.home.id, drill.id, SYSTEM);
   assert.deepEqual([again.place, again.held_by, again.held_since], ['', 'Sam', T0]);
 });
 

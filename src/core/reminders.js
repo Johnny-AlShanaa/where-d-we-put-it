@@ -13,6 +13,7 @@
 import { transaction } from '../store.js';
 import { getItem } from './items.js';
 import { memberName } from './homes.js';
+import { canSee, lazyMembers } from './secret.js';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const FIRST_AFTER_DAYS = 14; // a lend gets its first reminder this long after it was said
@@ -53,9 +54,12 @@ function insertRow(db, { homeId, itemId, memberId, heldSince, dueAt, setAt, kind
   );
 }
 
-/** The thing a row is about, when it is still lent out to the person it was lent to at that time (else null). */
-export function stillLent(db, row) {
-  const item = getItem(db, row.home_id, row.item_id);
+/**
+ * The thing a row is about, when it is still lent out to the person it was lent to at that time (else null). The row is
+ * the member's own: a thing that has become a secret from that member is not theirs to be reminded of (null too).
+ */
+export function stillLent(db, row, now = Date.now()) {
+  const item = getItem(db, row.home_id, row.item_id, row.member_id, now);
   return item && item.held_by && item.held_since === row.held_since ? item : null;
 }
 
@@ -87,7 +91,7 @@ export function scheduleLoans(db, { homeId, member, actions, itemIds = [], now }
   );
   let set = 0;
   for (const id of ids) {
-    const item = getItem(db, homeId, id);
+    const item = getItem(db, homeId, id, member.id, now);
     if (!item?.held_by || item.held_since !== now || norm(item.held_by) === me) continue;
     transaction(db, () => {
       const row = { member_id: member.id, item_id: item.id, held_since: now };
@@ -112,18 +116,21 @@ export function recentLoan(db, memberId, now, freshMs) {
     .filter((r) => (r.sent_at ? now - r.sent_at <= OPEN_MS : r.kind === 1 && now - r.set_at <= freshMs));
   rows.sort((a, b) => (b.sent_at ?? b.set_at) - (a.sent_at ?? a.set_at) || b.id - a.id);
   for (const row of rows) {
-    const item = stillLent(db, row);
+    const item = stillLent(db, row, now);
     if (item) return { row, item };
   }
   return null;
 }
 
-/** The things somebody has right now in this home (live, with a holder). */
-export function lentItems(db, homeId) {
+/** The things somebody has right now in this home (live, with a holder) that this viewer may see. */
+export function lentItems(db, homeId, viewer, now = Date.now()) {
+  if (viewer === undefined) throw new TypeError('a viewer is required: a member id, null (group chat) or SYSTEM');
+  const members = lazyMembers(db, homeId);
   return db
-    .prepare('SELECT id, name, held_by, held_since FROM items WHERE home_id = ? AND deleted_at IS NULL AND held_by IS NOT NULL ORDER BY rowid')
+    .prepare('SELECT * FROM items WHERE home_id = ? AND deleted_at IS NULL AND held_by IS NOT NULL ORDER BY rowid')
     .all(homeId)
-    .map((r) => ({ ...r }));
+    .filter((r) => canSee(members, r, viewer, now))
+    .map((r) => ({ id: r.id, name: r.name, held_by: r.held_by, held_since: r.held_since }));
 }
 
 /** "Remind me in `ms` milliseconds" (1 minute to 183 days) about a thing: the new time replaces any waiting one, counted from `now`. Reminders go back on. */
@@ -209,7 +216,7 @@ export function openReminderQuestion(db, memberId, now) {
     .filter((r) => now - r.sent_at <= OPEN_MS);
   const named = new Map();
   for (const row of rows) {
-    const item = stillLent(db, row);
+    const item = stillLent(db, row, now);
     if (item && !named.has(item.id) && named.size < MAX_LISTED) named.set(item.id, `${item.name} (with ${item.held_by})`);
   }
   if (named.size === 0) return null;

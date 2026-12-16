@@ -1,6 +1,7 @@
 // Where the map gets its home: the owner's real one when they are logged in (the dashboard's cookie), else the sample
 // home, the same one the web tester on the front page talks to. The page only knows these functions (window.homeSource).
 import { demoSession } from '../demo-session.mjs';
+import { readSecret } from './secret.mjs';
 
 const WAIT_MS = 20_000;
 
@@ -32,7 +33,13 @@ export function createHomeSource({ fetch: request = (...args) => globalThis.fetc
       }
       if (!res.ok) throw new Error(`load ${res.status}`);
       const { items } = await res.json();
-      return { items: items.map(({ id: key, name, place, held_by }) => ({ id: key, name, place, held_by })) };
+      // secret: only on a thing that has one, and only the three fields the page uses
+      return {
+        items: items.map(({ id: key, name, place, held_by, secret }) => {
+          const kept = readSecret(secret);
+          return { id: key, name, place, held_by, ...(kept && { secret: kept }) };
+        }),
+      };
     },
     /** @returns {Promise<{ok: true} | {conflict: string} | {gone: true}>} */
     async move(key, place, from) {

@@ -5,6 +5,7 @@ import { catalog, getPending, getItem, places, countItems } from '../src/core/it
 import { COPY, isGreeting, isNo, isYes } from '../src/agent.js';
 import { makeWorld, textThenMedia, decision, chatIdFor, joinWithApproval, memberRowByChat, itemRowsNamed } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 const B = '+10000000002';
 const C = '+10000000003';
@@ -74,7 +75,7 @@ test('first message that is not a command: the home is created and the brain ans
   assert.equal(w.brain.calls.length, 1, 'one brain call for the first message');
   assert.equal(w.brain.calls[0].text, 'the passports are in the desk drawer');
   assert.equal(countRows(w.db, 'homes'), 1);
-  assert.equal(countItems(w.db, memberByChat(w, A).home_id), 1, 'the item was saved, not lost');
+  assert.equal(countItems(w.db, memberByChat(w, A).home_id, SYSTEM), 1, 'the item was saved, not lost');
   assert.equal(r.parts.length, 1, 'one text part');
   assert.equal(textThenMedia(r), true);
   const value = r.parts[0].value;
@@ -265,7 +266,7 @@ test('first message with a photo and a place: saved with the photo, then the wel
   assert.equal(w.media.saved.length, 1, 'the photo is stored');
   assert.ok(w.brain.calls[0].images, 'and read for the model');
   const home = memberByChat(w, A).home_id;
-  assert.equal(countItems(w.db, home), 1);
+  assert.equal(countItems(w.db, home, SYSTEM), 1);
   assert.equal(w.db.prepare('SELECT photo_id FROM items').get().photo_id, w.media.saved[0].file.split(/[\\/]/).pop().replace('.jpg', ''));
   assert.match(r.parts[0].value, /^Saved in the shed\./);
   assert.match(r.parts[0].value, /JOIN [A-Z]+-\d\d/);
@@ -412,10 +413,10 @@ test('save by text: add_items is stored and the next brain call sees it in the e
   assert.equal(r.parts[0].value, 'Saved: scissors in the kitchen drawer.');
 
   const home = memberByChat(w, A).home_id;
-  const cat = catalog(w.db, home);
+  const cat = catalog(w.db, home, SYSTEM);
   assert.equal(cat.length, 1);
   assert.equal(cat[0].place, 'kitchen drawer');
-  assert.deepEqual(places(w.db, home), ['kitchen drawer']);
+  assert.deepEqual(places(w.db, home, SYSTEM), ['kitchen drawer']);
 
   const first = w.brain.calls[0];
   assert.equal(first.text, 'the scissors are in the kitchen drawer');
@@ -532,7 +533,7 @@ test('ask with show_photos: one text part first, then the photos (distinct, max 
   w.brain.next = decision({ actions: [addAction('drawer', ['batteries'])] });
   await w.send(A, 'batteries in the drawer');
 
-  const cat = catalog(w.db, memberByChat(w, A).home_id);
+  const cat = catalog(w.db, memberByChat(w, A).home_id, SYSTEM);
   const id = (name) => cat.find((c) => c.name === name).id;
   w.brain.next = decision({
     reply: 'Your Christmas things are in the attic box, the garage, the cellar and the shed.',
@@ -555,7 +556,7 @@ test('if a photo cannot be prepared the text is still sent', async () => {
   await w.send(A, 'START');
   w.brain.next = decision({ actions: [addAction('shed', ['spade'], { use_photo: true })] });
   await w.send(A, 'spade', w.photo());
-  const id = catalog(w.db, memberByChat(w, A).home_id)[0].id;
+  const id = catalog(w.db, memberByChat(w, A).home_id, SYSTEM)[0].id;
   w.media.failOutbound = true;
   w.brain.next = decision({ reply: 'In the shed.', show_photos: [id] });
   const r = await w.send(A, 'where is the spade?');
@@ -570,7 +571,7 @@ test('a question about someone else\'s home never shows their photos (show_photo
   await w.send(B, 'START');
   w.brain.next = decision({ actions: [addAction('attic', ['secret'], { use_photo: true })] });
   await w.send(B, 'secret in the attic', w.photo());
-  const secretId = catalog(w.db, memberByChat(w, B).home_id)[0].id;
+  const secretId = catalog(w.db, memberByChat(w, B).home_id, SYSTEM)[0].id;
   w.brain.next = decision({ reply: 'Here.', show_photos: [secretId] });
   const r = await w.send(A, 'show me');
   assert.equal(r.parts.length, 1);
@@ -585,23 +586,23 @@ test('move, rename, delete and undo', async () => {
   const home = memberByChat(w, A).home_id;
   w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
   await w.send(A, 'spade in the shed');
-  const id = catalog(w.db, home)[0].id;
+  const id = catalog(w.db, home, SYSTEM)[0].id;
 
   w.brain.next = decision({ reply: 'Moved.', actions: [{ type: 'move_item', item_id: id, new_place: 'garage' }] });
   const moved = await w.send(A, 'the spade is in the garage now');
   assert.equal(moved.parts[0].value, 'Moved.');
-  assert.equal(getItem(w.db, home, id).place, 'garage');
+  assert.equal(getItem(w.db, home, id, SYSTEM).place, 'garage');
 
   w.brain.next = decision({ reply: 'Renamed.', actions: [{ type: 'rename_item', item_id: id, new_name: 'garden spade' }] });
   await w.send(A, 'call it garden spade');
-  assert.equal(getItem(w.db, home, id).name, 'garden spade');
+  assert.equal(getItem(w.db, home, id, SYSTEM).name, 'garden spade');
 
   w.brain.next = decision({ reply: 'Undone.', actions: [{ type: 'undo' }] });
   const undone = await w.send(A, 'oops, that was wrong, take it back'); // a free wording goes to the brain; the bare word is run in code
   assert.equal(undone.parts[0].value, 'Undone.');
-  assert.equal(getItem(w.db, home, id).name, 'spade');
+  assert.equal(getItem(w.db, home, id, SYSTEM).name, 'spade');
   assert.equal(w.brain.calls.at(-1).lastAction.summary, 'Renamed spade to garden spade');
-  assert.equal(getItem(w.db, home, id).place, 'garage', 'only the last action was undone');
+  assert.equal(getItem(w.db, home, id, SYSTEM).place, 'garage', 'only the last action was undone');
 
   // a second undo has nothing to revert: the agent says so instead of repeating the brain's claim
   const again = await w.send(A, 'undo');
@@ -609,10 +610,10 @@ test('move, rename, delete and undo', async () => {
 
   w.brain.next = decision({ reply: 'Deleted.', actions: [{ type: 'delete_item', item_id: id }] });
   await w.send(A, 'throw away the spade');
-  assert.equal(getItem(w.db, home, id), null);
+  assert.equal(getItem(w.db, home, id, SYSTEM), null);
   w.brain.next = decision({ reply: 'Restored.', actions: [{ type: 'undo' }] });
   await w.send(A, 'oops, that was wrong, take it back');
-  assert.equal(getItem(w.db, home, id).name, 'spade');
+  assert.equal(getItem(w.db, home, id, SYSTEM).name, 'spade');
   await w.cleanup();
 });
 
@@ -622,7 +623,7 @@ test('several actions in one message are one undo step, and run in order', async
   const home = memberByChat(w, A).home_id;
   w.brain.next = decision({ actions: [addAction('shed', ['spade', 'rake'])] });
   await w.send(A, 'spade and rake in the shed');
-  const [spade, rake] = ['spade', 'rake'].map((n) => catalog(w.db, home).find((c) => c.name === n).id);
+  const [spade, rake] = ['spade', 'rake'].map((n) => catalog(w.db, home, SYSTEM).find((c) => c.name === n).id);
   w.brain.next = decision({
     reply: 'Moved both.',
     actions: [
@@ -633,8 +634,8 @@ test('several actions in one message are one undo step, and run in order', async
   await w.send(A, 'spade to the garage and rake to the cellar');
   w.brain.next = decision({ actions: [{ type: 'undo' }] });
   await w.send(A, 'oops, that was wrong, take it back');
-  assert.equal(getItem(w.db, home, spade).place, 'shed');
-  assert.equal(getItem(w.db, home, rake).place, 'shed');
+  assert.equal(getItem(w.db, home, spade, SYSTEM).place, 'shed');
+  assert.equal(getItem(w.db, home, rake, SYSTEM).place, 'shed');
   await w.cleanup();
 });
 
@@ -645,7 +646,7 @@ test('items of another home cannot be moved, renamed or deleted; an unknown id g
   w.brain.next = decision({ actions: [addAction('attic', ['trunk'])] });
   await w.send(B, 'trunk in the attic');
   const homeB = memberByChat(w, B).home_id;
-  const trunk = catalog(w.db, homeB)[0].id;
+  const trunk = catalog(w.db, homeB, SYSTEM)[0].id;
 
   w.brain.next = decision({
     reply: 'Moved the trunk.',
@@ -658,7 +659,7 @@ test('items of another home cannot be moved, renamed or deleted; an unknown id g
   });
   const r = await w.send(A, 'move the trunk to the garage');
   assert.match(r.parts[0].value, /couldn't find that item/);
-  const item = getItem(w.db, homeB, trunk);
+  const item = getItem(w.db, homeB, trunk, SYSTEM);
   assert.equal(item.place, 'attic');
   assert.equal(item.name, 'trunk');
   await w.cleanup();
@@ -718,7 +719,7 @@ test('forget_all: NO keeps everything, any other message cancels, YES without a 
   await w.send(A, 'forget everything');
   const no = await w.send(A, 'no');
   assert.match(no.parts[0].value, /kept everything/);
-  assert.equal(countItems(w.db, home), 1);
+  assert.equal(countItems(w.db, home, SYSTEM), 1);
 
   await w.send(A, 'forget everything');
   w.brain.next = decision({ reply: 'In the shed.' });
@@ -730,7 +731,7 @@ test('forget_all: NO keeps everything, any other message cancels, YES without a 
   const lone = await w.send(A, 'yes');
   assert.equal(lone.parts[0].value, 'Yes what?');
   assert.equal(w.brain.calls.length, calls + 1);
-  assert.equal(countItems(w.db, home), 1);
+  assert.equal(countItems(w.db, home, SYSTEM), 1);
 
   await w.cleanup();
 });
@@ -931,7 +932,7 @@ test('every reply is exactly one text part followed only by media parts', async 
   replies.push(await w.send(A, 'help'));
   w.brain.next = decision({ actions: [addAction('shed', ['spade'], { use_photo: true })] });
   replies.push(await w.send(A, 'spade', w.photo()));
-  const id = catalog(w.db, memberByChat(w, A).home_id)[0].id;
+  const id = catalog(w.db, memberByChat(w, A).home_id, SYSTEM)[0].id;
   w.brain.next = decision({ reply: 'Shed.', show_photos: [id, id] });
   replies.push(await w.send(A, 'where?'));
   w.brain.next = new Error('boom');

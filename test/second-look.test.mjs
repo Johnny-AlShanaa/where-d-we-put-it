@@ -10,6 +10,7 @@ import { addItems, addNote, catalog, countItems, getItem, insertPhoto, lastActio
 import { openDb } from '../src/store.js';
 import { decision, makeWorld } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const row = (id, name, place, extra = {}) => ({ id, name, description: '', place, tags: [], seasonal: null, added_by_name: 'Sara', updated_at: '2026-11-02T10:00:00.000Z', ...extra });
 const CHARGERS = [
   row('c1', 'phone charger', 'hallway, drawer'),
@@ -181,14 +182,14 @@ test('a note goes after the description, is kept once, undo takes it away, and a
   const box = save('attic', { name: 'Christmas box', description: 'red lid' });
   assert.equal(addNote(db, { ...ctx, itemId: box.id, note: 'says FRAGILE' }).description, 'red lid; says FRAGILE');
   assert.equal(addNote(db, { ...ctx, itemId: box.id, note: 'Says  fragile' }).description, 'red lid; says FRAGILE', 'the same fact twice');
-  assert.equal(lastAction(db, a.member.id, a.home.id).summary, 'Note on Christmas box: says FRAGILE');
-  assert.equal(catalog(db, a.home.id)[0].description, 'red lid; says FRAGILE');
+  assert.equal(lastAction(db, a.member.id, a.home.id, SYSTEM).summary, 'Note on Christmas box: says FRAGILE');
+  assert.equal(catalog(db, a.home.id, SYSTEM)[0].description, 'red lid; says FRAGILE');
   assert.equal(undoLast(db, ctx).ok, true);
-  assert.equal(getItem(db, a.home.id, box.id).description, 'red lid');
+  assert.equal(getItem(db, a.home.id, box.id, SYSTEM).description, 'red lid');
   const other = createHomeFor(db, { senderHash: 'hash-b', chatId: 'chat-b' });
   assert.equal(addNote(db, { home: other.home.id, member: other.member.id, itemId: box.id, note: 'mine now' }), null);
   for (let i = 0; i < 12; i++) addNote(db, { ...ctx, itemId: box.id, note: `fact ${i} ${'x'.repeat(60)}` });
-  const long = getItem(db, a.home.id, box.id).description;
+  const long = getItem(db, a.home.id, box.id, SYSTEM).description;
   assert.ok(long.length <= 500 && long.includes('fact 11') && !long.includes('red lid'), 'the oldest facts go first');
 });
 
@@ -199,10 +200,10 @@ test('the same thing saved again at the same place is one entry', () => {
   const first = save('Cellar, shelf', 'Drill');
   const again = save('cellar,  shelf', { name: 'drill', description: 'blue', count: 2 });
   assert.equal(again.id, first.id);
-  assert.equal(countItems(db, a.home.id), 1);
+  assert.equal(countItems(db, a.home.id, SYSTEM), 1);
   assert.deepEqual([again.name, again.description, again.count], ['Drill', 'blue', 2]);
   assert.equal(undoLast(db, ctx).ok, true);
-  const back = getItem(db, a.home.id, first.id);
+  const back = getItem(db, a.home.id, first.id, SYSTEM);
   assert.deepEqual([back.description, back.count], ['', null], 'undo puts back what it was, and the thing stays');
   assert.notEqual(save('garage', 'Drill').id, first.id, 'another place is another thing');
   const two = addItems(db, { ...ctx, place: 'attic', items: [{ name: 'lamp' }, { name: 'Lamp' }, { name: 'fan' }] });
@@ -213,7 +214,7 @@ test('a used up thing saved again is there again: the 0 goes, a real number stay
   const { db, a, ctx, save } = home();
   const ketchup = save('fridge', { name: 'Ketchup', count: 0 });
   const eggs = save('fridge', { name: 'Eggs', count: 6 });
-  const counts = () => [ketchup, eggs].map((i) => getItem(db, a.home.id, i.id).count);
+  const counts = () => [ketchup, eggs].map((i) => getItem(db, a.home.id, i.id, SYSTEM).count);
   assert.deepEqual(counts(), [0, 6]);
   addItems(db, { ...ctx, place: 'fridge', items: [{ name: 'ketchup' }, { name: 'eggs' }] });
   assert.deepEqual(counts(), [null, 6], 'seen in the fridge: not used up, how many is not known');
@@ -228,7 +229,7 @@ test('after shopping: what was used up is back under its old name, what was on t
   const coffee = save('shopping list', 'coffee');
   const [back, bought] = addItems(db, { ...ctx, place: 'fridge', items: [{ name: 'egg' }, { name: 'Milk' }] }).items;
   assert.deepEqual([back.id, back.name, back.count], [eggs.id, 'Eggs', null]);
-  const get = (item) => getItem(db, a.home.id, item.id);
+  const get = (item) => getItem(db, a.home.id, item.id, SYSTEM);
   assert.deepEqual([bought.place, get(milk), get(coffee)?.place], ['fridge', null, 'shopping list']);
   assert.equal(undoLast(db, ctx).ok, true);
   assert.deepEqual([get(eggs).count, get(milk)?.place, get(bought)], [0, 'shopping list', null]);
@@ -244,10 +245,10 @@ test('saved again with a new photo: the newer photo, undo brings the older one b
   assert.deepEqual([again.id, again.photo_id, again.held_by], [tent.id, 'p2', null]);
   assert.equal(save('attic', 'Tent').photo_id, 'p2', 'without a photo the old one stays');
   undoLast(db, ctx); // nothing had changed: nothing to put back, and the tent is not removed
-  assert.equal(getItem(db, a.home.id, tent.id).photo_id, 'p2');
+  assert.equal(getItem(db, a.home.id, tent.id, SYSTEM).photo_id, 'p2');
   save('attic', 'Tent', { photoId: 'p1' });
   undoLast(db, ctx);
-  assert.equal(getItem(db, a.home.id, tent.id).photo_id, 'p2');
+  assert.equal(getItem(db, a.home.id, tent.id, SYSTEM).photo_id, 'p2');
 });
 
 // ---- "my room" ----
@@ -259,10 +260,10 @@ test('"Member 2\'s room" follows when Member 2 gives a name, and Member 21 is so
   const bag = save("Member 2's room", 'gym bag');
   const ski = save("Member 21's room", 'skis');
   setMemberName(db, b.member.id, 'Tom');
-  assert.equal(getItem(db, a.home.id, bag.id).place, "Tom's room");
-  assert.equal(getItem(db, a.home.id, ski.id).place, "Member 21's room");
+  assert.equal(getItem(db, a.home.id, bag.id, SYSTEM).place, "Tom's room");
+  assert.equal(getItem(db, a.home.id, ski.id, SYSTEM).place, "Member 21's room");
   setMemberName(db, b.member.id, 'Thomas');
-  assert.equal(getItem(db, a.home.id, bag.id).place, "Tom's room", 'a later name change leaves the words of a place alone');
+  assert.equal(getItem(db, a.home.id, bag.id, SYSTEM).place, "Tom's room", 'a later name change leaves the words of a place alone');
 });
 
 // ---- through the app ----

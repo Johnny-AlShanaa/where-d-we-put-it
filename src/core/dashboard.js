@@ -6,7 +6,8 @@ import { baseLang, languageOptions, SUPPORTED_LANGS } from '../lang.js';
 import { canDelete, canErase, getHome, getMember, listMembers, memberNames, setMemberName, setMemberPreferredLang, setMemberRights } from './homes.js';
 import { addInvite, listInvites, removeInvite } from './invites.js';
 import { listJoinRequests } from './joins.js';
-import { CATALOG_LIMIT, deleteItem, getItem, moveItem, undoGroup } from './items.js';
+import { CATALOG_LIMIT, deleteItem, getItem, moveItem, photoShowsHidden, undoGroup } from './items.js';
+import { canSee, lazyMembers, secretOf, stillSecret } from './secret.js';
 import { keyedHash, newToken, TOKEN_RE } from './secrets.js';
 
 export const TOKEN_TTL_MS = 15 * 60 * 1000;
@@ -137,24 +138,30 @@ export function homeSnapshot(db, { homeId, memberId, now = Date.now(), hiddenLan
     can_erase: canErase(m),
   }));
   const invites = listInvites(db, homeId).map(inviteView);
+  // Only the things this member may see: a present kept secret from them is not in the list at all, and has no photo.
+  const kept = lazyMembers(db, homeId);
   const items = db
     .prepare(
-      `SELECT i.id, i.name, i.place, i.description, i.added_by, i.updated_at, i.held_by, i.held_since, i.count, (p.id IS NOT NULL) AS has_photo
+      `SELECT i.id, i.home_id, i.name, i.place, i.description, i.added_by, i.updated_at, i.held_by, i.held_since, i.count,
+              i.secret, i.secret_until, i.photo_id, (p.id IS NOT NULL) AS has_photo
        FROM items i LEFT JOIN photos p ON p.id = i.photo_id AND p.home_id = i.home_id
-       WHERE i.home_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC, i.rowid DESC LIMIT ?`,
+       WHERE i.home_id = ? AND i.deleted_at IS NULL ORDER BY i.updated_at DESC, i.rowid DESC`,
     )
-    .all(homeId, CATALOG_LIMIT)
+    .all(homeId)
+    .filter((r) => canSee(kept, r, memberId, now))
+    .slice(0, CATALOG_LIMIT)
     .map((r) => ({
       id: r.id,
       name: r.name,
       place: r.place,
       description: r.description,
-      has_photo: Boolean(r.has_photo),
+      has_photo: Boolean(r.has_photo) && !photoShowsHidden(db, homeId, r.photo_id, memberId, now, kept),
       saved_by: names.get(r.added_by) || 'Someone',
       updated_at: r.updated_at,
       held_by: r.held_by ?? null,
       held_since: r.held_by ? (r.held_since ?? r.updated_at) : null,
       count: r.count ?? null,
+      secret: stillSecret(kept, r, now) ? secretView(r, memberId, names) : null,
     }));
   return {
     home: { name: home.name ?? null, invite_code: home.invite_code },
@@ -164,6 +171,19 @@ export function homeSnapshot(db, { homeId, memberId, now = Date.now(), hiddenLan
     items,
     languages: languageOptions({ hidden: hiddenLangs, inUse: languagesInUse(db, homeId), alwaysHide }),
     me: { member_id: me.id, role: me.role },
+  };
+}
+
+/**
+ * What a page shows of a secret: who it is kept from (display names, empty = everyone else), the last secret day, and
+ * whether the member who asks is the one who keeps it. Only ever built for a thing the member may see.
+ */
+function secretView(row, memberId, names) {
+  const s = secretOf(row);
+  return {
+    from: Array.isArray(s.from) ? s.from.map((id) => names.get(id) || 'Someone') : [],
+    until: row.secret_until ?? null,
+    mine: s.by === memberId,
   };
 }
 
@@ -230,7 +250,7 @@ export function setHomeMemberName(db, { homeId, memberId, name }) {
  * not an undo step of the owner (their own last chat action stays undoable).
  */
 export function deleteHomeItem(db, { homeId, ownerId, itemId, now = Date.now() }) {
-  const done = deleteItem(db, { home: homeId, member: ownerId, itemId, undo: undoGroup(), now });
+  const done = deleteItem(db, { home: homeId, member: ownerId, viewer: ownerId, itemId, undo: undoGroup(), now });
   return done ? { ok: true } : { ok: false, reason: 'not_found' };
 }
 
@@ -242,17 +262,21 @@ export function deleteHomeItem(db, { homeId, ownerId, itemId, now = Date.now() }
  */
 export function moveHomeItem(db, { homeId, ownerId, itemId, place, from, now = Date.now() }) {
   return transaction(db, () => {
-    const item = getItem(db, homeId, itemId);
+    const item = getItem(db, homeId, itemId, ownerId, now); // a secret kept from this member answers like an id that does not exist
     if (!item) return { ok: false, reason: 'not_found' };
     if (from !== undefined && from !== item.place) return { ok: false, reason: 'place_changed', place: item.place };
-    const moved = moveItem(db, { home: homeId, member: ownerId, itemId, newPlace: place, back: true, now });
+    const moved = moveItem(db, { home: homeId, member: ownerId, viewer: ownerId, itemId, newPlace: place, back: true, now });
     return moved ? { ok: true, place: moved.place } : { ok: false, reason: 'not_found' };
   });
 }
 
-/** The stored photo of an item of this home, or null: `{id, path, mime}` (read it with readPhotoBytes from photo-files.js). */
-export function photoOfItem(db, homeId, itemId) {
-  if (typeof itemId !== 'string') return null;
+/**
+ * The stored photo of an item of this home, or null: `{id, path, mime}` (read it with readPhotoBytes from photo-files.js).
+ * Null too when the viewer may not see the item, or when the photo is also the photo of a thing they may not see.
+ */
+export function photoOfItem(db, homeId, itemId, viewer, now = Date.now()) {
+  const item = getItem(db, homeId, itemId, viewer, now);
+  if (!item || !item.photo_id || photoShowsHidden(db, homeId, item.photo_id, viewer, now)) return null;
   const row = db
     .prepare(
       `SELECT p.id AS id, p.path AS path, p.mime AS mime FROM items i JOIN photos p ON p.id = i.photo_id AND p.home_id = i.home_id

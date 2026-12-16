@@ -34,6 +34,7 @@ import {
   photosForItems,
 } from '../src/core/items.js';
 
+import { SYSTEM } from '../src/core/secret.js';
 const NOW = 1_800_000_000_000;
 
 function world() {
@@ -167,7 +168,7 @@ test('addItems stores items, history and the catalog has the exact brain shape',
   });
   assert.equal(r.items.length, 2);
   assert.equal(r.items[0].place, 'garage, top shelf');
-  const cat = catalog(db, home.id);
+  const cat = catalog(db, home.id, SYSTEM);
   assert.equal(cat.length, 2);
   const lights = cat.find((c) => c.name === 'Christmas lights');
   assert.deepEqual(Object.keys(lights).sort(), ['added_by_name', 'description', 'id', 'name', 'place', 'seasonal', 'tags', 'updated_at']);
@@ -175,7 +176,7 @@ test('addItems stores items, history and the catalog has the exact brain shape',
   assert.equal(lights.seasonal, 'christmas');
   assert.equal(lights.added_by_name, 'Member 1');
   assert.equal(lights.updated_at, new Date(NOW).toISOString());
-  const history = historyFor(db, lights.id);
+  const history = historyFor(db, lights.id, SYSTEM);
   assert.deepEqual(history.map((h) => [h.action, h.to_place]), [['add', 'garage, top shelf']]);
 });
 
@@ -194,7 +195,7 @@ test('places lists distinct places, most recent first, case-insensitive', () => 
   addItems(db, { home, member: owner, place: 'Garage', items: [{ name: 'a' }], now: NOW });
   addItems(db, { home, member: owner, place: 'kitchen drawer', items: [{ name: 'b' }], now: NOW + 10 });
   addItems(db, { home, member: owner, place: 'garage', items: [{ name: 'c' }], now: NOW + 20 });
-  assert.deepEqual(places(db, home.id), ['garage', 'kitchen drawer']);
+  assert.deepEqual(places(db, home.id, SYSTEM), ['garage', 'kitchen drawer']);
 });
 
 test('move and rename write history and update the catalog', () => {
@@ -203,10 +204,10 @@ test('move and rename write history and update the catalog', () => {
   const id = items[0].id;
   assert.equal(moveItem(db, { home, member: owner, itemId: id, newPlace: 'garage', now: NOW + 1 }).place, 'garage');
   assert.equal(renameItem(db, { home, member: owner, itemId: id, newName: 'big spade', now: NOW + 2 }).name, 'big spade');
-  assert.deepEqual(historyFor(db, id).map((h) => h.action), ['add', 'move', 'rename']);
-  assert.equal(historyFor(db, id)[1].from_place, 'shed');
-  assert.equal(historyFor(db, id)[1].to_place, 'garage');
-  assert.equal(catalog(db, home.id)[0].place, 'garage');
+  assert.deepEqual(historyFor(db, id, SYSTEM).map((h) => h.action), ['add', 'move', 'rename']);
+  assert.equal(historyFor(db, id, SYSTEM)[1].from_place, 'shed');
+  assert.equal(historyFor(db, id, SYSTEM)[1].to_place, 'garage');
+  assert.equal(catalog(db, home.id, SYSTEM)[0].place, 'garage');
 });
 
 test('deleteItem is a soft delete: gone from the catalog, row and history stay', () => {
@@ -214,10 +215,10 @@ test('deleteItem is a soft delete: gone from the catalog, row and history stay',
   const { items } = addItems(db, { home, member: owner, place: 'shed', items: [{ name: 'spade' }], now: NOW });
   const id = items[0].id;
   assert.ok(deleteItem(db, { home, member: owner, itemId: id, now: NOW + 1 }));
-  assert.equal(catalog(db, home.id).length, 0);
-  assert.equal(getItem(db, home.id, id), null);
+  assert.equal(catalog(db, home.id, SYSTEM).length, 0);
+  assert.equal(getItem(db, home.id, id, SYSTEM), null);
   assert.ok(db.prepare('SELECT deleted_at FROM items WHERE id = ?').get(id).deleted_at);
-  assert.deepEqual(historyFor(db, id).map((h) => h.action), ['add', 'delete']);
+  assert.deepEqual(historyFor(db, id, SYSTEM).map((h) => h.action), ['add', 'delete']);
   assert.equal(deleteItem(db, { home, member: owner, itemId: id }), null);
 });
 
@@ -229,7 +230,7 @@ test('items of another home cannot be moved, renamed or deleted', () => {
   assert.equal(moveItem(db, { home, member: owner, itemId: id, newPlace: 'x' }), null);
   assert.equal(renameItem(db, { home, member: owner, itemId: id, newName: 'x' }), null);
   assert.equal(deleteItem(db, { home, member: owner, itemId: id }), null);
-  assert.equal(getItem(db, other.home.id, id).place, 'attic');
+  assert.equal(getItem(db, other.home.id, id, SYSTEM).place, 'attic');
 });
 
 // ---- undo ----
@@ -237,29 +238,29 @@ test('items of another home cannot be moved, renamed or deleted', () => {
 test('undo reverts the last action of a member: move, then add, then nothing left', () => {
   const { db, home, owner } = world();
   const { items } = addItems(db, { home, member: owner, place: 'shed', items: [{ name: 'spade' }, { name: 'rake' }], now: NOW });
-  assert.match(lastAction(db, owner, home).summary, /Saved spade, rake in shed/);
+  assert.match(lastAction(db, owner, home, SYSTEM).summary, /Saved spade, rake in shed/);
   moveItem(db, { home, member: owner, itemId: items[0].id, newPlace: 'garage', now: NOW + 1 });
-  assert.match(lastAction(db, owner, home).summary, /Moved spade from shed to garage/);
+  assert.match(lastAction(db, owner, home, SYSTEM).summary, /Moved spade from shed to garage/);
 
   const first = undoLast(db, { home, member: owner, now: NOW + 2 });
   assert.equal(first.ok, true);
-  assert.equal(getItem(db, home.id, items[0].id).place, 'shed');
+  assert.equal(getItem(db, home.id, items[0].id, SYSTEM).place, 'shed');
   // only the last action is kept: the add can no longer be undone
   assert.deepEqual(undoLast(db, { home, member: owner }), { ok: false });
-  assert.equal(catalog(db, home.id).length, 2);
+  assert.equal(catalog(db, home.id, SYSTEM).length, 2);
 });
 
 test('undo of an add removes all its items; undo of a delete brings the item back', () => {
   const { db, home, owner } = world();
   addItems(db, { home, member: owner, place: 'shed', items: [{ name: 'spade' }, { name: 'rake' }], now: NOW });
   assert.equal(undoLast(db, { home, member: owner, now: NOW + 1 }).ok, true);
-  assert.equal(catalog(db, home.id).length, 0);
+  assert.equal(catalog(db, home.id, SYSTEM).length, 0);
 
   const { items } = addItems(db, { home, member: owner, place: 'attic', items: [{ name: 'lamp' }], now: NOW + 2 });
   deleteItem(db, { home, member: owner, itemId: items[0].id, now: NOW + 3 });
   undoLast(db, { home, member: owner, now: NOW + 4 });
-  assert.equal(getItem(db, home.id, items[0].id).name, 'lamp');
-  assert.deepEqual(historyFor(db, items[0].id).map((h) => h.action), ['add', 'delete', 'restore']);
+  assert.equal(getItem(db, home.id, items[0].id, SYSTEM).name, 'lamp');
+  assert.deepEqual(historyFor(db, items[0].id, SYSTEM).map((h) => h.action), ['add', 'delete', 'restore']);
 });
 
 test('undo is per member and a group of changes is one undo step', () => {
@@ -274,7 +275,7 @@ test('undo is per member and a group of changes is one undo step', () => {
   moveItem(db, { home, member: owner, itemId: items[1].id, newPlace: 'y', undo: group, now: NOW + 3 });
   commitUndo(db, { home, member: owner, group, now: NOW + 4 });
   assert.equal(undoLast(db, { home, member: owner, now: NOW + 5 }).ok, true);
-  assert.deepEqual(catalog(db, home.id).map((c) => c.place), ['shed', 'shed']);
+  assert.deepEqual(catalog(db, home.id, SYSTEM).map((c) => c.place), ['shed', 'shed']);
 });
 
 // ---- pending ----
@@ -308,9 +309,9 @@ test('photosForItems: same home, with a photo, one per distinct photo, at most 3
   const others = ['p2', 'p3', 'p4'].map((p, i) => addItems(db, { home, member: owner, place: 'x', items: [{ name: `n${i}` }], photoId: p, now: NOW }).items[0]);
   const noPhoto = addItems(db, { home, member: owner, place: 'x', items: [{ name: 'plain' }], now: NOW }).items[0];
   const ids = [box[0].id, box[1].id, noPhoto.id, 'unknown-id', ...others.map((o) => o.id)];
-  const got = photosForItems(db, home.id, ids, 3);
+  const got = photosForItems(db, home.id, ids, SYSTEM, 3);
   assert.deepEqual(got.map((g) => g.photoId), ['p1', 'p2', 'p3']);
-  assert.deepEqual(photosForItems(db, 'another-home', ids), []);
+  assert.deepEqual(photosForItems(db, 'another-home', ids, SYSTEM), []);
 });
 
 test('forgetAll removes items, history, photo rows, pending and undo, and returns the file paths', () => {
@@ -325,11 +326,11 @@ test('forgetAll removes items, history, photo rows, pending and undo, and return
   const paths = forgetAll(db, home);
   assert.deepEqual(paths.sort(), ['photos/h/p1.jpg', 'photos/h/p2.jpg']);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM items WHERE home_id = ?').get(home.id).n, 0);
-  assert.equal(historyFor(db, items[0].id).length, 0);
+  assert.equal(historyFor(db, items[0].id, SYSTEM).length, 0);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM photos WHERE home_id = ?').get(home.id).n, 0);
   assert.equal(getPending(db, owner, NOW), null);
-  assert.equal(lastAction(db, owner, home), null);
-  assert.equal(catalog(db, other.home.id).length, 1, 'other homes are untouched');
+  assert.equal(lastAction(db, owner, home, SYSTEM), null);
+  assert.equal(catalog(db, other.home.id, SYSTEM).length, 1, 'other homes are untouched');
   assert.ok(getMemberBySender(db, 'hash-a'), 'members stay');
 });
 

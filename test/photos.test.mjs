@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { getPending, setPending, catalog, insertPhoto } from '../src/core/items.js';
 import { makeWorld, decision, chatIdFor, memberRowByChat, itemRowsNamed, textThenMedia } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 
 const memberOf = (w) => memberRowByChat(w.db, chatIdFor(A));
@@ -105,7 +106,7 @@ test('three photos and three places in the same order: each photo goes with its 
     ],
   });
   await w.send(A, 'drawer, shelf, box 7', photos('u1', 'u2', 'u3'));
-  const rows = catalog(w.db, homeOf(w));
+  const rows = catalog(w.db, homeOf(w), SYSTEM);
   const place = (name) => rows.find((c) => c.name === name).place;
   assert.deepEqual([place('passport'), place('camera'), place('cables')], ['desk, drawer', 'living room, shelf', 'box 7']);
   assert.equal(photoOfItem(w, 'passport'), m.idOf('u1'));
@@ -129,7 +130,7 @@ test('photos of the same box from different angles: the items the model lists on
   assert.equal(photoOfItem(w, 'cables'), m.idOf('u1'));
   assert.equal(photoOfItem(w, 'charger'), m.idOf('u3'));
 
-  const charger = catalog(w.db, homeOf(w)).find((c) => c.name === 'charger');
+  const charger = catalog(w.db, homeOf(w), SYSTEM).find((c) => c.name === 'charger');
   w.brain.next = decision({ reply: 'The charger is in the blue box.', show_photos: [charger.id] });
   const later = await w.send(A, 'where is the charger?');
   assert.ok(textThenMedia(later));
@@ -157,10 +158,10 @@ test('a save from several photos is one undo step', async () => {
     actions: [addAction('garage', ['drill'], { use_photo: true, photo: 1 }), addAction('garage', ['ladder'], { use_photo: true, photo: 2 })],
   });
   await w.send(A, 'garage', photos('u1', 'u2'));
-  assert.equal(catalog(w.db, homeOf(w)).length, 2);
+  assert.equal(catalog(w.db, homeOf(w), SYSTEM).length, 2);
   w.brain.next = decision({ reply: 'Undone.', actions: [{ type: 'undo' }] });
   await w.send(A, 'undo');
-  assert.equal(catalog(w.db, homeOf(w)).length, 0, 'both groups were undone together');
+  assert.equal(catalog(w.db, homeOf(w), SYSTEM).length, 0, 'both groups were undone together');
   await w.cleanup();
 });
 
@@ -184,7 +185,7 @@ test('photos sent back with an answer stay at most 3', async () => {
     actions: ['a', 'b', 'c', 'd', 'e'].map((name, i) => addAction('garage', [name], { use_photo: true, photo: i + 1 })),
   });
   await w.send(A, 'garage', photos('u1', 'u2', 'u3', 'u4', 'u5'));
-  const ids = ['a', 'b', 'c', 'd', 'e'].map((name) => catalog(w.db, homeOf(w)).find((c) => c.name === name).id);
+  const ids = ['a', 'b', 'c', 'd', 'e'].map((name) => catalog(w.db, homeOf(w), SYSTEM).find((c) => c.name === name).id);
   w.brain.next = decision({ reply: 'All five are in the garage.', show_photos: ids });
   const r = await w.send(A, 'what is in the garage?');
   assert.equal(r.parts.length, 4, 'one text and three photos');
@@ -299,7 +300,7 @@ test('the places can differ per photo in the answer too', async () => {
     actions: [addAction('garage', ['drill'], { use_photo: true, photo: 1 }), addAction('office safe', ['passport'], { use_photo: true, photo: 2 })],
   });
   await w.send(A, 'garage and the office safe');
-  const rows = catalog(w.db, homeOf(w));
+  const rows = catalog(w.db, homeOf(w), SYSTEM);
   assert.equal(rows.find((c) => c.name === 'passport').place, 'office safe');
   assert.equal(photoOfItem(w, 'passport'), m.idOf('u2'));
   assert.equal(photoOfItem(w, 'drill'), m.idOf('u1'));

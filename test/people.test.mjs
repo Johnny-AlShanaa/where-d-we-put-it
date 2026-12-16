@@ -18,6 +18,7 @@ import { openDb } from '../src/store.js';
 import { chatIdFor, decision, fakeBrain, fakeMedia, homeCodeOfChat, joinWithApproval, makeWorld, memberRowByChat } from './helpers.mjs';
 import { findInFiles, KEY_A, tempDir } from './protect-helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 delete process.env.TURNS_SALT; // the sender salt then lives in the database, which is the case the scan below checks
 
 const A = '+10000000001'; // the owner
@@ -170,7 +171,7 @@ test('"Member N" is a number that stays: nobody else becomes Member 2 when Membe
   const w = await household([B, C, D]);
   const home = memberOf(w, A).home_id;
   for (const [who, thing] of [[A, 'a1'], [B, 'b1'], [C, 'c1'], [D, 'd1']]) await say(w, who, thing, decision({ actions: [add('shed', thing)] }));
-  const label = (name) => catalog(w.db, home).find((r) => r.name === name).added_by_name;
+  const label = (name) => catalog(w.db, home, SYSTEM).find((r) => r.name === name).added_by_name;
   assert.deepEqual(['a1', 'b1', 'c1', 'd1'].map(label), ['Member 1', 'Member 2', 'Member 3', 'Member 4']);
 
   assert.deepEqual(removeMember(w.db, home, memberOf(w, B).id), { ok: true });
@@ -191,7 +192,7 @@ test('two members with the same name are told apart by their number, in the cata
   assert.deepEqual([...memberNames(w.db, home).values()], ['Tom (#1)', 'tom (#2)']);
   await say(w, A, 'drill', decision({ actions: [add('garage', 'drill')] }));
   await say(w, B, 'tent', decision({ actions: [add('attic', 'tent')] }));
-  assert.deepEqual(catalog(w.db, home).map((r) => r.added_by_name).sort(), ['Tom (#1)', 'tom (#2)']);
+  assert.deepEqual(catalog(w.db, home, SYSTEM).map((r) => r.added_by_name).sort(), ['Tom (#1)', 'tom (#2)']);
   const list = await collectHomeList(w.db, home, { dataDir: w.dataDir });
   assert.deepEqual(list.items.map((i) => i.savedBy).sort(), ['Tom (#1)', 'tom (#2)']);
   // a member named like the word for a removed one is not mistaken for it
@@ -239,7 +240,7 @@ test('the name answers the question: bare "Tom", or "Tom, and the keys are in th
   const r2 = await say(w2, A, 'Tom, and the keys are in the drawer', decision({ reply: 'Hi Tom. Saved the keys.', actions: [{ type: 'set_my_name', name: 'Tom' }, add('drawer', 'keys')] }));
   assert.equal(text(r2), 'Hi Tom. Saved the keys.', 'no second question after the answer');
   assert.equal(memberOf(w2, A).display_name, 'Tom');
-  assert.deepEqual(catalog(w2.db, memberOf(w2, A).home_id).map((i) => i.name).sort(), ['keys', 'scissors']);
+  assert.deepEqual(catalog(w2.db, memberOf(w2, A).home_id, SYSTEM).map((i) => i.name).sort(), ['keys', 'scissors']);
   await w.cleanup();
   await w2.cleanup();
 });
@@ -436,8 +437,8 @@ async function twoPeople(options) {
   return w;
 }
 const right = (w, who, rights) => setMemberRights(w.db, memberOf(w, who).id, rights);
-const itemsLeft = (w) => catalog(w.db, memberOf(w, A).home_id).map((i) => i.name).sort();
-const deleteAction = (w, name) => ({ type: 'delete_item', item_id: catalog(w.db, memberOf(w, A).home_id).find((i) => i.name === name).id });
+const itemsLeft = (w) => catalog(w.db, memberOf(w, A).home_id, SYSTEM).map((i) => i.name).sort();
+const deleteAction = (w, name) => ({ type: 'delete_item', item_id: catalog(w.db, memberOf(w, A).home_id, SYSTEM).find((i) => i.name === name).id });
 
 test('rights: members start with delete on and erase off, the owner has both whatever is stored, and the owner\'s rights cannot be changed', async () => {
   const w = await twoPeople();
@@ -611,7 +612,7 @@ test('delete: with the right (the default) it works; the owner always may; a mov
 
   const w2 = await twoPeople();
   right(w2, B, { canDelete: false });
-  const tent = catalog(w2.db, memberOf(w2, A).home_id).find((i) => i.name === 'tent');
+  const tent = catalog(w2.db, memberOf(w2, A).home_id, SYSTEM).find((i) => i.name === 'tent');
   const moved = await say(w2, B, 'the tent is in the attic', decision({ reply: 'Moved.', actions: [{ type: 'move_item', item_id: tent.id, new_place: 'attic' }] }));
   assert.equal(text(moved), 'Moved.');
   await w.cleanup();

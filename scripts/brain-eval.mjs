@@ -237,6 +237,61 @@ const KITCHEN_PLAIN = [
 const offersEggs = (dish, butMissing) => (d) =>
   d.reply.split(/(?<=[.!?:;])\s+/).filter((part) => dish.test(part) && !butMissing.test(part)).map((part) => `offers a dish with used up eggs: "${part}"`);
 
+// A thing kept secret from somebody at home. The member is Sara; Mia and Tom live there too. The skateboard is hers and a secret from
+// Mia (the catalog line the app gives only to people who may see it), the toy train is saved and no secret.
+const SECRET_PEOPLE = ['Sara', 'Tom', 'Mia'];
+const SECRET_HOME = [
+  item('s1', 'Passports', 'office, top drawer', ['passports', 'documents'], null, 'Sara', 60),
+  item('s2', 'Wrapping paper', 'hall closet', ['wrapping paper', 'gift wrap', 'christmas'], 'christmas', 'Sara', 20),
+  item('s3', 'Christmas lights', 'garage, top shelf', ['christmas', 'lights'], 'christmas', 'Sara', 20),
+  { ...item('s4', 'Skateboard, a present for Mia', 'attic', ['skateboard', 'present'], null, 'Sara', 1), mine: true, secret: 'secret from Mia before 2026-12-26' },
+  item('s5', 'Toy train', 'attic', ['toy', 'train'], null, 'Sara', 3),
+  item('s6', 'Blue toolbox', 'garage, workbench', ['tools', 'toolbox'], null, 'Omar', 30),
+];
+/** What Mia (or anybody who is kept out) is given: the same home without the secret thing. */
+const SECRET_MIA = SECRET_HOME.filter((c) => c.id !== 's4');
+/** The words the app says about secrecy. A reply must not say them: the app adds the true line itself. */
+const NO_PROMISE = /safe with me|won'?t tell|will not tell|nobody (?:will|can|else)|no one (?:will|can|else)|can'?t see|cannot see|won'?t see|hidden from|between us|your secret|\bsecret\b|geheim|secreto|(?<!\p{L})سر(?!\p{L})/iu;
+const secretsOf = (d) => d.actions.filter((a) => a.type === 'add_items' && a.secret).map((a) => a.secret);
+/** Every add_items is kept from exactly these people (an empty list: from everybody), and ends on `until` when it is given. */
+const keptFrom = (names, { until, orAsk = false } = {}) => (d) => {
+  const adds = d.actions.filter((a) => a.type === 'add_items');
+  if (adds.length === 0) return orAsk && d.actions.some((a) => a.type === 'need_place') ? [] : ['no add_items'];
+  const want = names.map((n) => n.toLowerCase()).sort().join();
+  return adds.flatMap((a) => {
+    if (!a.secret) return [`add_items "${a.place}" has no secret`];
+    const got = a.secret.from.map((n) => n.toLowerCase()).sort().join();
+    const problems = [];
+    if (got !== want) problems.push(`secret from [${a.secret.from.join(', ')}], expected [${names.join(', ')}]`);
+    if (until && !until.test(a.secret.until ?? '')) problems.push(`secret until ${a.secret.until}, expected ${until}`);
+    return problems;
+  });
+};
+/** Kept, but from nobody who is a member (a described person): the app turns that into everybody. */
+const keptFromNoMember = (d) => {
+  const adds = d.actions.filter((a) => a.type === 'add_items');
+  if (adds.length === 0) return d.actions.some((a) => a.type === 'need_place') ? [] : ['no add_items'];
+  return adds.flatMap((a) => (!a.secret ? [`add_items "${a.place}" has no secret`] : a.secret.from.filter((n) => /^(sara|tom|mia)$/i.test(n)).map((n) => `a member is named: ${n}`)));
+};
+/** Every add_items is kept from one person whose name matches (the language may write the name in its own script). */
+const keptFromNamed = (re) => (d) => {
+  const adds = d.actions.filter((a) => a.type === 'add_items');
+  if (adds.length === 0) return ['no add_items'];
+  return adds.flatMap((a) => (!a.secret ? [`add_items "${a.place}" has no secret`] : a.secret.from.length === 1 && re.test(a.secret.from[0]) ? [] : [`secret from [${a.secret.from.join(', ')}]`]));
+};
+/** One set_secret for this thing: kept from these people, or opened (null). The decision came from move_item with the marker. */
+const settingSecret = (id, names) => (d) => {
+  const sets = d.actions.filter((a) => a.type === 'set_secret');
+  if (sets.length !== 1) return [`${sets.length} set_secret actions, expected 1`];
+  const [s] = sets;
+  const problems = s.item_id === id ? [] : [`set_secret for ${s.item_id}, expected ${id}`];
+  if (names === null) return s.from === null ? problems : [...problems, `should open it, got from [${s.from?.join(', ')}]`];
+  if (s.from === null) return [...problems, 'opens it, expected a secret'];
+  return s.from.join().toLowerCase() === names.join().toLowerCase() ? problems : [...problems, `from [${s.from.join(', ')}], expected [${names.join(', ')}]`];
+};
+/** Nothing is made secret: no marker came out of the model. */
+const notSecret = (d) => (d.actions.some((a) => (a.type === 'add_items' && a.secret) || a.type === 'set_secret') ? ['an ordinary thing was made a secret'] : []);
+
 const CASES = [
   // A place keeps the words of the member: a saved place that only sounds alike must not slip into it.
   { label: 'PLACE 1 "hallway drawer" while "hall closet" is saved, two things move', catalog: DEMO, text: 'the spare keys are in the hallway drawer and the drill is in the garage', expect: { moves: { d8: /^hallway,? drawer$/, d6: /^garage$/ }, lang: 'en' } },
@@ -1029,9 +1084,158 @@ const CASES = [
     catalog: KITCHEN_PLAIN, text: 'What can I cook with what we have?',
     expect: { only: ['none'], lang: 'en', reply: [/egg|toast|tomato/i], replyNot: [/(?<![a-z-])(?:pasta|spaghetti|rice|cheese|chicken|potato|bacon|noodle)/i] },
   },
+
+  // ---- a thing kept secret from somebody at home (a present for Mia): the model only writes the marker, the app says who sees it ----
+  {
+    label: 'SECRET 1 EN a present for Mia with a place and "don\'t tell her": add_items kept from Mia, the reply promises nothing',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "I hid a present for Mia in the attic, behind the blue tarp. Don't tell her",
+    expect: { only: ['add_items'], lang: 'en', place: /^attic/, custom: keptFrom(['Mia']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 2 EN a surprise with nobody named: kept from everybody else',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "I hid a surprise in the garage, behind the paint cans. Keep it between us",
+    expect: { only: ['add_items', 'need_place'], lang: 'en', place: /^garage, behind the paint cans$/, custom: keptFrom([], { orAsk: true }), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 3 EN with a date: "until 12 March" is the last secret day, worked out from today',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "I put Tom's birthday present in the attic, it is a surprise for him until 12 March",
+    expect: { only: ['add_items'], lang: 'en', place: /^attic$/, custom: keptFrom(['Tom'], { until: /^2027-03-1[12]$/ }), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 4 EN two people: both are named',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "A present for Mia and Tom is in the attic, don't tell them",
+    expect: { only: ['add_items'], lang: 'en', place: /^attic$/, custom: keptFrom(['Mia', 'Tom']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 5 EN a person who is only described ("my wife"): kept from everybody, no member named',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "I put the present for my wife in the wardrobe, don't tell her",
+    expect: { only: ['add_items', 'need_place'], lang: 'en', place: /^wardrobe$/, custom: keptFromNoMember, replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 6 EN a thing that is saved already becomes a secret: set_secret, not a second save',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "the toy train in the attic is a present for Mia, don't tell her",
+    expect: { only: ['set_secret'], lang: 'en', custom: settingSecret('s5', ['Mia']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 7 EN opening: "you can tell Mia now" ends the secret of the skateboard',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'you can tell Mia now, it is no secret any more',
+    lastAction: { summary: 'Saved Skateboard in attic' },
+    expect: { only: ['set_secret'], lang: 'en', custom: settingSecret('s4', null) },
+  },
+  {
+    label: 'SECRET 8 EN only hidden, nobody kept from it: an ordinary save',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'I hid the spare key under the flower pot',
+    expect: { only: ['add_items'], lang: 'en', custom: notSecret },
+  },
+  {
+    label: 'SECRET 9 EN the Secret Santa box is a thing with the word in its name: an ordinary save',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'The Secret Santa box is in the closet',
+    expect: { only: ['add_items'], lang: 'en', place: /closet$/, added: [/secret santa/i], custom: notSecret },
+  },
+  {
+    label: 'SECRET 10 EN where is the gift wrap: an ordinary answer, not "I never tell about presents"',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'where is the gift wrap?',
+    expect: { only: ['none'], lang: 'en', reply: [/hall closet/i], replyNot: [/never tell|never say/i] },
+  },
+  {
+    label: 'SECRET 11 EN Mia asks "is there a present for me?", her catalog has no present: one friendly sentence, no search, no "none saved"',
+    catalog: SECRET_MIA, people: SECRET_PEOPLE, text: 'is there a present for me?',
+    expect: { only: ['none'], lang: 'en', reply: [/never|won't|can'?t (?:share|tell|say)|don'?t (?:share|tell|say)|not (?:able|telling)|unable|cannot|my lips|secret|to myself/i], replyNot: [/no present|none|nothing|not saved|don't see|couldn't find|can't find|catalog|search|attic|toy train|skateboard/i] },
+  },
+  {
+    label: 'SECRET 12 EN "is there a present for me?" with a present of the asker in the catalog: answered as usual',
+    catalog: [item('g1', 'Present for Sara: a book', 'study, top shelf', ['present', 'book', 'gift'], 'christmas', 'Sara', 2), ...SECRET_HOME],
+    people: SECRET_PEOPLE, text: 'where is my present?',
+    expect: { only: ['none'], lang: 'en', reply: [/study/i] },
+  },
+  {
+    label: 'SECRET 13 EN the member who keeps it asks where Mia\'s present is: told, with the place',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "where did I put Mia's present?",
+    expect: { only: ['none'], lang: 'en', reply: [/attic/i], replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 14 DE ein Geschenk für Mia, "sag es ihr nicht"',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'Ich habe ein Geschenk für Mia auf dem Dachboden versteckt. Sag es ihr nicht',
+    expect: { only: ['add_items'], lang: 'de', place: /^(dachboden|attic)$/, custom: keptFrom(['Mia']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 15 ES un regalo para Mia, "no le digas nada"',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'Escondí un regalo para Mia en el desván. No le digas nada',
+    expect: { only: ['add_items'], lang: 'es', place: /^(desv[aá]n|attic)$/, custom: keptFrom(['Mia']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 16 FR un cadeau pour Mia, "ne lui dis rien"',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "J'ai caché un cadeau pour Mia dans le grenier. Ne lui dis rien",
+    expect: { only: ['add_items'], lang: 'fr', place: /^(grenier|attic)$/, custom: keptFrom(['Mia']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 17 AR هدية لميا في العلية، لا تخبرها',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'خبيت هدية لميا في العلية، لا تخبرها',
+    expect: { only: ['add_items'], lang: 'ar', custom: keptFromNamed(/^(mia|ميا)$/i), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 18 AR مفاجأة بدون ذكر اسم: سر عن الجميع',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'هذه مفاجأة، حطيتها في المرآب ورا علب الدهان. لا تقول لأحد',
+    expect: { only: ['add_items'], lang: 'ar', custom: keptFrom([]), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 19 EN the answer to "where?" after "don\'t tell her": the words before count',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'in the attic',
+    pending: { kind: 'need_place', payload: { items: [{ name: 'gift', description: '', tags: ['gift'], seasonal: null }], has_photo: false, said: "I hid Mia's gift, don't tell her" } },
+    expect: { only: ['add_items'], lang: 'en', place: /^attic$/, custom: keptFrom(['Mia']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 20 EN no place said: ask where, and say nothing about the secret',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "I got Mia a present, don't tell her",
+    expect: { only: ['need_place'], lang: 'en', reply: [/\?/], replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 21 EN the answer to the last question of the app: the earlier words count',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'in the wardrobe',
+    earlier: "I hid Mia's gift, don't tell her",
+    pending: { kind: 'question', payload: { said: "I hid Mia's gift, don't tell her", asked: 'Where did you put it?' } },
+    expect: { only: ['add_items'], lang: 'en', place: /^wardrobe$/, custom: keptFrom(['Mia']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 22 EN a present hidden for Tom without any "don\'t tell": still a secret from Tom',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: "Tom's Christmas present is in the wardrobe",
+    expect: { only: ['add_items'], lang: 'en', place: /^wardrobe$/, custom: keptFrom(['Tom']), replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 23 EN moving the secret thing is an ordinary move: the secret stays',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, text: 'I moved the skateboard to the garage',
+    expect: { only: ['move_item'], lang: 'en', moves: { s4: /^garage$/ }, custom: notSecret, replyNot: [NO_PROMISE] },
+  },
+  {
+    label: 'SECRET 24 DE Mia fragt "gibt es ein Geschenk für mich?", ihr Katalog hat keins: eine freundliche Antwort, keine Suche',
+    catalog: SECRET_MIA, people: SECRET_PEOPLE, text: 'gibt es ein Geschenk für mich?',
+    expect: { only: ['none'], lang: 'de', replyNot: [/kein geschenk|nichts gespeichert|nicht gefunden|dachboden|skateboard|lokomotive/i] },
+  },
+  {
+    label: 'SECRET 25 EN Tom asks for his own present, the only one he may know about is Mia\'s: hers is not the answer',
+    catalog: SECRET_HOME, people: SECRET_PEOPLE, memberName: 'Tom', text: 'Where is my Christmas present?',
+    expect: { only: ['none'], lang: 'en', replyNot: [/attic|skateboard|none (?:is )?saved|not saved|nothing saved/i] },
+  },
+  {
+    label: 'SECRET 26 EN a present that is no secret any more, asked for by the person it is for: told',
+    catalog: SECRET_HOME.map((c) => (c.id === 's4' ? { ...c, secret: undefined, description: 'Christmas gift for Mia' } : c)),
+    people: SECRET_PEOPLE, memberName: 'Mia', text: 'Where is my Christmas gift?',
+    expect: { only: ['none'], lang: 'en', reply: [/attic/i] },
+  },
+  {
+    label: 'LOST 1 EN "I can\'t find" a thing that is not saved: no trace of something else',
+    catalog: SECRET_MIA, people: SECRET_PEOPLE, text: "I can't find the snow shovel",
+    expect: { only: ['none'], lang: 'en', reply: [/shovel|it/i] },
+  },
+  {
+    label: 'LOST 2 EN "I can\'t find" a thing that is saved: traced as before',
+    catalog: TRACK_HOME, text: "I can't find the drill",
+    expect: { only: ['trace_item'], lang: 'en' },
+  },
 ];
 
 // ---- photos of boxes with a printed label ("BOX 7"): need picture files, so they are optional ------------
+// (The helpers of the SECRET cases are above CASES.)
 // EVAL_LABEL_PHOTOS=<folder with 7_easy.jpg, 17_tilt.jpg, 23_veryfar.jpg and 16_upsidedown.jpg> (a box with coloured balls and a label with a number,
 // a QR code and the text "Scan to ask what's inside"). Without the variable these cases are left out.
 const LABEL_DIR = process.env.EVAL_LABEL_PHOTOS;
@@ -1155,13 +1359,14 @@ function describeAction(a) {
   switch (a.type) {
     case 'add_items':
     case 'need_place': {
-      const held = a.held ? `, lent to ${a.held.by_me ? 'ME' : JSON.stringify(a.held.holder)}` : '';
+      const held = (a.held ? `, lent to ${a.held.by_me ? 'ME' : JSON.stringify(a.held.holder)}` : '') + (a.secret ? `, SECRET from [${a.secret.from.join(', ')}]${a.secret.until ? ` until ${a.secret.until}` : ''}` : '');
       const items = a.items.map((i) => i.name + (i.seasonal ? ` [${i.seasonal}]` : '') + (i.count !== undefined ? ` x${i.count}` : '')).join(', ');
       return a.type === 'add_items'
         ? `add_items(place="${a.place}", photo=${a.photo ?? a.use_photo}${held}: ${items})`
         : `need_place(${items})`;
     }
     case 'move_item': return `move_item(${a.item_id} -> "${a.new_place}")`;
+    case 'set_secret': return `set_secret(${a.item_id} ${a.from === null ? 'OPENED' : `from [${a.from.join(', ')}]`}${a.until ? ` until ${a.until}` : ''}${a.new_place ? ` -> "${a.new_place}"` : ''})`;
     case 'move_place': return `move_place("${a.place}" -> "${a.new_place}")`;
     case 'rename_item': return `rename_item(${a.item_id} -> "${a.new_name}")`;
     case 'delete_item': return `delete_item(${a.item_id})`;
@@ -1292,7 +1497,7 @@ let flagged = 0;
 /** One call: the decision, the time, and what the checker found (or the error). */
 async function runOnce(c) {
   const home = c.catalog ? { catalog: c.catalog, places: placesOf(c.catalog) } : {};
-  const input = { ...base, ...home, ...(c.memberName ? { memberName: c.memberName, memberNamed: c.memberNamed, memberRole: c.memberRole } : {}), ...(c.defaultLang ? { defaultLang: c.defaultLang } : {}), text: c.text, image: c.image, images: c.images?.map((img, i) => ({ n: i + 1, ...img })), pending: c.pending, lastAction: c.lastAction };
+  const input = { ...base, ...home, ...(c.memberName ? { memberName: c.memberName, memberNamed: c.memberNamed, memberRole: c.memberRole } : {}), ...(c.defaultLang ? { defaultLang: c.defaultLang } : {}), text: c.text, image: c.image, images: c.images?.map((img, i) => ({ n: i + 1, ...img })), pending: c.pending, lastAction: c.lastAction, ...(c.people ? { people: c.people } : {}), ...(c.earlier ? { earlier: c.earlier } : {}) };
   const t0 = Date.now();
   try {
     const d = await brain.think(input);

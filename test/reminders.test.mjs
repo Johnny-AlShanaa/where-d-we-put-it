@@ -15,6 +15,7 @@ import { REMINDERS_EVERY_MS, sendDueReminders, startReminders } from '../src/rem
 import { openDb } from '../src/store.js';
 import { chatIdFor, decision, makeWorld, memberRowByChat } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 const B = '+10000000002';
 const MIN = 60_000;
@@ -31,7 +32,7 @@ async function setup(t, { items = ['Cordless drill'] } = {}) {
   w.brain.next = decision({ actions: [{ type: 'add_items', place: 'basement shelf', use_photo: false, items: items.map((name) => ({ name })) }] });
   await w.send(A, 'the things are in the basement');
   w.brain.next = decision();
-  const idOf = (name) => catalog(w.db, home()).find((c) => c.name === name).id;
+  const idOf = (name) => catalog(w.db, home(), SYSTEM).find((c) => c.name === name).id;
   /** Send one message the fake brain answers with these actions. */
   const act = async (actions, text = 'message', extra = {}, sender = A, msgExtra = {}) => {
     w.brain.next = decision({ actions, ...extra });

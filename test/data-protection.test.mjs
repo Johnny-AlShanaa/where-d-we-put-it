@@ -23,6 +23,7 @@ import { openDb, publicTurns } from '../src/store.js';
 import { fakePdf } from './luxor-fake.mjs';
 import { findInFiles, JPEG, KEY_A, KEY_B, mockNetwork, NEVER_STORED, PHOTO_MARKER, readAllFiles, runStory, SEEDS, sha256, tempDir } from './protect-helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 delete process.env.TURNS_SALT; // the sender salt then lives in the database, which is the case to protect
 
 const ALL_SEEDS = Object.values(SEEDS);
@@ -72,13 +73,13 @@ test('with a key the app still sees plain values everywhere: catalog, members, i
   const dir = await tempDir(t);
   const s = await runStory({ dir, key: KEY_A });
   const { db, home, owner } = s;
-  const [item] = catalog(db, home.id);
+  const [item] = catalog(db, home.id, SYSTEM);
   assert.deepEqual([item.name, item.place, item.description, item.tags], [SEEDS.item, SEEDS.newPlace, `call Anna on ${SEEDS.phoneInText}`, ['documents']]);
-  assert.deepEqual(places(db, home.id), [SEEDS.newPlace]);
+  assert.deepEqual(places(db, home.id, SYSTEM), [SEEDS.newPlace]);
   const [member] = listMembers(db, home.id);
   assert.deepEqual([member.display_name, member.chat_id, member.hint], [SEEDS.displayName, SEEDS.chatId, SEEDS.hint]);
   assert.equal(getPending(db, owner.id).payload.items[0].name, SEEDS.pendingItem);
-  assert.match(lastAction(db, owner.id, home.id).summary, /^Moved Passport from bedroom drawer to kitchen shelf$/);
+  assert.match(lastAction(db, owner.id, home.id, SYSTEM).summary, /^Moved Passport from bedroom drawer to kitchen shelf$/);
   assert.equal(listInvites(db, home.id)[0].name, SEEDS.inviteName);
   assert.equal(listJoinRequests(db, home.id, Date.now())[0].hint, '***01');
   assert.equal(db.prepare('SELECT chat_id FROM join_requests').get().chat_id, SEEDS.guestChatId);
@@ -123,12 +124,12 @@ test('migration: a plain database and its photos are sealed at the next start, c
   const before = await runStory({ dir, key: null });
   const plainPhoto = before.photo.path;
   before.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  const items = catalog(before.db, before.home.id);
+  const items = catalog(before.db, before.home.id, SYSTEM);
   before.db.close();
   assert.ok((await findInFiles(dir, ALL_SEEDS)).length > 0, 'it starts plain');
 
   const db = openDb(path.join(dir, 'app.db'), { dataKey: KEY_A });
-  assert.deepEqual(catalog(db, before.home.id), items, 'everything reads back the same');
+  assert.deepEqual(catalog(db, before.home.id, SYSTEM), items, 'everything reads back the same');
   const photo = db.prepare('SELECT * FROM photos').get();
   assert.equal(photo.path, `${plainPhoto}.enc`);
   assert.deepEqual(await readPhotoBytes(db, photo), JPEG, 'the photo reads back');
@@ -166,11 +167,11 @@ test('migration: a plain value that appears later (a row written without the key
   const db = openDb(file, { dataKey: KEY_A });
   const { home, member } = createHomeFor(db, { senderHash: 'h1', chatId: 'chat_x', hint: '***11' });
   db.prepare('INSERT INTO items (id, home_id, name, place, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1)').run('i-old', home.id, 'Old plain thing', 'old plain place');
-  assert.equal(catalog(db, home.id)[0].name, 'Old plain thing', 'a plain value is read as plain');
+  assert.equal(catalog(db, home.id, SYSTEM)[0].name, 'Old plain thing', 'a plain value is read as plain');
   db.close();
   assert.ok((await findInFiles(dir, ['Old plain thing'])).length > 0, 'it really is plain in the file');
   const again = openDb(file, { dataKey: KEY_A });
-  assert.equal(catalog(again, home.id)[0].name, 'Old plain thing');
+  assert.equal(catalog(again, home.id, SYSTEM)[0].name, 'Old plain thing');
   assert.equal(member.id, listMembers(again, home.id)[0].id);
   again.close();
   assert.deepEqual(await findInFiles(dir, ['Old plain thing', 'old plain place']), []);
@@ -215,7 +216,7 @@ test('a wrong key stops the start with a clear message, and not one byte is chan
   assert.deepEqual(files, before.files.filter((n) => !n.endsWith('-wal') && !n.endsWith('-shm')), 'no file added or removed');
 
   const ok = openDb(file, { dataKey: KEY_A });
-  assert.equal(countItems(ok, s.home.id), 1, 'and the right key still works');
+  assert.equal(countItems(ok, s.home.id, SYSTEM), 1, 'and the right key still works');
   ok.close();
 });
 
@@ -250,7 +251,7 @@ test('a changed byte in a stored value, or a sealed value copied into another co
   // swapped: the sealed name sits in the place column
   raw.prepare('UPDATE items SET place = ?').run(row.name);
   const swapped = openDb(file, { dataKey: KEY_A });
-  assert.throws(() => catalog(swapped, s.home.id), { code: 'DECRYPT_FAILED' });
+  assert.throws(() => catalog(swapped, s.home.id, SYSTEM), { code: 'DECRYPT_FAILED' });
   swapped.close();
 
   // changed: one character of the sealed name is different
@@ -259,7 +260,7 @@ test('a changed byte in a stored value, or a sealed value copied into another co
   const changed = openDb(file, { dataKey: KEY_A });
   let leaked = '';
   try {
-    leaked = JSON.stringify(catalog(changed, s.home.id));
+    leaked = JSON.stringify(catalog(changed, s.home.id, SYSTEM));
   } catch (err) {
     assert.equal(err.code, 'DECRYPT_FAILED');
     assert.ok(!err.message.includes(SEEDS.item) && !err.message.includes(row.name), 'the error holds no value');
@@ -288,7 +289,7 @@ test('a database that was never encrypted opens without a key as before, even wh
   const s = await runStory({ dir, key: null });
   done(s);
   const db = openDb(path.join(dir, 'app.db'), { dataKey: null });
-  assert.equal(catalog(db, s.home.id)[0].name, SEEDS.item);
+  assert.equal(catalog(db, s.home.id, SYSTEM)[0].name, SEEDS.item);
   db.close();
 });
 
@@ -304,7 +305,7 @@ test('places keeps its meaning with a key: distinct places, letter case ignored,
     add('Cellar', 'd', 1500);
     add('Ärmel', 'e', 500); // only ASCII letters fold, like the SQL it replaces
     add('ärmel', 'f', 400);
-    results.push(places(db, home.id));
+    results.push(places(db, home.id, SYSTEM));
   }
   assert.deepEqual(results[0], ['GARAGE', 'attic', 'Cellar', 'Ärmel', 'ärmel']);
   assert.deepEqual(results[1], results[0]);

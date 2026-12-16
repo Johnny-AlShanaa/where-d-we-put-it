@@ -12,6 +12,7 @@ import { jsonSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/json-schema';
 import { b64Size, MAX_IMAGE_B64, MAX_IMAGES_B64_TOTAL, MAX_PHOTOS_PER_MESSAGE } from './model-limits.js';
 import { foodPlaceCaption, isShoppingList, knownFoodPlace, namesFoodPlace } from './core/food.js';
 import { parseLoanPlace } from './core/loan.js';
+import { asksAboutPresent, foldName, hasSecretMark, isGiftPart, parseSecretPlace, PRESENT_WORDS, SECRET_WORDS } from './core/secret.js';
 import { cleanPersonName, MAX_NAME_CHARS } from './core/names.js';
 import { baseLang, detectLang, isCommonWord, SUPPORTED_LANGS } from './lang.js';
 
@@ -312,6 +313,8 @@ function catalogSection(catalog) {
       // a bare "count 0" was read as "you have it": the answer to "do we have milk?" was yes
       ...(Number.isInteger(r.count) && r.count >= 0 ? [r.count === 0 ? 'count 0 (none left)' : `count ${r.count}`] : []),
       ...(isShoppingList(r.place) ? ['not at home yet, still to buy'] : []),
+      // only shown for a thing this member may see: the app wrote it ("secret from Mia before 2026-12-26")
+      ...(oneLine(r.secret, 120) ? [oneLine(r.secret, 120)] : []),
       // "about: front door and garage" came back as if the member had just said it (a tester's finding); with this name
       // the reply says "the note says ...". The system prompt still calls it "about": changing it there cost another case (BOX 14)
       ...(oneLine(r.description, MAX_ABOUT) ? [`note saved earlier: ${oneLine(r.description, MAX_ABOUT)}`] : []),
@@ -411,15 +414,21 @@ function prepare(input) {
     photosLine(images, unreadable, labelled) + (images.length > 0 && !text ? NO_WORDS_NOTE : ''),
     ...aboutMe(input, text),
     ...(photoOfFood ? foodPhotoNote(catalog, text, caption) : [...kitchenNote(input, text), ...ranOutNote(text), ...loanNote(text)]),
+    ...secretNote(input, text),
+    ...secretCatalogNote(catalog),
+    ...presentNote(text, catalog, input.memberName),
+    ...cantFindNote(text),
     'MESSAGE:',
     `<message>\n${text || '(no text)'}\n</message>`,
   ].join('\n');
 
   // What the member said, plus what "it" and "them" may point at: read by unaskedMove().
   const said = wordsOf([text, last, pending].join(' '));
+  // Everything the member wrote that the marker may name a person from (also the question the app asked last): read by namesSaid().
+  const heard = [text, last, pending, typeof input.earlier === 'string' ? input.earlier : ''].join(' ');
   const rows = new Map((Array.isArray(input.catalog) ? input.catalog : []).filter(isObj).map((r) => [r.id, r]));
   const names = new Map([...rows].map(([id, r]) => [id, r.name]));
-  return { images, labelled, userText, shownIds: cat.shownIds, photoNums, places, photoOnly: images.length > 0 && !text, hasText: !!text, photoOfFood, said, names, rows, text, last, pending: input.pending ?? null };
+  return { images, labelled, userText, shownIds: cat.shownIds, photoNums, places, photoOnly: images.length > 0 && !text, hasText: !!text, photoOfFood, said, heard, names, rows, text, last, pending: input.pending ?? null };
 }
 
 const POSSESSIVE = /(?<!\p{L})(?:my|mine|mein\p{L}{0,2}|mis?|mon|ma|mes)(?!\p{L})|(?<!\p{L})(?!(?:\u0647\u064a|\u0641\u064a|\u0627\u0644\u0644\u064a|\u064a\u0644\u064a|\u0627\u0644\u062a\u064a|\u0627\u0644\u0630\u064a|\u0647\u0627\u064a|\u0634\u064a|\u0643\u064a|\u0623\u064a|\u062d\u0648\u0627\u0644\u064a|\u064a\u0639\u0646\u064a)(?!\p{L}))\p{Script=Arabic}+\u064a(?!\p{L})|\u062a\u0628\u0639\u064a|\u0639\u0646\u062f\u064a/iu;
@@ -568,6 +577,119 @@ function loanNote(text) {
       'The reply says who has what in one short sentence. Without a home place after the comma it adds one short question where the thing belongs at home. With a home place after the comma the reply is only that sentence: no question and no question mark, not even to confirm the place. ' +
       'Only a person has things: "with the laptop" is an ordinary place, saved as usual. ' +
       'Not a lend: given away for good or sold (delete_item when it is in the CATALOG, else none), and taken from somebody else (it is at home: save it as usual).',
+  ];
+}
+
+/**
+ * A thing kept secret from somebody at home, said only when the message (or the one before it, kept in PENDING or in the last
+ * question) has a word about it. The place is written as a marker that cleanAction turns into a field (src/core/secret.js), like
+ * "held by:" for a loan. The reply must not promise anything: who can see the thing is the app's to say, in its own words.
+ */
+function secretNote(input, text) {
+  // what the member said just before: kept in an open "where does it go?" (need_place) and in the last question the app asked
+  const before = [input.pending?.payload?.said, input.earlier].filter((s) => typeof s === 'string' && s).join(' ');
+  if (!SECRET_WORDS.test(text) && !SECRET_WORDS.test(before)) return [];
+  const people = (Array.isArray(input.people) ? input.people : []).map((p) => oneLine(p, 40)).filter(Boolean).slice(0, 12);
+  return [
+    'SECRET THINGS, when MESSAGE (or what the member said just before, in PENDING) keeps a thing from somebody, or hides a present for somebody:',
+    '- Kept from a person ("don\'t tell Mia", "it is a surprise for Mia", "between us"), or a present that the member HID for somebody: add_items at the place written exactly "secret from: Mia; attic" (the person, a semicolon, then the place). ' +
+      'Two people: "secret from: Mia + Leo; attic". Nobody named, everybody, or a person that is only described ("my wife", "the kids", "her"): "secret from: everyone; attic".' +
+      (people.length ? ` The people at home are: ${people.join(', ')}. Write a person who is one of them exactly like that, and any other person as MESSAGE says it.` : ''),
+    '- A present or a surprise FOR a person at home ("Tom\'s Christmas present is in the wardrobe", "the gift for Mia is in the attic") is kept from that person, also when MESSAGE does not say so. A present for the member themself, or for somebody who does not live there, is no secret.',
+    '- A date in MESSAGE ("until Christmas", "until Friday", "till her birthday on 12 March"): "secret from: Mia; until: 2027-03-11; attic", the LAST day it is a secret, as YYYY-MM-DD, worked out from TODAY. No date said: no "until".',
+    '- No place said and none in PENDING: need_place and ask where it is, as always. The app remembers that it was a secret. A place that IS said ("in the attic", "in the garage, behind the paint cans") is the place: save it at once and never ask for a more exact one.',
+    '- A thing that is in the CATALOG already (also under another name or in another language): move_item with new_place "secret from: Mia" (it stays where it is), or "secret from: Mia; attic" when it also moves. Never a second add_items for it. ' +
+      '"You can tell Mia now", "it is no secret any more": move_item with new_place "secret from: nobody".',
+    '- The reply says only that it is saved and where (or asks where). Not one word about the secret, about who can see it or until when, and never "your secret is safe": the app adds the true line itself.',
+    '- Only hidden, with nobody kept from it ("I hid the spare key under the pot"), or a thing with the word in its name ("the Secret Santa box is in the closet"): an ordinary add_items, no marker.',
+  ];
+}
+
+/**
+ * A line of the member's own CATALOG that says "secret from Mia before 2026-12-26" is something they keep secret. The model answered
+ * about such a thing and added what it believed about who sees it, and until when ("a secret until Christmas Eve", the app said the 26th).
+ * Said whenever such a line is in the CATALOG, whatever the message: only people who may see the thing are ever given the line.
+ */
+function secretCatalogNote(catalog) {
+  if (!(Array.isArray(catalog) ? catalog : []).some((r) => isObj(r) && oneLine(r.secret, 120))) return [];
+  return [
+    'SECRET LINES: a CATALOG line that ends with "secret from ..." is a thing the member keeps secret from somebody. Answer about it like about any other thing (what it is, where it is), ' +
+      'but never say in the reply who can or cannot see it, until when, or that it is a secret: the app says that itself, and you may get it wrong.',
+  ];
+}
+
+/**
+ * A question about a present or a surprise ("is there a present for me?", "where is Mia's gift?"). Whether a present is hidden
+ * from somebody must never show, so a question that finds no present this member may know about gets one answer, the same for
+ * everybody, whether a secret exists or not (the code says it too, when the model does not: src/agent.js). With presents in
+ * the member's own CATALOG the hint names them and whom they are for: a member who asked for their own present was told the place of
+ * somebody else's, and one who keeps a present must still get an answer about it (brain-eval SECRET 12 and 13).
+ */
+function presentNote(text, catalog, memberName) {
+  if (!asksAboutPresent(text)) return [];
+  const words = (r) => [r.name, r.description, ...(Array.isArray(r.tags) ? r.tags : [])].join(' ');
+  const known = (Array.isArray(catalog) ? catalog : []).filter((r) => isObj(r) && !isGiftPart(r.name) && (r.secret || PRESENT_WORDS.test(words(r)))).slice(0, 12);
+  const silent = [
+    'PRESENTS: MESSAGE asks about a present, a surprise or a secret that is in no CATALOG line MEMBER may be told about: the whole reply is one short, friendly sentence: you never tell ' +
+      'anybody about presents, surprises or secrets, whether there is one or not. Never say that none is saved or that you do not know one, name no other ' +
+      'thing instead, and the action is none.',
+  ];
+  if (known.length === 0) return silent;
+  const wordsOf = (v) => new Set(foldName(v).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1));
+  const asked = wordsOf(text);
+  const own = OWN_PRESENT.test(text);
+  const me = foldName(oneLine(memberName, 40));
+  const found = known.map((r) => {
+    const from = /^secret from (.+?)(?: before \d{4}-\d\d-\d\d)?$/.exec(oneLine(r.secret, 120))?.[1];
+    const about = oneLine(r.description, 80);
+    const named = wordsOf(`${words(r)} ${from ?? ''}`);
+    const mine = !from && me !== '' && named.has(me);
+    const line = `"${oneLine(r.name, 60)}" (id ${r.id}${about ? `, ${about}` : ''}${from ? `, hidden from ${from}, not from MEMBER` : ''}${mine ? ', this one is for MEMBER' : ''})`;
+    // "Mia's present": the person it is for or hidden from is named. "My present": one that is for the member, and no secret any more.
+    const people = [...wordsOf(`${from ?? ''} ${about}`)].filter((w) => asked.has(w) && !PRESENT_WORDS.test(w) && /^\p{L}{3,}$/u.test(w) && !/^(?:for|the|christmas|xmas|birthday|from|and)$/.test(w));
+    return { line, meant: people.length > 0 || (mine && own) };
+  });
+  const meant = found.filter((f) => f.meant);
+  // The model refused the member who had hidden the present when one hint held both answers (5 of 12), so a present the words name
+  // gets a hint of its own.
+  if (meant.length > 0) {
+    return [
+      `PRESENTS: MESSAGE asks about a present, and MEMBER may know everything about ${meant.map((f) => f.line).join('; ')}: the reply gives its name and its place from its CATALOG line, as for any other thing.`,
+    ];
+  }
+  // Their own present, and none is for them: the hidden present of somebody else is no answer ("where is my present?", asked in Arabic, got Anna's necklace).
+  if (own) return silent;
+  return [
+    `PRESENTS: MESSAGE asks about a present, a surprise or a secret. MEMBER may know everything about these: ${found.map((f) => f.line).join('; ')}. ` +
+      'MESSAGE means one of them when it has its name or the person it is for, and all of them when MEMBER asks which presents they hid or which there are: ' +
+      'then the reply gives the name and the place from the CATALOG line, as for any other thing. When MESSAGE means none of them, the whole reply is "No peeking!" and the action is none.',
+  ];
+}
+
+// "my Christmas present", "a gift for me"
+const OWN_PRESENT = new RegExp(
+  [
+    String.raw`(?<!\p{L})my(?: \p{L}+){0,2} (?:gift|present|surprise)s?(?!\p{L})|(?<!\p{L})for (?:me|my birthday)(?!\p{L})`,
+    String.raw`(?<!\p{L})meine?[nmrs]?(?: \p{L}+){0,2} \p{L}*(?:geschenk|[üu]berraschung)|(?<!\p{L})f[üu]r mich(?!\p{L})|zu meinem geburtstag`,
+    String.raw`(?<!\p{L})mis?(?: \p{L}+){0,2} (?:regalo|sorpresa)|(?<!\p{L})para (?:m[ií](?!\p{L})|mi cumplea)`,
+    String.raw`(?<!\p{L})(?:mon|mes|ma)(?: \p{L}+){0,2} (?:cadeau|surprise)|(?<!\p{L})pour (?:moi(?!\p{L})|mon anniversaire)`,
+    String.raw`هديتي|هداياي|مفاج[أا]تي|(?<!\p{L})(?:إلي|الي|لي|لعيد ميلادي)(?!\p{L})`,
+  ].join('|'),
+  'iu',
+);
+
+// Somebody who cannot find a thing, in the languages the app greets in.
+const CANT_FIND = /(?:can['\u2019]?t|cannot|can not|couldn['\u2019]?t) find|(?<!\p{L})(?:lost|missing|looking for)(?!\p{L})|finde\p{L}*(?: \p{L}+){0,4} nicht|nicht (?:finden|gefunden)|verloren|no (?:lo |la |los |las )?encuentr\p{L}*|perd[i\u00ed]|(?:ne |n['\u2019])?(?:trouve|retrouve)\p{L}*(?: \p{L}+)? (?:pas|plus)|perdu|\u0644\u0627 \u0623\u062c\u062f|\u0644\u0645 \u0623\u062c\u062f|(?:\u0645\u0648|\u0645\u0634|\u0645\u0627 \u0639\u0645) ?\u0644\u0627\u0642\p{L}*|\u0636\u0627\u0639|\u0636\u064a\u0639\p{L}*/iu;
+
+/**
+ * "I can't find the skateboard" when no skateboard is saved: the model traced a thing that does not exist (refused as bad output, so
+ * the member got "couldn't process that", 6 of 8) or the first line of the CATALOG.
+ */
+function cantFindNote(text) {
+  if (!CANT_FIND.test(text)) return [];
+  return [
+    'CAN NOT FIND: trace_item only with the id of a CATALOG line that IS the thing in MESSAGE (also under another name or in another language). ' +
+      'No line is it: the action is none, and the reply says in one sentence that it is not saved yet and that the member can text where it is once it turns up.',
   ];
 }
 
@@ -757,9 +879,41 @@ function boxAloneHint(box, location = '') {
   return `When MESSAGE only says where a box is, the answer is one add_items, ${where}, with one item named "${oneLine(box, 40)}", and nothing moves`;
 }
 
-function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
+// The marker "secret from:" is written in the place of an add_items and in the new_place of a move_item, nowhere else: it must never
+// reach a place column, a name, a note or a reply.
+const MARK_FIELD = { add_items: 'place', move_item: 'new_place' };
+const markIn = (v) => (typeof v === 'string' ? hasSecretMark(v) : Array.isArray(v) ? v.some(markIn) : isObj(v) ? Object.values(v).some(markIn) : false);
+
+/**
+ * The people a marker keeps a thing from, when every one of them is written somewhere in what the member said. A person who is only
+ * described ("my wife") must not become a member the model guessed: that keeps it from the wrong person and shows it to the one meant.
+ * Then no name is kept (the app keeps it from everyone but the member). Not checked without the text, nor for Arabic: a Latin
+ * name is written in Arabic letters there.
+ */
+function namesSaid(names, heard) {
+  if (typeof heard !== 'string' || /\p{Script=Arabic}/u.test(heard)) return names;
+  const text = foldName(heard);
+  const said = (n) => {
+    const key = foldName(n).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return key !== '' && new RegExp(`(?<!\\p{L})${key}`, 'u').test(text);
+  };
+  return names.every(said) ? names : [];
+}
+
+/** The marker of a place, checked: the parsed secret, null for an ordinary place. Throws for a marker that cannot be used. */
+function cleanSecretPlace(place, where) {
+  const secret = typeof place === 'string' ? parseSecretPlace(place) : null;
+  if (secret?.bad === 'form') throw invalid(`${where} has "secret from:" in a wrong form. Write it exactly like this: "secret from: Mia; attic" (the person, a semicolon, the place)`);
+  if (secret?.bad === 'date') throw invalid(`${where} has an "until:" that is not a real day. Write the last day it is a secret as YYYY-MM-DD, worked out from TODAY, or leave "until" out when MESSAGE gives no date`);
+  return secret;
+}
+
+function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said, heard }) {
   const where = `actions[${idx}]`;
   if (!isObj(a)) throw invalid(`${where} must be an object`);
+  for (const [key, value] of Object.entries(a)) {
+    if (key !== MARK_FIELD[a.type] && markIn(value)) throw invalid(`${where}.${key} must not contain "secret from:": that is only written in the place of add_items and in the new_place of move_item`);
+  }
   switch (a.type) {
     case 'add_items': {
       // Photos without words give no place. The number of the photo, or the name printed on the thing itself, is none
@@ -769,9 +923,14 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
         return { type: 'need_place', ...(photo ? { photo } : {}), items: cleanItems(a.items, where) };
       }
       // "held by: Sam" is no place but a holder (src/core/loan.js): the thing is saved with no home place yet, or with the one after the comma
-      const loan = typeof a.place === 'string' ? parseLoanPlace(a.place) : null;
+      // "secret from: Mia; attic" is no place but a secret (src/core/secret.js): the thing is saved at the place after it. "secret from:
+      // nobody" makes no sense for a new thing, so it is kept from everyone: the safe side.
+      const secret = cleanSecretPlace(a.place, `${where}.place`);
+      const given = secret ? secret.place : a.place;
+      const loan = typeof given === 'string' ? parseLoanPlace(given) : null;
       if (loan && !loan.byMe && !loan.holder) throw invalid(`${where}.place "held by:" names no person. Write the person MESSAGE says has it, or "held by: me" when the member has it`);
-      let place = loan && !loan.place ? '' : reqPlace(loan ? loan.place : a.place, `${where}.place`, 120);
+      if (secret && !loan && !String(given ?? '').trim()) throw invalid(`${where}.place has "secret from:" but no place after it. When MESSAGE gives no place, use need_place and ask where it is`);
+      let place = loan && !loan.place ? '' : reqPlace(loan ? loan.place : given, `${where}.place`, 120);
       if (typeof a.use_photo !== 'boolean') throw invalid(`${where}.use_photo must be a boolean`);
       // "The Christmas box is in the garage" sometimes comes back as "garage, Christmas box" with nothing in it: the box
       // the member named is the item. Any other empty list is an error.
@@ -786,7 +945,8 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
       const photo = a.use_photo ? cleanPhotoNumber(a.photo, `${where}.photo`) : null;
       if (boxInItself(items, place, hasText, where)) return { type: 'need_place', ...(photo ? { photo } : {}), items };
       const held = loan ? { held: { holder: loan.holder?.slice(0, MAX_HOLDER) ?? null, by_me: loan.byMe } } : {};
-      return { type: 'add_items', place, use_photo: a.use_photo, ...(photo ? { photo } : {}), ...held, items };
+      const kept = secret ? { secret: { from: secret.open ? [] : namesSaid(secret.names.slice(0, 10).map((n) => n.slice(0, 60)), heard), until: secret.open ? null : secret.until } } : {};
+      return { type: 'add_items', place, use_photo: a.use_photo, ...(photo ? { photo } : {}), ...held, ...kept, items };
     }
     case 'need_place': {
       const photo = cleanPhotoNumber(a.photo, `${where}.photo`);
@@ -802,12 +962,16 @@ function cleanAction(a, idx, known, knownPlaces, { hasPhotos, hasText, said }) {
       }
       return { type: 'need_place', ...(photo ? { photo } : {}), items };
     }
-    case 'move_item':
-      return {
-        type: 'move_item',
-        item_id: reqId(a.item_id, `${where}.item_id`, known),
-        new_place: reqPlace(a.new_place, `${where}.new_place`, 120),
-      };
+    case 'move_item': {
+      const item_id = reqId(a.item_id, `${where}.item_id`, known);
+      // "secret from: Mia" (the place stays) or "secret from: Mia; attic" (it moves too); "secret from: nobody" opens it
+      const secret = cleanSecretPlace(a.new_place, `${where}.new_place`);
+      if (secret) {
+        const moved = secret.place ? reqPlace(secret.place, `${where}.new_place`, 120) : null;
+        return { type: 'set_secret', item_id, from: secret.open ? null : namesSaid(secret.names.slice(0, 10).map((n) => n.slice(0, 60)), heard), until: secret.open ? null : secret.until, new_place: moved };
+      }
+      return { type: 'move_item', item_id, new_place: reqPlace(a.new_place, `${where}.new_place`, 120) };
+    }
     case 'move_place': {
       const from = reqString(a.place, `${where}.place`, 200);
       const to = reqPlace(a.new_place, `${where}.new_place`, 120);
@@ -891,19 +1055,20 @@ function cleanLang(lang) {
  * `images`, the photos themselves (only whether there are any); `hasText`, the member wrote something;
  * `said`, the words of it.
  */
-export function validateDecision(raw, known = new Set(), { places = [], photoNums = null, photoOnly = false, images = [], hasText = false, said = null } = {}) {
+export function validateDecision(raw, known = new Set(), { places = [], photoNums = null, photoOnly = false, images = [], hasText = false, said = null, heard = null } = {}) {
   const knownPlaces = new Map();
   for (const p of places) if (typeof p === 'string' && p.trim() && !knownPlaces.has(normPlace(p))) knownPlaces.set(normPlace(p), p.trim());
   if (!isObj(raw)) throw invalid('decision must be a JSON object');
   const lang = cleanLang(raw.lang);
   if (typeof raw.reply !== 'string') throw invalid('reply must be a string');
   const reply = cleanReply(raw.reply);
+  if (hasSecretMark(reply)) throw invalid('reply must not contain "secret from:": that is only written in a place, never said to the member');
   if (!Array.isArray(raw.actions)) throw invalid('actions must be an array');
   if (raw.actions.length > MAX_ACTIONS) {
     throw invalid(`actions has ${raw.actions.length} entries, at most ${MAX_ACTIONS} are allowed in one decision: do the first ${MAX_ACTIONS} and tell the member how many are left`);
   }
 
-  let actions = raw.actions.map((a, i) => cleanAction(a, i, known, knownPlaces, { hasPhotos: images.length > 0, hasText, said }));
+  let actions = raw.actions.map((a, i) => cleanAction(a, i, known, knownPlaces, { hasPhotos: images.length > 0, hasText, said, heard }));
   if (actions.some((a) => a.type !== 'none')) actions = actions.filter((a) => a.type !== 'none');
   if (actions.length === 0) actions = [{ type: 'none' }];
   // Looking for something changes nothing: the app answers from the history, so a trace never shares a decision with a
@@ -983,7 +1148,7 @@ function unaskedMove(actions, { places, said, names, hasText }) {
   return unnamed ? `MESSAGE does not name the things you moved into "${oneLine(box, 40)}". ${only(moves[0].new_place)}. Move only what MESSAGE names, in any language` : null;
 }
 
-const ONE_THING = new Set(['move_item', 'rename_item', 'delete_item', 'set_holder', 'set_count', 'add_note']);
+const ONE_THING = new Set(['move_item', 'set_secret', 'rename_item', 'delete_item', 'set_holder', 'set_count', 'add_note']);
 
 /**
  * "Move the charger to the office" when a phone charger and a laptop charger are saved: the model sometimes picks one.
@@ -1050,7 +1215,8 @@ function savedElsewhere(actions, { rows, said, images, hasText }) {
         const translated = !name.some((w) => other.some((o) => sameWord(o, w))) && within(other, tags);
         if (same || translated) {
           if (a.held) return `"${oneLine(item.name, 40)}" looks like "${oneLine(row.name, 40)}" (id ${row.id}), which is saved already. When MESSAGE means that one, use set_holder for it (the place stays) and leave it out of add_items. Keep it in add_items only when it is clearly another one`;
-          return `"${oneLine(item.name, 40)}" looks like "${oneLine(row.name, 40)}" (id ${row.id}), saved at "${oneLine(row.place, 60)}". When MESSAGE means that one, it is at the new place now: move_item for it, and leave it out of add_items. Keep it in add_items only when it is clearly another one`;
+          const keep = a.secret ? ` It is kept secret, so the new_place is written "secret from: ${a.secret.from.length ? a.secret.from.join(' + ') : 'everyone'}; <the new place>".` : '';
+          return `"${oneLine(item.name, 40)}" looks like "${oneLine(row.name, 40)}" (id ${row.id}), saved at "${oneLine(row.place, 60)}". When MESSAGE means that one, it is at the new place now: move_item for it, and leave it out of add_items.${keep} Keep it in add_items only when it is clearly another one`;
         }
       }
     }
@@ -1194,7 +1360,7 @@ function settle(decision, { pending, images, rows, text, places }) {
   const moved = decision.actions.filter((a) => a.type === 'move_item').map((a) => ({ name: rows?.get(a.item_id)?.name, place: a.new_place }));
   const boxes = images.length === 0 ? [] : decision.actions.filter((a) => a.type === 'add_items').map((a) => normPlace(String(a.place).split(/[,\u060C]/).pop()));
   const actions = decision.actions.flatMap((given) => {
-    const a = given.type === 'add_items' ? { ...given, place: knownFoodPlace(given.place, places) } : given.type === 'move_item' ? { ...given, new_place: knownFoodPlace(given.new_place, places) } : given;
+    const a = given.type === 'add_items' ? { ...given, place: knownFoodPlace(given.place, places) } : given.type === 'move_item' ? { ...given, new_place: knownFoodPlace(given.new_place, places) } : given.type === 'set_secret' && given.new_place ? { ...given, new_place: knownFoodPlace(given.new_place, places) } : given;
     if (a.type === 'add_note' && boxes.some((box) => normPlace(a.note).startsWith(`${box} `))) return [];
     if (a.type !== 'add_items') return [a];
     const items = a.items.filter((it) => !moved.some((m) => same(m.name, it.name) && same(m.place, a.place)));

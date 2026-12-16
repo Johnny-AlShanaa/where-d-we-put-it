@@ -8,6 +8,7 @@ import { addItems, catalog } from '../src/core/items.js';
 import { chatIdFor, makeWorld, memberRowByChat } from './helpers.mjs';
 import { foodKey, foodPlaceCaption, isShoppingList, knownFoodPlace, namesFoodPlace, sameFoodTranslated } from '../src/core/food.js';
 
+import { SYSTEM } from '../src/core/secret.js';
 const row = (id, name, place, extra = {}) => ({ id, name, description: '', place, tags: [], seasonal: null, added_by_name: 'Sara', updated_at: Date.parse('2026-12-10T10:00:00Z'), ...extra });
 const FOOD = [row('f1', 'Eggs', 'kitchen, fridge', { count: 0 }), row('f2', 'Cheese', 'kitchen, fridge'), row('p1', 'Rice', 'kitchen, pantry', { count: 2 })];
 
@@ -235,7 +236,7 @@ test('the same food saved in two languages is one thing; tags within one languag
   const { items } = addItems(w.db, { home, member, place: BARRAD, items: [{ name: 'yogurt', tags: [] }, { name: 'milk', tags: [] }] });
   assert.deepEqual(items.map((i) => i.name), [yogurt.name, 'milk']);
   addItems(w.db, { home, member, place: 'garage', items: [{ name: 'yogurt', tags: [] }] });
-  assert.equal(catalog(w.db, home).length, 3, 'another place is another thing');
+  assert.equal(catalog(w.db, home, SYSTEM).length, 3, 'another place is another thing');
   await w.cleanup();
 });
 

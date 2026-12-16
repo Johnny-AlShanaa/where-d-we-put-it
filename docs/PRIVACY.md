@@ -20,6 +20,7 @@ This page is for people who use the bot, and for anyone judging it. It says what
 | Item names, descriptions, places, tags, season | SQLite database `DATA_DIR/app.db` | Encrypted field by field (needs `DATA_KEY`) |
 | Place history of an item (from and to) | database | Encrypted |
 | Who has an item right now ("With Maria"), as the member said it or their own name | database | Encrypted (`items.held_by`) |
+| Who a thing is kept secret from (a present for Mia): who keeps it and the members it is hidden from | database | Encrypted (`items.secret`). The last secret day (`items.secret_until`) is a plain date. A secret is hidden from the people it names in every answer, page and list, and never shown in the family group or on the public turns |
 | Names of homes, display names of members, hints ("last 2 digits"), chat ids | database | Encrypted |
 | The name a member goes by (said in chat, set by the owner in the dashboard, or given in an invite) | database (`members.display_name`) | Encrypted, like every other personal text. It is checked first: one line, up to 40 characters, no number or address |
 | Names and hints of people invited in advance | database | Encrypted |

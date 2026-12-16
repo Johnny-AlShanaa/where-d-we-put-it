@@ -6,6 +6,7 @@ import { undoCommandLang, COPY } from '../src/agent.js';
 import { catalog, getItem } from '../src/core/items.js';
 import { makeWorld, decision, chatIdFor, memberRowByChat } from './helpers.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 
 test('undoCommandLang: the bare word in five languages, with punctuation and a polite word, and nothing else', () => {
@@ -50,7 +51,7 @@ test('the word runs the undo in code: no brain call, a fixed reply that says wha
     assert.equal(calls(), before, `"${word}" never reaches the brain`);
     assert.match(r.parts[0].value, expected, word);
     assert.equal(r.parts.length, 1);
-    assert.equal(catalog(w.db, home).length, 0, 'the saved item is gone again');
+    assert.equal(catalog(w.db, home, SYSTEM).length, 0, 'the saved item is gone again');
   }
 
   // nothing to undo, in the language of the word
@@ -68,15 +69,15 @@ test('the word reverts exactly the last action of this member, and a second one 
   const home = memberRowByChat(w.db, chatIdFor(A)).home_id;
   w.brain.next = decision({ actions: [{ type: 'add_items', place: 'shed', use_photo: false, items: [{ name: 'spade' }, { name: 'rake' }] }] });
   await w.send(A, 'spade and rake in the shed');
-  const spade = catalog(w.db, home).find((c) => c.name === 'spade').id;
+  const spade = catalog(w.db, home, SYSTEM).find((c) => c.name === 'spade').id;
   w.brain.next = decision({ actions: [{ type: 'move_item', item_id: spade, new_place: 'garage' }] });
   await w.send(A, 'the spade is in the garage now');
   const r = await w.send(A, 'undo');
   assert.equal(r.parts[0].value, 'Undone: Moved spade from shed to garage.');
-  assert.equal(getItem(w.db, home, spade).place, 'shed');
-  assert.equal(catalog(w.db, home).length, 2, 'the earlier save is still there');
+  assert.equal(getItem(w.db, home, spade, SYSTEM).place, 'shed');
+  assert.equal(catalog(w.db, home, SYSTEM).length, 2, 'the earlier save is still there');
   assert.equal((await w.send(A, 'undo')).parts[0].value, COPY.nothingToUndo.en, 'only the last action is undoable');
-  assert.equal(catalog(w.db, home).length, 2);
+  assert.equal(catalog(w.db, home, SYSTEM).length, 2);
   await w.cleanup();
 });
 

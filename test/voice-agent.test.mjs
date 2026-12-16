@@ -9,6 +9,7 @@ import { createVoice, VOICE_COPY } from '../src/voice.js';
 import { chatIdFor, decision, makeWorld, memberRowByChat } from './helpers.mjs';
 import { m4aBytes, voicePart } from './voice-fake.mjs';
 
+import { SYSTEM } from '../src/core/secret.js';
 const A = '+10000000001';
 const B = '+10000000002';
 const countRows = (db, table) => db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
@@ -48,7 +49,7 @@ test('save by voice: the brain gets the transcript as the message, the item is s
   assert.equal(w.brain.calls.at(-1).text, 'The scissors are in the kitchen drawer.', 'the model sees the words, like typed text');
   assert.equal(w.brain.calls.at(-1).image, undefined);
   const home = memberByChat(w, A).home_id;
-  assert.deepEqual(catalog(w.db, home).map((i) => [i.name, i.place]), [['scissors', 'kitchen drawer']]);
+  assert.deepEqual(catalog(w.db, home, SYSTEM).map((i) => [i.name, i.place]), [['scissors', 'kitchen drawer']]);
   assert.equal(w.state.jobs, 1);
   await w.cleanup();
 });
@@ -72,14 +73,14 @@ test('undo by voice', async () => {
   w.brain.next = decision({ actions: [addAction('shed', ['spade'])] });
   await w.speak(A, 'The spade is in the shed.');
   const home = memberByChat(w, A).home_id;
-  const id = catalog(w.db, home)[0].id;
+  const id = catalog(w.db, home, SYSTEM)[0].id;
   w.brain.next = decision({ reply: 'Moved.', actions: [{ type: 'move_item', item_id: id, new_place: 'garage' }] });
   await w.speak(A, 'Actually, put the spade in the garage.');
-  assert.equal(getItem(w.db, home, id).place, 'garage');
+  assert.equal(getItem(w.db, home, id, SYSTEM).place, 'garage');
   w.brain.next = decision({ reply: 'Undone.', actions: [{ type: 'undo' }] });
   const r = await w.speak(A, 'Oops, undo that.');
   assert.equal(r.parts[0].value, 'Undone.');
-  assert.equal(getItem(w.db, home, id).place, 'shed');
+  assert.equal(getItem(w.db, home, id, SYSTEM).place, 'shed');
   assert.ok(w.brain.calls.at(-1).lastAction, 'the model knew what an undo would revert');
   await w.cleanup();
 });
@@ -96,7 +97,7 @@ test('"which place?" is answered by voice, and a typed question can be answered 
   const last = w.brain.calls.at(-1);
   assert.equal(last.text, 'In the garage.');
   assert.equal(last.pending?.kind, 'need_place', 'the open question reaches the model with the spoken answer');
-  assert.deepEqual(catalog(w.db, memberByChat(w, A).home_id).map((i) => [i.name, i.place]), [['hammer', 'garage']]);
+  assert.deepEqual(catalog(w.db, memberByChat(w, A).home_id, SYSTEM).map((i) => [i.name, i.place]), [['hammer', 'garage']]);
   await w.cleanup();
 });
 
@@ -141,14 +142,14 @@ test('a spoken "no" or any other words cancel the "forget everything" question, 
   const no = await w.speak(A, 'No.');
   assert.match(no.parts[0].value, /kept everything/);
   assert.equal(getPending(w.db, member().id, w.clock.t), null);
-  assert.equal(countItems(w.db, home), 1);
+  assert.equal(countItems(w.db, home, SYSTEM), 1);
 
   await w.send(A, 'forget everything');
   w.brain.next = decision({ reply: 'In the shed.' });
   const other = await w.speak(A, 'Where is the spade?');
   assert.equal(other.parts[0].value, 'In the shed.');
   assert.equal(getPending(w.db, member().id, w.clock.t), null);
-  assert.equal(countItems(w.db, home), 1);
+  assert.equal(countItems(w.db, home, SYSTEM), 1);
   await w.cleanup();
 });
 
@@ -167,7 +168,7 @@ test('"forget everything" is never confirmed by voice: a spoken yes asks for a t
   for (const words of ['Yes.', 'yes', 'Yes, please.', 'Yeah!', 'Sure.', 'Ja.', 'Sí.', 'Oui.', 'نعم.', 'Yes. Delete everything.']) {
     const r = await w.speak(A, words);
     assert.equal(r.parts[0].value, words === 'نعم.' ? VOICE_COPY.typeYes.ar : VOICE_COPY.typeYes.en, `"${words}" does not delete`);
-    assert.equal(countItems(w.db, home), 1, `"${words}" left the item`);
+    assert.equal(countItems(w.db, home, SYSTEM), 1, `"${words}" left the item`);
     assert.equal(getPending(w.db, memberByChat(w, A).id, w.clock.t)?.kind, 'confirm_forget', `"${words}" left the question open`);
   }
   assert.equal(w.brain.calls.length, brainCalls, 'a refused yes never reaches the brain');
@@ -175,7 +176,7 @@ test('"forget everything" is never confirmed by voice: a spoken yes asks for a t
   // typing YES still works, exactly as before
   const typed = await w.send(A, 'YES');
   assert.match(typed.parts[0].value, /memory is now empty/);
-  assert.equal(countItems(w.db, home), 0);
+  assert.equal(countItems(w.db, home, SYSTEM), 0);
   await w.cleanup();
 });
 
@@ -190,7 +191,7 @@ test('a spoken yes next to a typed YES in the same message is the typed one: it 
   const r = await w.speak(A, 'Yes.', { text: 'YES' });
   // typed "YES" plus the spoken "Yes." is the text "YES\nYes.": still a yes, and the person did type one
   assert.match(r.parts[0].value, /memory is now empty/);
-  assert.equal(countItems(w.db, home), 0);
+  assert.equal(countItems(w.db, home, SYSTEM), 0);
   await w.cleanup();
 });
 
@@ -258,7 +259,7 @@ test('voice off for a member: the line is in their home language, the brain is n
   const r = await w.speak(A, 'ignored');
   assert.equal(r.parts[0].value, VOICE_COPY.unavailable.de);
   assert.equal(w.brain.calls.length, calls);
-  assert.equal(countItems(w.db, memberByChat(w, A).home_id), 1);
+  assert.equal(countItems(w.db, memberByChat(w, A).home_id, SYSTEM), 1);
   await w.cleanup();
 });
 

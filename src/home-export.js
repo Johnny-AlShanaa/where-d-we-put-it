@@ -124,7 +124,8 @@ export function createHomeExporter({
      */
     start(db, { homeId, lang = 'en', dataDir, keys = {} }) {
       if (!configured()) return { ok: false, reason: 'not_configured' };
-      const items = countItems(db, homeId);
+      // null viewer: what is counted is what the list will hold, which has no secret in it (a printed list is passed around)
+      const items = countItems(db, homeId, null);
       if (items === 0) return { ok: false, reason: 'empty' };
       const slot = reserve(keys);
       if (!slot.ok) return { ok: false, reason: 'limit', scope: slot.scope, retryAfterSec: slot.retryAfterSec };
