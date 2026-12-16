@@ -180,6 +180,9 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .live { display: inline-flex; align-items: center; gap: 6px; font: 700 var(--text-label)/var(--lh-label) var(--font-label); text-transform: uppercase; letter-spacing: 0.08em; color: var(--spruce); margin-left: 8px; vertical-align: middle; }
 .live i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .live.off { color: var(--ink-soft); }
+/* fixed above the conversation, so nobody takes the sample home for the demo phone's home next to it */
+.try-h { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.sample { font: 700 var(--text-label)/var(--lh-label) var(--font-label); letter-spacing: 0.02em; padding: 4px 10px; border: 1px solid var(--tag-edge); border-radius: 999px; background: var(--tag-soft); color: var(--on-tag); }
 .mirror { list-style: none; margin: 14px 0 0; padding: 0; }
 .mirror li { margin: 10px 0; display: flex; flex-direction: column; }
 .mirror li.in { align-items: flex-end; }
@@ -369,7 +372,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
           <div class="card-head">
             <img class="av" src="/brand/avatar.svg" alt="" width="40" height="40">
             <div>
-              <h3 id="try-h">Try it here</h3>
+              <h3 id="try-h" class="try-h">Try it here <span class="sample">Sample home, not your real one</span></h3>
               <p class="sub">No phone needed. Write in any language.</p>
             </div>
           </div>

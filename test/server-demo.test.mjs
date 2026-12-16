@@ -343,7 +343,7 @@ test('the page works without a number or a tracker, and the tracker slug is sani
 test('the page: tester, live mirror, how it works, privacy line, three chips, labels, and nothing external', async (t) => {
   const server = await startServer(t, undefined, { LINQ_NUMBER: '+14155550100' });
   const html = await (await server.page()).text();
-  for (const need of ['Try it here', 'Live from iMessage', 'How it works', "Where are the Christmas lights?", 'I lent the drill to Sam', 'Box 7 is in the garage, it has a tent', '¿Dónde están los pasaportes?']) {
+  for (const need of ['Try it here', 'Sample home, not your real one', 'Live from iMessage', 'How it works', "Where are the Christmas lights?", 'I lent the drill to Sam', 'Box 7 is in the garage, it has a tent', '¿Dónde están los pasaportes?']) {
     assert.ok(html.includes(need), need);
   }
   assert.ok(html.includes("fetch('/api/brain'") && html.includes("fetch('/api/turns'"));
