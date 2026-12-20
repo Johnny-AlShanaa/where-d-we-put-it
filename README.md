@@ -11,11 +11,13 @@
 
 Text a photo of a box and where it went: "Christmas lights, garage, top shelf". Weeks later anyone in your home asks "where are the Christmas lights?", in any language, and gets the place back, with the photo. No app, no login, no form.
 
+The bot is named Tag. In a family group chat you call it by that name: "Tag, where is the charger?"
+
 <a href="https://where-d-we-put-it-production.up.railway.app/map?demo=1"><img src="public/brand/home-map.webp" alt="The live map: a drawn house, cut open, with a paper tag for every saved thing. The tag of the drill is flying to the car." width="820"></a>
 
 ## Try it
 
-- **With an iPhone:** open [the page](https://where-d-we-put-it-production.up.railway.app) and tap "Text START". Any first message works.
+- **With an iPhone:** text START to **+1 415 294 6714**, or open [the page](https://where-d-we-put-it-production.up.railway.app) and tap "Text START". Any first message works.
 - **Without one:** the same page has a chat with a sample home.
 - **The live map:** open [the sample home](https://where-d-we-put-it-production.up.railway.app/map?demo=1), type "the drill is in the car now" and watch the tag fly. Then try "the lego is in the kids' room": the house has no kids' room yet, so it grows one.
 - **A real machine at work:** on the page, press "Draw this house" and watch a Linux sandbox start, draw the sample home and disappear.
@@ -34,11 +36,11 @@ Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Aw
 | "where is the drill?", "wo ist die Bohrmaschine?" | Answers with the place and the photo |
 | "what's in the garage?" | Lists what is stored there |
 | "I moved the drill to the shed" | Updates the place and keeps the history |
-| "I moved the charger", with two chargers saved | Asks which one, with a poll to tap, and changes nothing before you answer |
+| "I moved the charger", with two chargers saved | Asks which one (with a poll to tap when polls are switched on) and changes nothing before you answer |
 | "box 7 is in the garage, it has the Christmas lights" | Saves the box by its number. Ask "what's in box 7?" later. Numbered labels with a QR code to print are at [`/labels`](https://where-d-we-put-it-production.up.railway.app/labels) |
 | "I can't find the scissors" | Says what it knows: where they belong, who has them, and who put them there and when |
 | A voice message, up to 60 seconds | Understood like typed text |
-| "oops, undo that" (any wording, any language) | Takes back your last change |
+| "oops, undo that" (any wording, any language) | Takes back your last change. It does not overwrite a newer change that someone else made to the same thing |
 
 **Who has it**
 
@@ -52,7 +54,7 @@ Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Aw
 
 | You send | It does |
 |---|---|
-| "a present for Mia is in the attic, don't tell her" | Keeps it secret from Mia: she cannot find it by asking, on the map or anywhere else, and neither can the family group, the PDF list or the public feed. The reply says who will not see it and until when (25 December by default for a Christmas present). "you can tell Mia now" opens it. Only the person who saved it can |
+| "a present for Mia is in the attic, don't tell her" | Keeps it secret from Mia: she cannot find it by asking, on the map or anywhere else, and neither can the family group, the PDF list, the picture of the house or the public feed. The reply says who will not see it and until when. A secret ends at 12:00 UTC on the day after its last secret day. If you give a date, that is the last day. If you give none and the message is about a present or Christmas (not a birthday or a wedding) between 15 November and 25 December, the last day is 25 December: the present stays hidden until 12:00 UTC on 26 December (the reply says "before December 26"), then it opens by itself. In any other case it stays hidden until you say "you can tell Mia now". Only the person who saved it can open or change it, and a member can hide only what they saved themselves |
 | "is there a present for me?" | Always the same friendly answer, whether one is hidden or not |
 
 **The kitchen**
@@ -74,13 +76,13 @@ Built by one person for the Merry Shipmas hackathon, Linq challenge "One Text Aw
 
 | You send | It does |
 |---|---|
-| `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code and gives it to you, you text it back, and you share one memory |
-| `Tag, where is the charger?` in the family's iMessage group | Answers there, only when it is called by name. Everything else said in the group is dropped at once: not stored, not logged, not counted. "Tag, leave" stops it |
+| `JOIN TEA-31` | Asks the owner of that home to let you in. The owner gets a one-time 4-digit code and gives it to you, you text it back, and you share one memory. If your own home already has saved things, it asks for a YES first |
+| `Tag, where is the charger?` in the family's iMessage group | Answers there, only when it is called: by name, by an iMessage mention, or as the one answer to a question it just asked. Everything else said in the group is dropped at once: its text, sender and chat are not stored or counted, and one log line without sender or text is written. Only the id of the incoming event is recorded, so a repeated delivery is not handled twice. Who may ask, and what: see Privacy. "Tag, leave" stops it |
 | `group` (the owner, in private) | After a YES, opens one group chat with everybody of the home |
 | `dashboard` (the owner) | A one-time link to the home's page: things, members, join requests |
 | "send me the list of everything", "inventory for the insurance" | A PDF of everything saved, by place, each thing with its photo |
 | "show me the house", "what does our home look like?" | A picture of your drawn home with everything saved in its room, in a few seconds. Private chat only |
-| "forget everything" | Asks yes or no first, then wipes the home |
+| "forget everything" | Asks yes or no first, then erases everything saved in the home from our storage. The members and the home itself stay |
 
 In iMessage it also behaves like a person: typing dots while it works, a heart on a photo it saved and on your "thanks", its answer attached to the message it belongs to, and its own contact card.
 
@@ -107,15 +109,19 @@ iPhone (iMessage) -> Linq -> POST /webhook
 - A photo is read once, when it is saved. Later questions search the saved text, so answers stay fast and cheap.
 - Photos are uploaded to Linq ahead of time, so a reply with a photo does not wait for an upload.
 - The home list PDF is the one slow job (about 30 seconds). The bot answers at once, then a background job makes the PDF in a fresh Luxor sandbox and sends it to the same chat when it is done. The chat stays usable meanwhile. Each home can ask for 3 lists an hour, and the whole app has a daily cap (`LUXOR_DAILY_CAP`).
+- Messages and photos have daily limits too, per sender and for the whole app, to protect the model credit. Past a limit the bot answers with a short "try again tomorrow" and does not call the model.
 
 ## Privacy
 
-- Phone numbers are never stored. Each sender is an HMAC-SHA256 hash.
-- With `DATA_KEY` set, everything users type or send is encrypted at rest: names, places, tags, chat ids, message text (AES-256-GCM, a new IV per value) and photo files. Existing plain data is encrypted at startup. What is stored, what is encrypted, who else sees it and how long it is kept: `docs/PRIVACY.md`.
-- Photos stay on the server. They are never given a public URL.
-- `GET /api/turns` shows the last 5 turns (up to 6 with `?limit=6`, as our page does) of the senders listed in `MIRROR_NUMBERS` (the demo phone), with phone numbers and emails redacted. Empty list: nothing is shown. Turns are deleted after 7 days.
-- Server logs hold no message text: only a pseudonym, lengths, photo count and timing.
-- The web tester runs in its own in-memory database and never touches real homes.
+- Phone numbers and e-mail addresses are not stored as such. Each sender is a keyed hash (HMAC-SHA256). Next to it a small hint is kept, so the owner can recognise an entry: the last 2 digits of a phone number, or the first letter and the domain of an e-mail address. The hint is encrypted when `DATA_KEY` is set.
+- With `DATA_KEY` set, what users type or send is encrypted at rest: names, places, tags, chat ids, message text (AES-256-GCM, a new IV per value) and photo files. Ids, times, counts and the hashes are not. Existing plain data is encrypted at startup. What is stored, what is encrypted, who else sees it and how long it is kept: `docs/PRIVACY.md`.
+- Photos are stored on our server (encrypted when `DATA_KEY` is set) and we never give one a public address. They do leave the server for the work you ask for: Linq, the messaging service, receives the photos you send and the copies we upload to attach to a reply, and keeps what it received under its own terms; the AI model reads a scaled copy of each photo when it is saved; a home list sends the photos to a short-lived sandbox. "Forget everything" erases our storage on the spot, not those copies.
+- A redacted copy of every message turn (what was written and what the bot answered) is kept for 7 days as a debugging aid, then deleted ("forget everything" does not remove these copies earlier). The redaction masks e-mail addresses, phone numbers and long digit runs and cuts the text at 200 characters. It does not hide names or places. With `DATA_KEY` set the copy is encrypted.
+- `GET /api/turns` shows the last 5 of those turns (up to 6 with `?limit=6`, as our page does), only for the senders listed in `MIRROR_NUMBERS` (the demo phone). Empty list: nothing is shown. Everyone else's turns are never served.
+- Server logs hold no message text and no phone numbers: only a pseudonym, lengths, photo counts, timings and error codes. A line for an unexpected error prints the error's own message, which our code does not fill with a user's text.
+- In a group chat the bot reads only the messages that call it. Only the owner of a home can link a group to it. After that, everybody in that group chat who calls Tag can ask, member of the home or not, and gets answers from what the home saved and did not keep secret: what is saved, where, who has it, the photo, the boxes of a move, and where a thing belongs and who put it there. A person who is not a member cannot change anything. A secret is never shown in a group, not even to the person who keeps it. The dashboard, join codes, the PDF list, the picture of the house and "forget everything" work in the private chat only.
+- The front page, and only that page, loads one script from `app.merryshipmas.com/u.js`, the contest's visitor counter (the tag is added when `MS_PROJECT_SLUG` is set). We give it only the project's name. What the script collects is up to the contest platform, which wrote it. Separately, the server tells the platform that a real person texted: one hashed id per sender (a keyed hash, not the one in the database), the project name and the channel name, never a number, a text or a photo.
+- The web tester runs in its own in-memory database and never touches real homes. What you type there goes to the same AI model as every other message.
 - The home list is rendered inside a throwaway Luxor sandbox that is closed after every list. It receives only the list's text and photos, never phone numbers, hashes or the invite code, and it has no network for the page. The Luxor key stays on the server (`LUXOR_API_KEY`).
 - A typed home code never joins anyone by itself: the owner approves each newcomer with a one-time code that is stored only as a hash.
 - The operator's stats page (`docs/ADMIN.md`) shows counts only: never an item, a place, a name, a contact, an id, a message or a photo. It exists only while `ADMIN_NUMBERS` is set, and the admin contacts are compared by the same keyed hash as every member.
@@ -126,8 +132,9 @@ iPhone (iMessage) -> Linq -> POST /webhook
 |---|---|
 | `GET /` | Companion page: one-tap "Text START" button, web tester, live mirror |
 | `GET /map`, `GET /labels`, `GET /move` | The live home map, the label maker and moving day. With `?demo=1` they show the sample home |
-| `GET /brand/*` | Logo, icons, font and colour tokens from `public/brand` (`src/brand.js`): svg, png, woff2, css and txt only |
-| `GET /api/health` | Health check |
+| `GET /brand/*` | Logo, icons, font and colour tokens from `public/brand` (`src/brand.js`): svg, png, webp, woff2, css and txt only |
+| `GET /api/health` | Health check (it also reads the database) |
+| `GET /favicon.ico`, `GET /robots.txt` | Answered, so browsers and crawlers get a plain reply. Any other unknown path gets a small 404 page |
 | `GET /api/turns` | Last 5 turns of the `MIRROR_NUMBERS` senders only, redacted. Nothing when the list is empty |
 | `POST /api/brain` | Web tester for people without an iPhone. Body `{"text": "...", "session": "..."}`, answer `{"reply": "...", "photos": []}`. Off unless `DEMO_API=1`, and rate limited |
 | `POST /webhook` | Signed Linq events |
@@ -220,6 +227,7 @@ web/map/, web/labels/, web/move/, web/house-picture/  source of the live map, th
 docs/ARCHITECTURE.md  module contract and data model
 docs/LUXOR.md       what runs in the sandbox, setup, limits, how to verify a run
 docs/PRIVACY.md     what is stored, what is encrypted and how, retention, who else sees data
+THIRD_PARTY.md      notices for what is copied into the built pages (Preact, the headline font)
 ```
 
-Three dependencies at run time: the model SDK, the Luxor sandbox SDK and `sharp` for photos. No framework on the server. `/map`, `/labels` and `/move` are small Preact pages, built ahead of time into one file each.
+Three dependencies at run time: the model SDK, the Luxor sandbox SDK and `sharp` for photos. No framework on the server. `/map`, `/labels` and `/move` are small Preact pages (Preact is MIT licensed, see `THIRD_PARTY.md`), built ahead of time into one file each.

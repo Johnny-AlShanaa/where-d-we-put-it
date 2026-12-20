@@ -2,3 +2,8 @@
 data/
 node_modules/
 *.log
+.env.local
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

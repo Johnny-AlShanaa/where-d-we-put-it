@@ -208,7 +208,7 @@ test('admin.html holds no address of another host and has the same content secur
   assert.equal(/\b(?:wss?|ftp):\/\//i.test(html), false);
   const attrs = [...html.matchAll(/\s(?:src|href|action)="([^"]*)"/g)].map((m) => m[1]);
   assert.ok(attrs.length > 0);
-  for (const value of attrs) assert.match(value, /^(?:#[\w-]+|\/|data:,)$/, `attribute value ${value}`);
+  for (const value of attrs) assert.match(value, /^(?:#[\w-]+|\/|\/brand\/favicon\.svg|\/brand\/avatar-512\.png)$/, `attribute value ${value}`);
   const cssUrls = [...html.matchAll(/url\(([^)]*)\)/g)].map((m) => m[1]);
   assert.deepEqual(cssUrls, ['/brand/fonts/BricolageGrotesque-Bold-subset.woff2'], 'the only file it loads: our own headline font');
   const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)?.[1] ?? '';

@@ -11,6 +11,10 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PAGES = ['labels', 'map', 'move', 'house-picture'];
 
+// Every built page bundles Preact (MIT). The licence asks for its copyright notice to travel with the code, so each bundle starts with it.
+// The full text is in THIRD_PARTY.md.
+export const PREACT_NOTICE = '/*! Preact, MIT License, Copyright (c) 2015-present Jason Miller. Full notice: THIRD_PARTY.md */';
+
 /** @param {string} name a folder in web/ @returns {Promise<string>} the whole page */
 export async function buildPage(name) {
   const src = path.join(ROOT, 'web', name);
@@ -25,6 +29,7 @@ export async function buildPage(name) {
     target: ['safari17', 'chrome115', 'firefox120'],
     charset: 'ascii',
     legalComments: 'none',
+    banner: { js: PREACT_NOTICE },
     alias: { react: 'preact/compat', 'react-dom/client': 'preact/compat/client' },
     loader: { '.jsx': 'jsx', '.woff2': 'dataurl', '.svg': 'dataurl' }, // a font or a drawing a page imports travels inside it
   });

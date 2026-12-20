@@ -511,14 +511,14 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
       </div>
       <div class="rv">
         <ul class="plist">
-          <li><h3>No phone numbers stored</h3><p>We keep a one-way code instead of your number. It cannot be turned back into a number. Only the last 2 digits stay, encrypted, so the owner can tell who is asking to join.</p></li>
-          <li><h3>Photos stay private</h3><p>Your photos never get a public link. They only go back to people in your home: in Messages, in the home list and in the owner&rsquo;s dashboard.</p></li>
+          <li><h3>No phone numbers stored</h3><p>We keep a one-way code instead of your number or e-mail. It cannot be turned back. Only a small hint stays, encrypted (the last 2 digits, or the first letter and domain of an e-mail), so the owner can tell who is asking to join.</p></li>
+          <li><h3>Photos get no public link</h3><p>We never publish a photo at a web address. It goes back only into your home&rsquo;s chats (everyone in a linked family group sees it there), the home list and the owner&rsquo;s dashboard. Linq, the AI model and the sandbox handle it too, see below.</p></li>
           <li><h3>Voice is never saved</h3><p>A recording is turned into text in a throwaway sandbox with no internet, then dropped. We keep only what a typed message would keep.</p></li>
-          <li><h3>Encrypted on our server</h3><p>Names, places and photos are encrypted where we store them. Copies of your messages are deleted after 7 days.</p></li>
-          <li><h3>Nothing readable in our logs</h3><p>Our logs hold no message text and no phone numbers, only lengths and timings.</p></li>
-          <li><h3>Wipe it whenever you like</h3><p>Text &ldquo;forget everything&rdquo; and confirm with a typed yes: every item and photo is erased. The owner decides who may do this.</p></li>
+          <li><h3>Encrypted on our server</h3><p>Names, places and photos are encrypted where we store them. Redacted copies of your messages are deleted after 7 days.</p></li>
+          <li><h3>Nothing readable in our logs</h3><p>Our logs hold no message text and no phone numbers, only lengths, timings and error codes.</p></li>
+          <li><h3>Wipe it whenever you like</h3><p>Text &ldquo;forget everything&rdquo; and confirm with a typed yes: every item and photo is erased from our storage. The owner decides who may do this.</p></li>
         </ul>
-        <p class="fine">Your photos and messages are used only to answer your household. An AI model reads them, and a voice message or a home list passes through a short-lived sandbox. The live feed on this page shows only our demo phone, never a real user. The sample home you can try here is deleted after 24 hours.</p>
+        <p class="fine">Your photos and messages are used to answer your household. Linq, our messaging service, keeps what it received under its own terms, and an AI model reads them. A voice message or a home list passes through a short-lived sandbox. The live feed on this page shows only our demo phone, never a real user. The sample home you can try here is deleted after 24 hours. This page loads one script from app.merryshipmas.com, the contest&rsquo;s visitor counter.</p>
       </div>
     </div>
   </section>
@@ -722,7 +722,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
     fetch('/api/turns?limit=6', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((d) => {
-        turns = Array.isArray(d && d.turns) ? d.turns.slice(0, 5) : [];
+        turns = Array.isArray(d && d.turns) ? d.turns.slice(0, 6) : [];
         setState(true);
         paint();
       })
