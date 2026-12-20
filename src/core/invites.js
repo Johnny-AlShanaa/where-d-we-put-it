@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { getSecret, transaction } from '../store.js';
 import { SUPPORTED_LANGS } from '../lang.js';
-import { getHome, nextMemberNumber } from './homes.js';
+import { getHome, keepFromReturning, nextMemberNumber } from './homes.js';
 import { seal } from './crypto.js';
 
 export { SUPPORTED_LANGS };
@@ -136,6 +136,7 @@ export function claimInvite(db, senderHash, { chatId = null, lang = null, now = 
       invite.can_erase === 1 ? 1 : 0,
     );
     const member = { ...db.prepare('SELECT * FROM members WHERE id = ?').get(memberId) };
+    keepFromReturning(db, home.id, member); // somebody who was removed and comes back stays kept out of what was kept from them
     return { home, member, invite: { lang: invite.lang, name: invite.name } };
   });
 }

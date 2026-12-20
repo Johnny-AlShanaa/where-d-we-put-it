@@ -6,6 +6,7 @@ import { seal } from './crypto.js';
 import { resolveLang, SUPPORTED_LANGS } from '../lang.js';
 import { cleanPersonName } from './names.js';
 import { unlinkHomeGroups } from './groups.js';
+import { secretOf } from './secret.js';
 
 /** About 100 short, easy English words for invite codes (WORD-NN). */
 export const INVITE_WORDS = [
@@ -277,10 +278,53 @@ export function deleteHome(db, homeId) {
   });
 }
 
+// ---- secrets and the people who were removed ----
+// A secret names the members it is kept from by member id. A member id is random, and a person who is removed and comes
+// back (a new invite, or JOIN) gets a NEW one, so the old id alone would not name them any more. When a member who is named
+// in a secret is removed, the secret keeps a short list `gone` with their sender hash (the hash their contact has again when
+// they come back), and the new member with that hash is added to the people it is kept from the moment they arrive.
+
+const MAX_GONE = 20;
+
+/** The items of a home that carry a secret (deleted ones too: an undo can bring them back), each with its parsed secret. */
+function secretRows(db, homeId) {
+  return db
+    .prepare("SELECT id, secret FROM items WHERE home_id = ? AND COALESCE(secret, '') <> ''")
+    .all(homeId)
+    .map((r) => ({ id: r.id, secret: secretOf(r) }))
+    .filter((r) => r.secret);
+}
+
+function writeSecret(db, homeId, itemId, secret) {
+  db.prepare('UPDATE items SET secret = ? WHERE id = ? AND home_id = ?').run(seal(db, 'items.secret', JSON.stringify(secret)), itemId, homeId);
+}
+
+/** A member who is named in a secret leaves the home: remember the contact they would come back with. Inside the caller's transaction. */
+function rememberGone(db, homeId, member) {
+  for (const { id, secret } of secretRows(db, homeId)) {
+    if (!Array.isArray(secret.from) || !secret.from.includes(member.id)) continue;
+    const gone = [...new Set([...(Array.isArray(secret.gone) ? secret.gone : []), member.sender_hash])].slice(-MAX_GONE);
+    writeSecret(db, homeId, id, { ...secret, gone });
+  }
+}
+
+/**
+ * A member has just arrived in a home (an invite was claimed, or JOIN was approved): what was kept from the same contact
+ * before they were removed stays kept from them. Inside the caller's transaction.
+ */
+export function keepFromReturning(db, homeId, member) {
+  for (const { id, secret } of secretRows(db, homeId)) {
+    if (!Array.isArray(secret.gone) || !secret.gone.includes(member.sender_hash)) continue;
+    if (!Array.isArray(secret.from) || secret.from.includes(member.id)) continue;
+    writeSecret(db, homeId, id, { ...secret, from: [...secret.from, member.id] });
+  }
+}
+
 /**
  * Take a member out of a home. The owner can not be removed. Their sender hash is free again (their next
  * message starts a home of their own), and their pending question, undo step, open join requests and
- * dashboard tokens go with them. Items they saved stay.
+ * dashboard tokens go with them. Items they saved stay. A secret that was kept from them stays kept from them
+ * if they come back (keepFromReturning).
  * @returns {{ok: true} | {ok: false, reason: 'not_found' | 'cannot_remove_owner'}}
  */
 export function removeMember(db, homeId, memberId) {
@@ -288,6 +332,7 @@ export function removeMember(db, homeId, memberId) {
   if (!row) return { ok: false, reason: 'not_found' };
   if (row.role === 'owner') return { ok: false, reason: 'cannot_remove_owner' };
   transaction(db, () => {
+    rememberGone(db, homeId, row);
     db.prepare('DELETE FROM pending WHERE substr(member_id, 1, 36) = ?').run(row.id);
     db.prepare('DELETE FROM undo_log WHERE member_id = ?').run(row.id);
     db.prepare('DELETE FROM reminders WHERE member_id = ?').run(row.id);
@@ -313,6 +358,24 @@ export function joinHome(db, member, code, { now = Date.now() } = {}) {
   const target = findHomeByCode(db, code);
   if (!target) return { ok: false, reason: 'not_found' };
   return moveMemberToHome(db, current, target, { now });
+}
+
+/**
+ * How many saved things (items and boxes of a move that are not deleted) a member would leave behind for good by moving
+ * to another home: the things of their home when they are its only member, because nobody else can reach them after
+ * that. A member of a home with other people, or a home with nothing saved, leaves nothing behind (0).
+ * `since` (epoch ms) counts only the things created after that moment.
+ * @returns {number}
+ */
+export function leftBehind(db, member, { since = null } = {}) {
+  const current = getMember(db, typeof member === 'string' ? member : member.id);
+  if (!current) return 0;
+  const homeId = current.home_id;
+  if (db.prepare('SELECT COUNT(*) AS n FROM members WHERE home_id = ?').get(homeId).n !== 1) return 0;
+  const after = since ?? -1;
+  const items = db.prepare('SELECT COUNT(*) AS n FROM items WHERE home_id = ? AND deleted_at IS NULL AND created_at > ?').get(homeId, after).n;
+  const boxes = db.prepare('SELECT COUNT(*) AS n FROM move_boxes WHERE home_id = ? AND created_at > ?').get(homeId, after).n;
+  return items + boxes;
 }
 
 /**
@@ -347,6 +410,7 @@ export function moveMemberToHome(db, member, target, { now = Date.now() } = {}) 
       current.id,
     );
 
+    keepFromReturning(db, target.id, current); // somebody who was removed from the target and comes back stays kept out
     if (aloneAndEmpty) {
       deleteHome(db, oldHomeId);
     } else if (current.role === 'owner') {

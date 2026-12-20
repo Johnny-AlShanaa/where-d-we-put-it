@@ -109,6 +109,7 @@ const OTHER_ARGS = {
   whichOne: [['red charger (office)', 'black charger (bedroom)']],
   whichOfMany: [7],
   forgetAsk: [3],
+  joinLeaveAsk: [3],
   joinOwnerAsk: ['***14', '4821'],
   joinOwnerJoined: ['***14', 'Tom'],
   eraseNotAllowed: ['Tom'],

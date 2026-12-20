@@ -170,7 +170,7 @@ test('the fixed lines: five languages, all say what to do instead, no long dash,
       assert.ok(line.length > 40 && line.length < 400, `${name} ${lang} is short`);
       assert.equal(/[\u2013\u2014]/.test(line), false, `${name} ${lang} has no long dash`);
       assert.equal(/JOIN/.test(line), false, `${name} ${lang} is not the help text`);
-      if (name !== 'typeYes') assert.match(line, MIC[lang], `${name} ${lang} names the microphone key of the keyboard`);
+      if (name !== 'typeYes' && name !== 'typeYesJoin') assert.match(line, MIC[lang], `${name} ${lang} names the microphone key of the keyboard`);
     }
     assert.equal(new Set(SUPPORTED_LANGS.map((l) => entry[l])).size, 5, `${name} is really translated`);
   }

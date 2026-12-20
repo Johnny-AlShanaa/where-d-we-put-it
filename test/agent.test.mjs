@@ -121,11 +121,11 @@ test('a greeting or help word is a language signal: the first welcome comes in t
     ar: ['مرحبا'],
   };
   const welcome = {
-    en: /Hi! I'm your home's shared memory/,
-    de: /Hallo! Ich bin das gemeinsame Gedächtnis deines Zuhauses/,
-    es: /¡Hola! Soy la memoria compartida de tu hogar/,
-    fr: /Bonjour ! Je suis la mémoire partagée de ta maison/,
-    ar: /أنا ذاكرة البيت المشتركة/,
+    en: /Hi! I'm Tag, your home's shared memory/,
+    de: /Hallo! Ich bin Tag, das gemeinsame Gedächtnis deines Zuhauses/,
+    es: /¡Hola! Soy Tag, la memoria compartida de tu hogar/,
+    fr: /Bonjour ! Je suis Tag, la mémoire partagée de ta maison/,
+    ar: /أنا Tag، ذاكرة البيت المشتركة/,
   };
   for (const [lang, list] of Object.entries(cases)) {
     for (const first of list) {
@@ -143,7 +143,7 @@ test('words every language uses (hey, ciao) are no signal: the welcome stays Eng
   for (const first of ['hey', 'ciao', 'Hey!']) {
     const w = await makeWorld();
     const r = await w.send(A, first);
-    assert.match(r.parts[0].value, /Hi! I'm your home's shared memory/, first);
+    assert.match(r.parts[0].value, /Hi! I'm Tag, your home's shared memory/, first);
     await w.cleanup();
   }
 });
@@ -164,7 +164,7 @@ test('a new sender with only a photo is answered through the brain with the welc
 test('an Arabic greeting gets the Arabic welcome', async () => {
   const w = await makeWorld();
   const r = await w.send(A, 'مرحبا');
-  assert.match(r.parts[0].value, /أنا ذاكرة البيت المشتركة/);
+  assert.match(r.parts[0].value, /أنا Tag، ذاكرة البيت المشتركة/);
   await w.cleanup();
 });
 

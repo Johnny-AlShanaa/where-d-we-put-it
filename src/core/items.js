@@ -400,7 +400,9 @@ function cleanSecret(s) {
   if (!s || typeof s !== 'object' || typeof s.by !== 'string' || !s.by) return null;
   const from = Array.isArray(s.from) ? [...new Set(s.from.filter((id) => typeof id === 'string' && id))] : null;
   const names = Array.isArray(s.names) ? s.names.map((n) => text(n, 60)).filter(Boolean).slice(0, 10) : [];
-  return { by: s.by, from: from && from.length > 0 ? from : null, names };
+  // `gone`: the contacts (sender hashes) of removed members this was kept from, so that they stay kept out when they come back (src/core/homes.js)
+  const gone = Array.isArray(s.gone) ? [...new Set(s.gone.filter((h) => typeof h === 'string' && h))].slice(-20) : [];
+  return { by: s.by, from: from && from.length > 0 ? from : null, names, ...(gone.length > 0 ? { gone } : {}) };
 }
 
 /** Write the secret of an item (null: not a secret) and its last secret day. No place history: a secret is not a place. */
@@ -418,8 +420,11 @@ function setKept(db, homeId, itemId, secret, until, now) {
   return item;
 }
 
-/** The inverse op that puts back whoever had the item (nobody, when it was at its place). */
-const holderOp = (item) => ({ op: 'set_holder', item_id: item.id, holder: item.held_by ?? null, since: item.held_by ? (item.held_since ?? null) : null });
+/**
+ * The inverse op that puts back whoever had the item (nobody, when it was at its place). `expect` is who has it after the change
+ * the op takes back (null: nobody): see `expect` below.
+ */
+const holderOp = (item, expect) => ({ op: 'set_holder', item_id: item.id, holder: item.held_by ?? null, since: item.held_by ? (item.held_since ?? null) : null, expect: expect ?? null });
 
 /** The inverse op that puts back what was kept secret about an item (nothing, when it was no secret). */
 const keptOp = (item) => ({ op: 'set_secret', item_id: item.id, secret: item.secret ?? null, until: item.secret_until ?? null });
@@ -461,12 +466,39 @@ function restoreBox(db, homeId, op, memberId, now) {
   return { name: text(op.name, 120), home_id: homeId, ...(kept ? { secret: kept.secret, secret_until: kept.secret_until } : {}) };
 }
 
+/** Does the item still have what the undo step's op left in the one field it writes? Ops with no `expect` (older steps) always do. */
+function stillAsLeft(item, op) {
+  if (!Object.hasOwn(op, 'expect')) return true;
+  const e = op.expect;
+  switch (op.op) {
+    case 'set_place':
+    case 'remove': // a thing that was saved: it is still at the place it was saved at
+      return normPlace(item.place) === normPlace(e);
+    case 'set_name':
+      return normPlace(item.name) === normPlace(e);
+    case 'set_holder':
+      return normPlace(item.held_by) === normPlace(e);
+    case 'set_count':
+      return (item.count ?? null) === (e ?? null);
+    case 'set_description':
+      return (item.description ?? '') === (e ?? '');
+    case 'set_photo':
+      return (item.photo_id ?? null) === (e ?? null);
+    default:
+      return true;
+  }
+}
+
 /**
  * Revert the member's last action. The inverse ops run newest first.
+ * Every inverse op that puts back a field of an item carries `expect`, the value that field had right after the change it takes
+ * back. Undo puts a field back only while it still has that value: when somebody else (or the page) changed the item since,
+ * nothing at all is undone (the ops already run are rolled back), the step is dropped and the answer is `stale`. Steps stored
+ * before `expect` existed carry none and are undone as before.
  * In the group chat (viewer null) a step that touched a secret is neither shown nor undone: it stays for the private chat,
  * and the group is told the same as when there is nothing to undo. In the private chat the names told are only those
  * of things the member may see.
- * @returns {{ok: true, summary: string, names: string} | {ok: false}} names: the things it was about, in no language
+ * @returns {{ok: true, summary: string, names: string} | {ok: false, stale?: true}} names: the things it was about, in no language
  */
 export function undoLast(db, { home, member, viewer = AS_MEMBER, now = Date.now() }) {
   const homeId = idOf(home);
@@ -484,13 +516,20 @@ export function undoLast(db, { home, member, viewer = AS_MEMBER, now = Date.now(
     } catch {
       return { ok: false };
     }
+    db.exec('SAVEPOINT undo_step'); // a step that turns out to be stale is taken back as a whole
     let applied = 0;
+    let stale = false;
     let secret = false; // the step touched a thing that is (or was just made) a secret: the caller keeps the answer off the public mirror
     const names = new Set();
     const members = lazyMembers(db, homeId);
     const after = (id) => (typeof id === 'string' ? rowToItem(db.prepare('SELECT * FROM items WHERE id = ? AND home_id = ?').get(id, homeId)) : null);
     for (const op of [...ops].reverse()) {
       let done = null;
+      const live = typeof op?.item_id === 'string' ? rawItem(db, homeId, op.item_id) : null;
+      if (live && !stillAsLeft(live, op)) {
+        stale = true;
+        break;
+      }
       if (op.op === 'remove') done = setDeleted(db, homeId, op.item_id, memberId, now);
       else if (op.op === 'restore') done = setRestored(db, homeId, op.item_id, memberId, now);
       else if (op.op === 'set_place') done = setPlace(db, homeId, op.item_id, op.place, memberId, now);
@@ -507,6 +546,12 @@ export function undoLast(db, { home, member, viewer = AS_MEMBER, now = Date.now(
       // a thing that is hidden from the member is put back like the rest but never named
       if (done?.name && canSee(members, after(op.item_id) ?? done, seeing, now)) names.add(done.name);
     }
+    if (stale) {
+      db.exec('ROLLBACK TO undo_step');
+      db.exec('RELEASE undo_step');
+      return { ok: false, stale: true };
+    }
+    db.exec('RELEASE undo_step');
     const told = [...names].reverse();
     return applied > 0 ? { ok: true, ...(secret ? { secret } : {}), summary: row.summary, names: told.slice(0, 5).join(', ') + (told.length > 5 ? ` +${told.length - 5}` : '') } : { ok: false };
   });
@@ -528,25 +573,25 @@ function saveAgain(db, homeId, before, { photo, count, description, place, holde
   const adopted = Boolean(place) && !before.place;
   if (adopted) {
     setPlace(db, homeId, before.id, place, memberId, now);
-    ops.push({ op: 'set_place', item_id: before.id, place: '' });
+    ops.push({ op: 'set_place', item_id: before.id, place: '', expect: place });
   }
   if (photo && photo !== before.photo_id) {
     setPictured(db, homeId, before.id, photo, now);
-    ops.push({ op: 'set_photo', item_id: before.id, photo_id: before.photo_id ?? null });
+    ops.push({ op: 'set_photo', item_id: before.id, photo_id: before.photo_id ?? null, expect: photo });
   }
   const left = count ?? (before.count === 0 ? null : before.count ?? null);
   if (left !== (before.count ?? null)) {
     setCounted(db, homeId, before.id, left, now);
-    ops.push({ op: 'set_count', item_id: before.id, count: before.count ?? null });
+    ops.push({ op: 'set_count', item_id: before.id, count: before.count ?? null, expect: left });
   }
   if (description && !before.description) {
     setDescribed(db, homeId, before.id, description, now);
-    ops.push({ op: 'set_description', item_id: before.id, description: '' });
+    ops.push({ op: 'set_description', item_id: before.id, description: '', expect: description });
   }
   const holds = holder ?? (adopted ? before.held_by : null);
   if (normPlace(holds) !== normPlace(before.held_by)) {
     setHeld(db, homeId, before.id, { holder: holds, since: now }, now);
-    ops.push(holderOp(before));
+    ops.push(holderOp(before, holds));
   }
   if (ops.length > 0) return ops;
   db.prepare('UPDATE items SET updated_at = ? WHERE id = ? AND home_id = ?').run(now, before.id, homeId);
@@ -623,7 +668,7 @@ export function addItems(db, { home, member, place, items, photoId = null, holde
       }
       const id = crypto.randomUUID();
       here.set(normPlace(c.name), id);
-      ops.push({ op: 'remove', item_id: id });
+      ops.push({ op: 'remove', item_id: id, expect: where });
       insert.run(
         id,
         homeId,
@@ -661,14 +706,14 @@ function relocate(db, homeId, itemId, place, memberId, back, now) {
   const before = setPlace(db, homeId, itemId, place, memberId, now);
   if (!before) return null;
   const summary = before.place ? `Moved ${before.name} from ${before.place} to ${place}` : `Set the place of ${before.name} to ${place}`;
-  const ops = [{ op: 'set_place', item_id: itemId, place: before.place }];
+  const ops = [{ op: 'set_place', item_id: itemId, place: before.place, expect: place }];
   // Putting a thing somewhere is how it comes back: whoever had it does not any more. (move_place does not do
   // this: moving the box a thing belongs in changes nothing about who is holding it. Nor does the first place of a thing
   // that was lent before its place was known: that says where it belongs, not that it came back, unless `back` is set:
   // somebody carried it there by hand on the live map.)
   if (before.held_by && (before.place || back)) {
     setHeld(db, homeId, itemId, { holder: null, since: null }, now);
-    ops.push(holderOp(before));
+    ops.push(holderOp(before, null));
   }
   return { before, ops, summary };
 }
@@ -695,8 +740,11 @@ export function moveItem(db, { home, member, viewer = AS_MEMBER, itemId, newPlac
 /**
  * Keep an item secret (`secret`: {from, names, until}, see addItems) or open it (`secret: null`: everybody at home sees it
  * again). `newPlace` moves it too. Only the member who keeps an active secret may change or open it. A secret that is over
- * (its date has passed, or its keeper has left) is no secret: it can be set again by anyone who sees the item.
- * @returns {{ok: true, item: object, opened: boolean} | {ok: false, reason: 'not_found' | 'not_yours', by?: string}}
+ * (its date has passed, or its keeper has left) is no secret: it can be set again, but only by the member who saved the thing.
+ * A member hides (newly, or again) only a thing THEY saved: hiding it from the others is a way to take it away, which is what the
+ * member's right to delete is for, and the owner has no special right here either. A thing somebody else saved is refused as a
+ * whole (`not_saved_by_you`: nothing moved, nothing written).
+ * @returns {{ok: true, item: object, opened: boolean} | {ok: false, reason: 'not_found' | 'not_yours' | 'not_saved_by_you', by?: string, item?: string}}
  *   not_found is also what a secret kept from the viewer answers
  */
 export function setSecret(db, { home, member, viewer = AS_MEMBER, itemId, secret = null, newPlace = null, undo = null, now = Date.now() }) {
@@ -710,6 +758,7 @@ export function setSecret(db, { home, member, viewer = AS_MEMBER, itemId, secret
     const on = stillSecret(lazyMembers(db, homeId), before, now);
     if (on && before.secret.by !== memberId) return { ok: false, reason: 'not_yours', by: before.secret.by, item: before.name };
     const kept = secretRequest(db, homeId, memberId, secret);
+    if (kept && !on && before.added_by !== memberId) return { ok: false, reason: 'not_saved_by_you', item: before.name };
     const ops = [];
     let summary = kept ? `Kept ${before.name} secret` : `Opened the secret of ${before.name}`;
     if (place && normPlace(place) !== normPlace(before.place)) {
@@ -771,7 +820,7 @@ export function movePlace(db, { home, member, viewer = AS_MEMBER, place, newPlac
     for (const [r, target] of [...inside.map((r) => [r, to]), ...boxItems.map((r) => [r, b.head])]) {
       const before = setPlace(db, homeId, r.id, target, memberId, now);
       if (!before) continue;
-      ops.push({ op: 'set_place', item_id: r.id, place: before.place });
+      ops.push({ op: 'set_place', item_id: r.id, place: before.place, expect: target });
       if (shown(r)) moved++;
     }
     const n = inside.filter(shown).length;
@@ -799,7 +848,7 @@ export function renameItem(db, { home, member, viewer = AS_MEMBER, itemId, newNa
     const before = setName(db, homeId, itemId, name, memberId, now);
     if (!before) return null;
     const summary = `Renamed ${before.name} to ${name}`;
-    track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_name', item_id: itemId, name: before.name }], summary);
+    track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_name', item_id: itemId, name: before.name, expect: name }], summary);
     return rawItem(db, homeId, itemId);
   });
 }
@@ -820,7 +869,7 @@ export function setHolder(db, { home, member, viewer = AS_MEMBER, itemId, holder
     if (normPlace(before.held_by) !== normPlace(who)) {
       setHeld(db, homeId, itemId, { holder: who, since: now }, now);
       const summary = who ? `Marked ${before.name} as with ${who}` : `Marked ${before.name} as back${before.place ? ` at ${before.place}` : ''}`;
-      track(db, { home: homeId, member: memberId, undo, now }, [holderOp(before)], summary);
+      track(db, { home: homeId, member: memberId, undo, now }, [holderOp(before, who)], summary);
     }
     return rawItem(db, homeId, itemId);
   });
@@ -841,7 +890,7 @@ export function setCount(db, { home, member, viewer = AS_MEMBER, itemId, count, 
     if (!before) return null;
     if (before.count !== n) {
       setCounted(db, homeId, itemId, n, now);
-      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_count', item_id: itemId, count: before.count ?? null }], `Set ${before.name} to ${n}`);
+      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_count', item_id: itemId, count: before.count ?? null, expect: n }], `Set ${before.name} to ${n}`);
     }
     return rawItem(db, homeId, itemId);
   });
@@ -866,7 +915,7 @@ export function addNote(db, { home, member, viewer = AS_MEMBER, itemId, note, un
       parts.push(fact);
       while (parts.length > 1 && parts.join('; ').length > MAX_DESCRIPTION_CHARS) parts.shift();
       setDescribed(db, homeId, itemId, parts.join('; '), now);
-      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_description', item_id: itemId, description: before.description }], `Note on ${before.name}: ${fact}`);
+      track(db, { home: homeId, member: memberId, undo, now }, [{ op: 'set_description', item_id: itemId, description: before.description, expect: parts.join('; ') }], `Note on ${before.name}: ${fact}`);
     }
     return rawItem(db, homeId, itemId);
   });

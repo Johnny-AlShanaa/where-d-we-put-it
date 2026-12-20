@@ -77,6 +77,14 @@ export const VOICE_COPY = {
     es: 'Para borrar todo para siempre necesito que escribas SÍ. Un mensaje de voz podría entenderse mal, así que no actúo con él. Escribe NO para cancelar.',
     fr: 'Pour tout supprimer définitivement, je dois que tu écrives OUI. Un message vocal peut être mal compris, donc je n\'agis pas dessus. Écris NON pour annuler.',
   },
+  // The same for "join another home and leave your saved things behind?" (src/core/joins.js).
+  typeYesJoin: {
+    en: "To leave your saved things behind and join the other home I need you to type YES. A voice message can be misheard, so I won't act on it. Type NO to cancel.",
+    ar: 'لكي تترك أغراضك المحفوظة وتنضم إلى البيت الآخر أحتاج أن تكتب نعم. قد أسمع الرسالة الصوتية بشكل خاطئ، لذلك لن أنفذ بناءً عليها. اكتب لا للإلغاء.',
+    de: 'Um deine gespeicherten Dinge zurückzulassen und dem anderen Zuhause beizutreten, musst du JA eintippen. Eine Sprachnachricht kann falsch verstanden werden, deshalb handle ich danach nicht. Tipp NEIN zum Abbrechen.',
+    es: 'Para dejar atrás tus cosas guardadas y unirte al otro hogar necesito que escribas SÍ. Un mensaje de voz podría entenderse mal, así que no actúo con él. Escribe NO para cancelar.',
+    fr: "Pour laisser tes choses enregistrées et rejoindre l'autre maison, je dois que tu écrives OUI. Un message vocal peut être mal compris, donc je n'agis pas dessus. Écris NON pour annuler.",
+  },
 };
 
 /** One fixed voice line by name, in a language (English when it has no copy). */
@@ -243,10 +251,11 @@ export function createVoice({
       const hasher = hash ?? senderHasher(db);
       const key = senderKey(msg.sender);
       const member = getMemberBySender(db, hasher(key)) ?? (key !== String(msg.sender) ? getMemberBySender(db, hasher(String(msg.sender))) : null);
-      const forgetOpen = Boolean(member) && getPending(db, member.id, now())?.kind === 'confirm_forget';
-      return { member, forgetOpen };
+      const open = member ? getPending(db, member.id, now()) : null;
+      const forgetOpen = open?.kind === 'confirm_forget';
+      return { member, forgetOpen, joinOpen: forgetOpen && typeof open.payload?.joinCode === 'string' };
     } catch {
-      return { member: null, forgetOpen: true }; // unsure: the safe side (a spoken yes is not taken)
+      return { member: null, forgetOpen: true, joinOpen: false }; // unsure: the safe side (a spoken yes is not taken)
     }
   }
 
@@ -273,13 +282,13 @@ export function createVoice({
       const rest = msg.media.filter((part) => !isAudioPart(part));
       const typed = String(msg.text ?? '').trim();
       const combined = [typed, ...spoken.map((o) => o.text)].filter(Boolean).join('\n');
-      const { member, forgetOpen } = memberState(msg);
+      const { member, forgetOpen, joinOpen } = memberState(msg);
       const lang = resolveLang(combined, member);
 
       // A mishearing must never delete a home: while "forget everything" waits, a spoken yes is not a yes.
       if (spoken.length > 0 && forgetOpen && isYes(combined) && !isYes(typed)) {
         log(`[voice] who=${pseudonym(msg.sender)} yes needs typing`);
-        return textReply(voiceLine('typeYes', lang));
+        return textReply(voiceLine(joinOpen ? 'typeYesJoin' : 'typeYes', lang));
       }
 
       const reason = PRIORITY.find((r) => failed.includes(r)) ?? failed[0];

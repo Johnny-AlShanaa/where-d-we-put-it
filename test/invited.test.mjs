@@ -91,7 +91,7 @@ test('invited, a photo the model cannot read yet: the photo is kept, the fixed n
 test('invited, a truly empty message (no text, no attachment) gets the full invited welcome without the brain', async () => {
   const { w, home } = await invitedWorld({ lang: 'de' });
   const r = await w.send(GUEST, '');
-  assert.match(r.parts[0].value, /Hallo! Du wurdest zum gemeinsamen Gedächtnis deines Zuhauses hinzugefügt/);
+  assert.match(r.parts[0].value, /Hallo! Ich bin Tag\. Du wurdest zum gemeinsamen Gedächtnis deines Zuhauses hinzugefügt/);
   assert.match(r.parts[0].value, new RegExp(`JOIN ${home.invite_code}`));
   assert.equal(w.brain.calls.length, 0);
   assert.equal(count(w.db, 'photos'), 0);
@@ -277,7 +277,7 @@ test('an invite whose home was deleted is ignored: the contact gets a normal new
 test('a sender with no invite still gets a new home as before', async () => {
   const { w } = await invitedWorld({ lang: 'de' });
   const r = await w.send(THIRD, 'START');
-  assert.match(r.parts[0].value, /Hi! I'm your home's shared memory/);
+  assert.match(r.parts[0].value, /Hi! I'm Tag, your home's shared memory/);
   assert.equal(memberBy(w, THIRD).role, 'owner');
   assert.equal(count(w.db, 'homes'), 2);
   assert.equal(listInvites(w.db, homeOf(w).id).length, 1, 'the other invite is still open');

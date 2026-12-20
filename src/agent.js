@@ -218,15 +218,15 @@ const orList = (names, or) => (names.length < 2 ? names.join('') : `${names.slic
 export const COPY = {
   welcome: {
     en: (code) =>
-      `Hi! I'm your home's shared memory. Just text me, in any language: tell me where you put things, in a sentence, a photo or a voice message, and anyone in your home can ask me later, like "where are the scissors?" Made a mistake? Say so in your own words and I'll undo it.\n\nTo add someone from your home, ask them to text me:\nJOIN ${code}`,
+      `Hi! I'm Tag, your home's shared memory. Just text me, in any language: tell me where you put things, in a sentence, a photo or a voice message, and anyone in your home can ask me later, like "where are the scissors?" Made a mistake? Say so in your own words and I'll undo it.\n\nTo add someone from your home, ask them to text me:\nJOIN ${code}`,
     ar: (code) =>
-      `أهلاً! أنا ذاكرة البيت المشتركة. راسلني بأي لغة: أخبرني أين وضعت أغراضك، بجملة أو بصورة أو برسالة صوتية، ويستطيع أي شخص من بيتك أن يسألني لاحقاً: "أين المقص؟" وإذا أخطأت، قل ذلك بكلماتك وسأتراجع عن التعديل.\n\nلإضافة شخص من بيتك، اطلب منه أن يرسل لي:\nJOIN ${code}`,
+      `أهلاً! أنا Tag، ذاكرة البيت المشتركة. راسلني بأي لغة: أخبرني أين وضعت أغراضك، بجملة أو بصورة أو برسالة صوتية، ويستطيع أي شخص من بيتك أن يسألني لاحقاً: "أين المقص؟" وإذا أخطأت، قل ذلك بكلماتك وسأتراجع عن التعديل.\n\nلإضافة شخص من بيتك، اطلب منه أن يرسل لي:\nJOIN ${code}`,
     de: (code) =>
-      `Hallo! Ich bin das gemeinsame Gedächtnis deines Zuhauses. Schreib mir einfach, in jeder Sprache: Sag mir, wo du etwas hingelegt hast, in einem Satz, mit einem Foto oder per Sprachnachricht, und alle in deinem Zuhause können mich später fragen, zum Beispiel "Wo ist die Schere?" Falsch gespeichert? Sag es mir mit deinen eigenen Worten und ich mache es rückgängig.\n\nUm jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}`,
+      `Hallo! Ich bin Tag, das gemeinsame Gedächtnis deines Zuhauses. Schreib mir einfach, in jeder Sprache: Sag mir, wo du etwas hingelegt hast, in einem Satz, mit einem Foto oder per Sprachnachricht, und alle in deinem Zuhause können mich später fragen, zum Beispiel "Wo ist die Schere?" Falsch gespeichert? Sag es mir mit deinen eigenen Worten und ich mache es rückgängig.\n\nUm jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}`,
     es: (code) =>
-      `¡Hola! Soy la memoria compartida de tu hogar. Escríbeme en cualquier idioma: cuéntame dónde guardaste las cosas, con una frase, una foto o un mensaje de voz, y cualquiera de tu hogar podrá preguntarme después, por ejemplo "¿dónde están las tijeras?". ¿Te equivocaste? Dímelo con tus propias palabras y lo deshago.\n\nPara añadir a alguien de tu hogar, pídele que me escriba:\nJOIN ${code}`,
+      `¡Hola! Soy Tag, la memoria compartida de tu hogar. Escríbeme en cualquier idioma: cuéntame dónde guardaste las cosas, con una frase, una foto o un mensaje de voz, y cualquiera de tu hogar podrá preguntarme después, por ejemplo "¿dónde están las tijeras?". ¿Te equivocaste? Dímelo con tus propias palabras y lo deshago.\n\nPara añadir a alguien de tu hogar, pídele que me escriba:\nJOIN ${code}`,
     fr: (code) =>
-      `Bonjour ! Je suis la mémoire partagée de ta maison. Écris-moi dans n'importe quelle langue : dis-moi où tu as rangé les choses, en une phrase, une photo ou un message vocal, et toute personne de ta maison pourra me demander plus tard, par exemple "où sont les ciseaux ?". Une erreur ? Dis-le avec tes propres mots et j'annule.\n\nPour ajouter quelqu'un de ta maison, demande-lui de m'écrire :\nJOIN ${code}`,
+      `Bonjour ! Je suis Tag, la mémoire partagée de ta maison. Écris-moi dans n'importe quelle langue : dis-moi où tu as rangé les choses, en une phrase, une photo ou un message vocal, et toute personne de ta maison pourra me demander plus tard, par exemple "où sont les ciseaux ?". Une erreur ? Dis-le avec tes propres mots et j'annule.\n\nPour ajouter quelqu'un de ta maison, demande-lui de m'écrire :\nJOIN ${code}`,
   },
   welcomeBadCode: {
     en: "I couldn't find that invite code, so I started a new home for you.",
@@ -248,15 +248,15 @@ export const COPY = {
   },
   invitedWelcome: {
     en: (code) =>
-      `Hi! You've been added to your home's shared memory, so you can already find what everyone saved. I'm here to remember where things are: just text me, in any language, where you put something, in a sentence, a photo or a voice message, and anyone in your home can ask me later, like "where are the scissors?" Made a mistake? Say so in your own words and I'll undo it.\n\nTo add someone else from your home, ask them to text me:\nJOIN ${code}`,
+      `Hi! I'm Tag. You've been added to your home's shared memory, so you can already find what everyone saved. I'm here to remember where things are: just text me, in any language, where you put something, in a sentence, a photo or a voice message, and anyone in your home can ask me later, like "where are the scissors?" Made a mistake? Say so in your own words and I'll undo it.\n\nTo add someone else from your home, ask them to text me:\nJOIN ${code}`,
     ar: (code) =>
-      `أهلاً! تمت إضافتك إلى ذاكرة بيتك المشتركة، فيمكنك من الآن العثور على ما حفظه الجميع. أنا هنا لأتذكر أين توجد الأغراض: راسلني بأي لغة وأخبرني أين وضعت شيئاً، بجملة أو بصورة أو برسالة صوتية، ويستطيع أي شخص من بيتك أن يسألني لاحقاً: "أين المقص؟" وإذا أخطأت، قل ذلك بكلماتك وسأتراجع عن التعديل.\n\nلإضافة شخص آخر من بيتك، اطلب منه أن يرسل لي:\nJOIN ${code}`,
+      `أهلاً! أنا Tag. تمت إضافتك إلى ذاكرة بيتك المشتركة، فيمكنك من الآن العثور على ما حفظه الجميع. أنا هنا لأتذكر أين توجد الأغراض: راسلني بأي لغة وأخبرني أين وضعت شيئاً، بجملة أو بصورة أو برسالة صوتية، ويستطيع أي شخص من بيتك أن يسألني لاحقاً: "أين المقص؟" وإذا أخطأت، قل ذلك بكلماتك وسأتراجع عن التعديل.\n\nلإضافة شخص آخر من بيتك، اطلب منه أن يرسل لي:\nJOIN ${code}`,
     de: (code) =>
-      `Hallo! Du wurdest zum gemeinsamen Gedächtnis deines Zuhauses hinzugefügt und kannst schon jetzt finden, was alle gespeichert haben. Ich merke mir, wo Dinge liegen: Schreib mir einfach, in jeder Sprache, wo du etwas hingelegt hast, in einem Satz, mit einem Foto oder per Sprachnachricht, und alle in deinem Zuhause können mich später fragen, zum Beispiel "Wo ist die Schere?" Falsch gespeichert? Sag es mit deinen eigenen Worten und ich mache es rückgängig.\n\nUm noch jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}`,
+      `Hallo! Ich bin Tag. Du wurdest zum gemeinsamen Gedächtnis deines Zuhauses hinzugefügt und kannst schon jetzt finden, was alle gespeichert haben. Ich merke mir, wo Dinge liegen: Schreib mir einfach, in jeder Sprache, wo du etwas hingelegt hast, in einem Satz, mit einem Foto oder per Sprachnachricht, und alle in deinem Zuhause können mich später fragen, zum Beispiel "Wo ist die Schere?" Falsch gespeichert? Sag es mit deinen eigenen Worten und ich mache es rückgängig.\n\nUm noch jemanden aus deinem Zuhause hinzuzufügen, soll die Person mir schreiben:\nJOIN ${code}`,
     es: (code) =>
-      `¡Hola! Te añadieron a la memoria compartida de tu hogar, así que ya puedes encontrar lo que guardó cada uno. Yo recuerdo dónde están las cosas: escríbeme en cualquier idioma dónde guardaste algo, con una frase, una foto o un mensaje de voz, y cualquiera de tu hogar podrá preguntarme después, por ejemplo "¿dónde están las tijeras?". ¿Te equivocaste? Dímelo con tus propias palabras y lo deshago.\n\nPara añadir a otra persona de tu hogar, pídele que me escriba:\nJOIN ${code}`,
+      `¡Hola! Soy Tag. Te añadieron a la memoria compartida de tu hogar, así que ya puedes encontrar lo que guardó cada uno. Yo recuerdo dónde están las cosas: escríbeme en cualquier idioma dónde guardaste algo, con una frase, una foto o un mensaje de voz, y cualquiera de tu hogar podrá preguntarme después, por ejemplo "¿dónde están las tijeras?". ¿Te equivocaste? Dímelo con tus propias palabras y lo deshago.\n\nPara añadir a otra persona de tu hogar, pídele que me escriba:\nJOIN ${code}`,
     fr: (code) =>
-      `Bonjour ! Te voilà dans la mémoire partagée de ta maison, tu peux donc déjà retrouver ce que chacun a enregistré. Je me souviens d'où sont les choses : écris-moi dans n'importe quelle langue où tu as rangé quelque chose, en une phrase, une photo ou un message vocal, et toute personne de ta maison pourra me demander plus tard, par exemple "où sont les ciseaux ?". Une erreur ? Dis-le avec tes propres mots et j'annule.\n\nPour ajouter quelqu'un d'autre de ta maison, demande-lui de m'écrire :\nJOIN ${code}`,
+      `Bonjour ! Je suis Tag. Te voilà dans la mémoire partagée de ta maison, tu peux donc déjà retrouver ce que chacun a enregistré. Je me souviens d'où sont les choses : écris-moi dans n'importe quelle langue où tu as rangé quelque chose, en une phrase, une photo ou un message vocal, et toute personne de ta maison pourra me demander plus tard, par exemple "où sont les ciseaux ?". Une erreur ? Dis-le avec tes propres mots et j'annule.\n\nPour ajouter quelqu'un d'autre de ta maison, demande-lui de m'écrire :\nJOIN ${code}`,
   },
   invitedWelcomeLine: {
     en: (code) => `Welcome! You've been added to your home's shared memory. Others at home can join by texting me: JOIN ${code}`,
@@ -296,6 +296,26 @@ export const COPY = {
     de: 'Ich habe die Person gefragt, der dieses Zuhause gehört. Frag sie nach dem 4-stelligen Code und schick ihn mir hier.',
     es: 'Se lo pregunté al dueño de ese hogar. Pídele el código de 4 dígitos y envíamelo aquí.',
     fr: "J'ai demandé au propriétaire de cette maison. Demande-lui le code à 4 chiffres et envoie-le-moi ici.",
+  },
+  // The only member of a home with saved things asks to join another home: what stays behind, before anyone is asked.
+  joinLeaveAsk: {
+    en: (n) =>
+      `You have ${n} ${n === 1 ? 'thing' : 'things'} saved here. If you join another home, ${n === 1 ? 'it stays' : 'they stay'} behind and nobody else can reach ${n === 1 ? 'it' : 'them'}. Reply YES to continue, anything else cancels.`,
+    ar: (n) =>
+      `لديك ${n} من الأغراض المحفوظة هنا. إذا انضممت إلى بيت آخر فستبقى هنا ولن يستطيع أحد الوصول إليها. أرسل نعم للمتابعة، وأي رد آخر يلغي الطلب.`,
+    de: (n) =>
+      `Du hast hier ${n} ${n === 1 ? 'Ding' : 'Dinge'} gespeichert. Wenn du einem anderen Zuhause beitrittst, ${n === 1 ? 'bleibt es' : 'bleiben sie'} zurück und niemand sonst kann darauf zugreifen. Antworte mit JA zum Fortfahren, alles andere bricht ab.`,
+    es: (n) =>
+      `Tienes ${n} ${n === 1 ? 'cosa guardada' : 'cosas guardadas'} aquí. Si te unes a otro hogar, ${n === 1 ? 'se queda' : 'se quedan'} atrás y nadie más puede llegar a ${n === 1 ? 'ella' : 'ellas'}. Responde SÍ para continuar, cualquier otra cosa cancela.`,
+    fr: (n) =>
+      `Tu as ${n} ${n === 1 ? 'chose enregistrée' : 'choses enregistrées'} ici. Si tu rejoins une autre maison, ${n === 1 ? 'elle reste' : 'elles restent'} sur place et personne d'autre ne peut y accéder. Réponds OUI pour continuer, toute autre réponse annule.`,
+  },
+  joinLeaveCancelled: {
+    en: "OK, you stay where you are. I didn't ask anyone.",
+    ar: 'حسناً، بقيت في مكانك. لم أطلب من أحد شيئاً.',
+    de: 'Okay, du bleibst, wo du bist. Ich habe niemanden gefragt.',
+    es: 'De acuerdo, te quedas donde estás. No le pregunté a nadie.',
+    fr: "D'accord, tu restes où tu es. Je n'ai demandé à personne.",
   },
   joinPending: {
     en: 'I already asked the owner of that home. Ask them for the 4-digit code and text it to me here. It works for 15 minutes.',
@@ -562,6 +582,14 @@ export const COPY = {
     de: (name) => (name ? `Nur ${name} kann dieses Geheimnis ändern.` : `Nur die Person, die es gespeichert hat, kann dieses Geheimnis ändern.`),
     es: (name) => (name ? `Solo ${name} puede cambiar este secreto.` : `Solo quien lo guardó puede cambiar este secreto.`),
     fr: (name) => (name ? `Seul(e) ${name} peut modifier ce secret.` : `Seule la personne qui l'a enregistré peut modifier ce secret.`),
+  },
+  // Hiding a thing from the others is for the one who saved it: nobody else may hide it (not even the owner), and nothing was changed.
+  hideNotYours: {
+    en: 'You can only hide things you saved yourself. Nothing was changed.',
+    ar: 'يمكنك إخفاء الأغراض التي حفظتها بنفسك فقط. لم يتغير شيء.',
+    de: 'Du kannst nur Dinge verstecken, die du selbst gespeichert hast. Es wurde nichts geändert.',
+    es: 'Solo puedes ocultar cosas que guardaste tú. No cambié nada.',
+    fr: "Tu ne peux cacher que les choses que tu as enregistrées toi-même. Je n'ai rien changé.",
   },
   // A secret is never kept in the family's group: everybody in it reads along.
   groupSecret: {
@@ -901,6 +929,14 @@ export const COPY = {
     de: 'Es gibt nichts rückgängig zu machen.',
     es: 'No hay nada que deshacer.',
     fr: "Il n'y a rien à annuler.",
+  },
+  // Somebody else (or the page) changed the thing after the step that "undo" would take back: nothing is undone, and the step is dropped.
+  undoStale: {
+    en: 'Someone changed that since, so I undid nothing.',
+    ar: 'غيّر شخص آخر ذلك منذ ذلك الحين، لذلك لم أتراجع عن شيء.',
+    de: 'Das hat seitdem jemand anderes geändert, deshalb habe ich nichts rückgängig gemacht.',
+    es: 'Alguien lo cambió desde entonces, así que no deshice nada.',
+    fr: "Quelqu'un l'a modifié depuis, donc je n'ai rien annulé.",
   },
   // The record of a change ("Moved tent from attic to garage") is in English, so the others name the things only.
   undone: {
@@ -1654,6 +1690,17 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     if (isNo(text)) return reply(call(COPY.groupOpenCancelled, lang));
   }
 
+  // The person who is alone in a home with saved things was asked "join another home and leave them behind?" (again the same
+  // question state, marked by the code in its payload). YES sends the request to the other owner; NO or anything else cancels it,
+  // and anything else is answered normally.
+  if (!group && pending?.kind === 'confirm_forget' && typeof pending.payload?.joinCode === 'string') {
+    const code = pending.payload.joinCode;
+    clearPending(db, pkey);
+    pending = null;
+    if (isYes(text)) return joinReply(requestJoin(db, { member, code, hint, chatId: msg.chatId, now, leaveBehindOk: true }), lang);
+    if (isNo(text)) return reply(call(COPY.joinLeaveCancelled, lang));
+  }
+
   if (pending?.kind === 'confirm_forget') {
     if (isYes(text)) {
       // Who may erase the home is the owner's choice. The right is read again from the database now, not taken from the
@@ -1696,7 +1743,13 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const joinCode = group ? null : parseJoin(text);
   if (joinCode !== null) {
     if (!joinCode) return reply(call(COPY.badCode, lang));
-    return joinReply(requestJoin(db, { member, code: joinCode, hint, chatId: msg.chatId, now }), lang);
+    const asked = requestJoin(db, { member, code: joinCode, hint, chatId: msg.chatId, now });
+    if (asked.status === 'confirm_leave') {
+      // Alone in a home with saved things: they are told what stays behind, and the owner of the other home is asked only after a YES.
+      setPending(db, pkey, 'confirm_forget', { joinCode: asked.home.invite_code }, now);
+      return reply(call(COPY.joinLeaveAsk, lang, asked.left));
+    }
+    return joinReply(asked, lang);
   }
 
   // "undo" alone is run here, before the model, so it can never come back as a move (see undoCommandLang).
@@ -1704,7 +1757,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   if (undoLang) {
     const undone = undoLast(db, { home: home.id, member: member.id, viewer, now });
     if (undone.secret) turn.secret = true;
-    return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200), undone.names) : call(COPY.nothingToUndo, undoLang));
+    return reply(undone.ok ? call(COPY.undone, undoLang, undone.summary.slice(0, 200), undone.names) : call(undone.stale ? COPY.undoStale : COPY.nothingToUndo, undoLang));
   }
 
   // "remind me in 3 days", "no reminder", "remind me again": about a thing that is lent out, answered here (src/reminders.js).
@@ -1941,6 +1994,11 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
     if (!mentions(foldName(words), outcome.secretDenied.item)) return reply(call(COPY.presentSilent, lang));
     return reply(call(COPY.secretNotYours, lang, outcome.secretDenied.name));
   }
+  // Hiding something somebody else saved: the model's words ("done, hidden") are not sent when nothing else happened.
+  if (outcome.hideDenied && outcome.applied === 0) {
+    turn.secret = true;
+    return reply(call(COPY.hideNotYours, SUPPORTED_LANGS.includes(baseLang(decision?.lang)) ? baseLang(decision.lang) : lang)); // the language of the reply, like the other secret lines
+  }
   if (outcome.applied === 0 && outcome.failure) {
     return reply(call(COPY[outcome.failure], lang));
   }
@@ -1950,7 +2008,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   // A thing was kept secret or opened: the app says what is true, below. A reply of the model that talks about it ("your secret is
   // safe with me", "nobody will see it") is a promise the app does not make, so it is not sent.
   const secretLang = SUPPORTED_LANGS.includes(baseLang(decision?.lang)) ? baseLang(decision.lang) : lang;
-  if (outcome.secrets.length > 0 || outcome.secretDenied) {
+  if (outcome.secrets.length > 0 || outcome.secretDenied || outcome.hideDenied) {
     turn.secret = true;
     if (SECRET_PROMISE.test(value)) value = call(COPY.done, secretLang);
   }
@@ -1977,6 +2035,7 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   }
   if (outcome.secrets.length > 0) value += `\n\n${secretLines(db, home.id, outcome.secrets, secretLang)}`;
   if (outcome.secretDenied) value += `\n\n${call(COPY.secretNotYours, secretLang, outcome.secretDenied.name)}`;
+  if (outcome.hideDenied) value += `\n\n${call(COPY.hideNotYours, secretLang)}`;
   // A photo that could be kept but not read is only left out of the notes when it ended up on something.
   const linked = (p) => p.kept && (outcome.storedPhotos.has(stored.get(p.n)) || getPending(db, pkey, now) !== null);
   const notices = readable.length > 0 || kept.length === 0 ? problems : problems.filter((p) => !linked(p));
@@ -2405,7 +2464,7 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
   if (actions.length > MAX_ACTIONS) throw new Error(`a decision holds at most ${MAX_ACTIONS} actions, got ${actions.length}`);
   const undo = undoGroup();
   const ctx = { db, home: home.id, member: member.id, viewer, undo, now };
-  const out = { applied: 0, failure: null, askForget: false, eraseDenied: false, deleteDenied: false, saved: false, storedPhotos: new Set(), lent: [], unplaced: [], secrets: [], secretDenied: null };
+  const out = { applied: 0, failure: null, askForget: false, eraseDenied: false, deleteDenied: false, hideDenied: false, saved: false, storedPhotos: new Set(), lent: [], unplaced: [], secrets: [], secretDenied: null };
   const noPlace = new Set(); // things lent out before their place was known (or back with none): the reply asks where they belong
   let added = false;
   let askedPlace = false;
@@ -2459,6 +2518,8 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
           out.secrets.push(result.opened ? { kind: 'opened' } : { kind: 'kept', from: action.keep.from, until: action.keep.until });
         } else if (result.reason === 'not_yours') {
           out.secretDenied ??= keptBy(db, home.id, result);
+        } else if (result.reason === 'not_saved_by_you') {
+          out.hideDenied = true; // somebody else saved it: nothing was changed
         } else {
           out.failure ??= 'notFound';
         }
@@ -2503,7 +2564,7 @@ function runActions(db, { decision, home, member, photos, now, pendingKey = memb
       case 'undo': {
         const result = undoLast(db, { home: home.id, member: member.id, viewer, now });
         if (result.ok) out.applied++;
-        else out.failure ??= 'nothingToUndo';
+        else out.failure ??= result.stale ? 'undoStale' : 'nothingToUndo';
         if (result.secret) out.secretUndone = true;
         break;
       }

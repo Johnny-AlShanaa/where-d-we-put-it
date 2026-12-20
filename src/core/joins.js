@@ -13,7 +13,7 @@
 // 4-digit code is stored.
 import crypto from 'node:crypto';
 import { transaction } from '../store.js';
-import { findHomeByCode, getHome, getMember, getMemberBySender, getOwner, moveMemberToHome } from './homes.js';
+import { findHomeByCode, getHome, getMember, getMemberBySender, getOwner, leftBehind, moveMemberToHome } from './homes.js';
 import { keyedHash, sameHash } from './secrets.js';
 import { seal } from './crypto.js';
 
@@ -58,16 +58,20 @@ export function insertRequest(db, { id = crypto.randomUUID(), homeId, senderHash
 /**
  * The first step: someone typed `JOIN <code>`. Never moves anyone.
  * @param {object} db
- * @param {{member: {id: string}, code: string, hint?: string, chatId?: string | null, now?: number}} opts
+ * @param {{member: {id: string}, code: string, hint?: string, chatId?: string | null, now?: number, leaveBehindOk?: boolean}} opts
+ *   `leaveBehindOk`: the member has been told what they leave behind and said yes (see `confirm_leave` below).
  * @returns {{status: 'throttled'} | {status: 'not_found'} | {status: 'already', home: object} |
  *   {status: 'cooldown', reason: 'locked' | 'denied', home: object} | {status: 'pending', home: object} |
  *   {status: 'owner_unreachable', home: object} | {status: 'requester_busy', home: object} |
  *   {status: 'owner_busy', home: object} |
+ *   {status: 'confirm_leave', home: object, left: number} |
  *   {status: 'created', home: object, owner: object, requester: object, request: object, pin: string}}
+ *   `confirm_leave`: the member is the only one in a home with `left` saved things, and moving would leave them
+ *   where nobody can reach them. Nothing was written: the caller asks, and calls again with `leaveBehindOk` on a yes.
  *   `requester` is the member who asked (the owner's notice names them when they have a name).
  *   `pin` (the plain 4 digits) is only ever in this return value, for the message to the owner.
  */
-export function requestJoin(db, { member, code, hint = '', chatId = null, now = Date.now() }) {
+export function requestJoin(db, { member, code, hint = '', chatId = null, now = Date.now(), leaveBehindOk = false }) {
   return transaction(db, () => {
     const current = getMember(db, typeof member === 'string' ? member : member.id);
     if (!current) throw new Error('unknown member');
@@ -111,6 +115,12 @@ export function requestJoin(db, { member, code, hint = '', chatId = null, now = 
     const notices = db.prepare('SELECT COUNT(*) AS n FROM join_requests WHERE home_id = ? AND created_at > ?').get(home.id, hourAgo).n;
     if (notices >= MAX_OWNER_NOTICES_PER_HOUR) return { status: 'owner_busy', home };
 
+    // Last, once nothing else refuses: a person who is alone in a home with saved things is told what they leave behind first.
+    if (!leaveBehindOk) {
+      const left = leftBehind(db, current);
+      if (left > 0) return { status: 'confirm_leave', home, left };
+    }
+
     // A sender has one open request at a time: asking another home replaces the older question.
     db.prepare(`UPDATE join_requests SET status = 'expired', resolved_at = ? WHERE sender_hash = ? AND status = 'pending'`).run(now, current.sender_hash);
     db.prepare('DELETE FROM join_requests WHERE created_at < ?').run(now - REQUEST_KEEP_MS);
@@ -128,6 +138,12 @@ function completeApproval(db, request, now) {
   if (!requester || !home) {
     db.prepare(`UPDATE join_requests SET status = 'expired', resolved_at = ? WHERE id = ?`).run(now, request.id);
     return { ok: false, reason: 'gone' };
+  }
+  // Things saved after the request was made were never part of the question "leave them behind?": the request ends
+  // and the person asks again (and is asked then). This covers the code and the dashboard.
+  if (leftBehind(db, requester, { since: request.created_at }) > 0) {
+    db.prepare(`UPDATE join_requests SET status = 'expired', resolved_at = ? WHERE id = ?`).run(now, request.id);
+    return { ok: false, reason: 'left_behind' };
   }
   const moved = moveMemberToHome(db, requester, home, { now });
   db.prepare(`UPDATE join_requests SET status = 'approved', resolved_at = ? WHERE id = ?`).run(now, request.id);
