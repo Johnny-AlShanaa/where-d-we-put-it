@@ -43,10 +43,10 @@
 // photo and for "thanks", our reply attached to the message when another one of the chat is already waiting, a poll for a
 // "which one?" question, our contact card. All of them are extras: started, never awaited here, and a failure never reaches the reply.
 // A tap on one of our polls (event poll.vote.added) is turned into the text of the option and goes the normal way.
-import { parseInbound } from './linq.js';
+import { clipInboundText, parseInbound } from './linq.js';
 import { logTurn } from './store.js';
 import { createNumberMatcher } from './core/numbers.js';
-import { pseudonym, redact } from './privacy.js';
+import { errorKind, pseudonym, redact } from './privacy.js';
 import { pingTelemetry } from './telemetry.js';
 import { handleInbound } from './agent.js';
 import { isAdminCommand } from './core/admin.js';
@@ -54,6 +54,10 @@ import { deliverReply } from './deliver.js';
 import { isAudioPart } from './voice.js';
 import { handleGroup, isGroupCall } from './group.js';
 import { takeAnswer } from './core/groups.js';
+import { getMemberBySender } from './core/homes.js';
+import { senderHasher, senderKey } from './core/invites.js';
+import { detectLang, resolveLang } from './lang.js';
+import { guardLine } from './guard-copy.js';
 
 const GROUP_IGNORED = '[group] message ignored';
 
@@ -86,6 +90,8 @@ export function safeError(err) {
   return `${err?.code || err?.name || 'Error'}${message}`;
 }
 
+export { errorKind }; // the kind of a failure, safe to log: see src/privacy.js
+
 /** One log line. Only numbers and the pseudonym go in: `text` is measured, never printed. */
 export function turnLine({ who, direction, text = '', media = 0, ms }) {
   const parts = [`[turn] who=${who}`, `dir=${direction}`, `len=${String(text ?? '').length}`, `media=${media}`];
@@ -115,7 +121,7 @@ export function mergeParts(parts) {
   if (parts.length === 1) return first;
   return {
     ...first,
-    text: parts.map((p) => p.text).filter(Boolean).join('\n'),
+    text: clipInboundText(parts.map((p) => p.text).filter(Boolean).join('\n')), // many parts in one wait must not add up to a long text
     media: parts.flatMap((p) => p.media ?? []),
     messageId: (parts.find((p) => p.text) ?? first).messageId ?? null,
     photoMessageId: parts.find((p) => p.media?.length > 0)?.messageId ?? null,
@@ -139,7 +145,9 @@ export function mergeParts(parts) {
  *   to the default, 0 means no waiting. `setTimer` and `clearTimer` default to setTimeout and clearTimeout.
  *   A turn is written as public (the only kind GET /api/turns serves) only when its sender is listed in
  *   `mirrorNumbers` (default: the MIRROR_NUMBERS env value). The list is compared as keyed sender hashes;
- *   `isMirrorSender` replaces that check in tests.
+ *   `isMirrorSender` replaces that check in tests. `forgetEvent(eventId)` (server.js passes the one of src/store.js) takes an
+ *   event id out of the seen ones: it is called, for every event of the batch, when handling failed BEFORE any reply was sent,
+ *   so a second delivery of the same event is handled again instead of being dropped as a repeat (see `recover`).
  * @returns {(event: object, receivedAt?: number) => Promise<void>}
  *   The returned function resolves when the batch the event belongs to has been handled and answered.
  *   If that fails, the promise of the batch's first event rejects (the caller logs it once); the
@@ -156,6 +164,7 @@ export function createInboundProcessor({
   isMirrorSender = createNumberMatcher(() => agentDeps.db, mirrorNumbers, { hash: agentDeps.hash }),
   ping = pingTelemetry,
   native = null,
+  forgetEvent = () => {},
   log = console.log,
   now = Date.now,
   coalesceMs = process.env.COALESCE_MS,
@@ -188,6 +197,43 @@ export function createInboundProcessor({
       if (tails.get(chatId) === tail) tails.delete(chatId);
     });
     return run;
+  }
+
+  /** The language for a line to this sender when we have no answer: their words, else their home's choice, else English. */
+  function failureLang(msg) {
+    const spoken = detectLang(msg.text);
+    if (spoken) return spoken;
+    try {
+      const db = agentDeps.db;
+      const hash = agentDeps.hash ?? senderHasher(db);
+      const member = getMemberBySender(db, hash(senderKey(msg.sender))) ?? getMemberBySender(db, hash(msg.sender));
+      return resolveLang(msg.text, member);
+    } catch {
+      return 'en'; // the database is what failed, perhaps
+    }
+  }
+
+  /**
+   * Handling a message failed BEFORE any reply was sent (the agent, the voice step or the database threw): the person would
+   * get nothing at all, and a second delivery of the same event would be thrown away as a repeat. So: one log line with the
+   * kind of error only (never its message, never a number), the event ids are forgotten so a repeat is handled again, and
+   * the person gets one short line to send it again. Never throws: it is the last thing that happens to a failed message.
+   * Not for a failed send of the reply itself (the reply may have arrived, and handling it again would do everything twice).
+   */
+  async function recover(msg, err, eventIds) {
+    log(`[inbound] who=${pseudonym(msg.sender)} failed before a reply: ${errorKind(err)}`);
+    for (const id of eventIds) {
+      try {
+        forgetEvent(id);
+      } catch {
+        // the store is down as well: that repeat stays ignored, nothing more can be done
+      }
+    }
+    try {
+      await deliver(msg.chatId, [{ type: 'text', value: guardLine('wentWrong', failureLang(msg)) }]);
+    } catch {
+      // best effort: the failure is already in the log
+    }
   }
 
   /** Send one message for another chat. Never throws: a failure is one safe log line. */
@@ -262,13 +308,23 @@ export function createInboundProcessor({
     return content;
   }
 
+  /** takeTurn, where a failure of the database is a failure before any reply too (see `recover`): the person is not left with nothing. */
+  function safeTakeTurn(who, msg) {
+    try {
+      return takeTurn(who, msg);
+    } catch (err) {
+      void recover(msg, err, [msg.eventId]); // never rejects; the log line and the forgetting happen right now
+      throw err;
+    }
+  }
+
   /** Write the held incoming turns: public, unless the answer had to do with a secret (or never came). */
   function writeHeld(who, held, hidden) {
     for (const content of held.splice(0)) record({ who, direction: 'in', ...content, public: !hidden });
   }
 
   /** Handle one merged batch: the agent, then the send, then the outbound log lines. Returns the notifications started. */
-  async function runBatch(msg, firstReceivedAt, held = []) {
+  async function runBatch(msg, firstReceivedAt, held = [], eventIds = [msg.eventId]) {
     const who = pseudonym(msg.sender);
     // How long this message has already waited (for more parts of it, for the turn before it, for the voice step): the
     // agent keeps the whole reply inside 15 s, so it needs to know how much of that is gone.
@@ -287,6 +343,7 @@ export function createInboundProcessor({
     } catch (err) {
       writeHeld(who, held, true); // no answer to look at: it may have been about a secret, so it is not public
       native?.typingStop(msg); // the dots never hang for 85 s over an answer that is not coming
+      await recover(msg, err, eventIds); // nothing was sent: forget the event ids and tell the person to send it again
       throw err;
     }
     // The answer is known. A turn that has to do with a secret (src/agent.js marks it) is never public, in or out.
@@ -329,14 +386,14 @@ export function createInboundProcessor({
    * Queue a batch behind the unfinished one of the same chat. Different chats never wait for each other.
    * The returned promise ends when the reply and its notifications are done; a notification never makes it fail.
    */
-  function enqueue(chatId, msg, firstReceivedAt, held = []) {
+  function enqueue(chatId, msg, firstReceivedAt, held = [], eventIds = [msg.eventId]) {
     let notifications = [];
     queued.set(chatId, (queued.get(chatId) ?? 0) + 1);
     const run = chain(chatId, async () => {
       const left = queued.get(chatId) - 1; // this batch starts now: it is no longer waiting
       if (left > 0) queued.set(chatId, left);
       else queued.delete(chatId);
-      notifications = await runBatch(msg, firstReceivedAt, held);
+      notifications = await runBatch(msg, firstReceivedAt, held, eventIds);
     });
     return run.then(() => Promise.all(notifications)).then(() => {});
   }
@@ -355,14 +412,14 @@ export function createInboundProcessor({
       return;
     }
     const msg = mergeParts(batch.parts);
-    enqueue(msg.chatId, msg, batch.firstReceivedAt, batch.held).then(batch.done.resolve, batch.done.reject);
+    enqueue(msg.chatId, msg, batch.firstReceivedAt, batch.held, batch.eventIds).then(batch.done.resolve, batch.done.reject);
   }
 
   /** The incoming turn of a called group message is written down only now that it is known to be called. */
   function noteGroupTurn(msg, held) {
     const who = pseudonym(msg.sender);
     log(turnLine({ who, direction: 'in', text: msg.text, media: msg.media.length }));
-    const content = takeTurn(who, msg);
+    const content = safeTakeTurn(who, msg);
     if (content) held.push(content);
     ping(msg.sender);
   }
@@ -401,13 +458,14 @@ export function createInboundProcessor({
     let batch = open;
     const isFirst = !batch;
     if (isFirst) {
-      batch = { parts: [], held: [], group: true, called: false, firstReceivedAt: receivedAt, quietTimer: undefined, maxTimer: undefined, done: Promise.withResolvers() };
+      batch = { parts: [], held: [], eventIds: [], group: true, called: false, firstReceivedAt: receivedAt, quietTimer: undefined, maxTimer: undefined, done: Promise.withResolvers() };
       batch.maxTimer = setTimer(() => flush(key), maxMs);
       buffers.set(key, batch);
     } else {
       clearTimer(batch.quietTimer);
     }
     batch.parts.push(msg);
+    batch.eventIds.push(msg.eventId);
     batch.quietTimer = setTimer(() => flush(key), quietMs);
     // The batch is called as soon as one part is. Only then are its parts counted, the held photo included.
     const wasCalled = batch.called;
@@ -430,7 +488,7 @@ export function createInboundProcessor({
     // The operator's "admin" (and the link it gets back) stays out of the public feed even from the demo phone.
     // A turn that could be public waits for its answer (takeTurn): a secret must never reach the feed.
     const held = [];
-    const turn = takeTurn(who, msg);
+    const turn = safeTakeTurn(who, msg);
     if (turn) held.push(turn);
     ping(msg.sender);
     native?.typing(msg); // the dots show during the quiet time below
@@ -445,13 +503,14 @@ export function createInboundProcessor({
     let batch = buffers.get(key);
     const isFirst = !batch;
     if (isFirst) {
-      batch = { parts: [], held: [], firstReceivedAt: receivedAt, quietTimer: undefined, maxTimer: undefined, done: Promise.withResolvers() };
+      batch = { parts: [], held: [], eventIds: [], firstReceivedAt: receivedAt, quietTimer: undefined, maxTimer: undefined, done: Promise.withResolvers() };
       batch.maxTimer = setTimer(() => flush(key), maxMs);
       buffers.set(key, batch);
     } else {
       clearTimer(batch.quietTimer);
     }
     batch.parts.push(msg);
+    batch.eventIds.push(msg.eventId);
     batch.held.push(...held);
     batch.quietTimer = setTimer(() => flush(key), quietMs);
 

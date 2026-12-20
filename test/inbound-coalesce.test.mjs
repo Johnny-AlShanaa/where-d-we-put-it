@@ -258,8 +258,9 @@ test('an error in one batch does not stop the next batch of the same chat', asyn
   await assert.rejects(p1, /model down/);
   await p2;
   assert.equal(n, 2);
-  assert.equal(s.delivered.length, 1);
-  assert.equal(s.delivered[0].parts[0].value, 'two');
+  assert.equal(s.delivered.length, 2);
+  assert.match(s.delivered[0].parts[0].value, /Something went wrong on my side/, 'the failed first batch got the one line to send it again (nothing had been sent)');
+  assert.equal(s.delivered[1].parts[0].value, 'two');
 });
 
 test('a failed batch rejects the promise of its first event only, once', async () => {

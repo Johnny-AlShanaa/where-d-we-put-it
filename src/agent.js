@@ -91,6 +91,7 @@ import {
   usableUntil,
 } from './core/secret.js';
 import { groupOpenAvailable, openGroup, peopleWithChat } from './group-open.js';
+import { guardLine } from './guard-copy.js';
 
 const MAX_ACTIONS = 20;
 // What the brain may decide that is never done in a group chat (the code, the link, the whole list and the erase belong to the private chat).
@@ -1259,6 +1260,18 @@ export const isDashboardCommand = (text) => DASHBOARD_RE.test(String(text ?? '')
 
 const reply = (value) => ({ parts: [{ type: 'text', value }], summary: value });
 
+/**
+ * The daily spend cap (src/spend-cap.js, `deps.spend`; without it nothing is capped, which is how most tests run). Asked right
+ * before a turn goes on to the model (or to the photo download that comes before it). Not over: undefined. Over: `{answer}`,
+ * one short line the first time that person is turned away in a UTC day, else null (no reply and no model call).
+ */
+function overSpendCap(deps, { sender, senderHash, kind, lang, now }) {
+  const verdict = deps.spend?.check({ sender, senderHash, kind, now });
+  if (!verdict || verdict.ok) return undefined;
+  if (verdict.tell) console.warn(`[spend] a ${kind} turn was turned away: ${verdict.scope === 'app' ? 'the whole app is' : 'one sender is'} over the daily cap`);
+  return { answer: verdict.tell ? reply(guardLine(verdict.scope === 'app' ? 'atCapacity' : 'overLimit', lang)) : null };
+}
+
 // ---- helpers ----
 
 const tails = new Map();
@@ -1721,6 +1734,13 @@ async function converseWith(msg, deps, { member, text, mediaParts, now, firstCon
   const files = mediaParts.filter(isOtherFile); // a PDF, a text file, a video: the member is told it was left out
   if (HELP_RE.test(text) || (!text && candidates.length === 0 && files.length === 0)) {
     return reply(call(group ? COPY.groupHelp : COPY.help, lang, home.invite_code)); // the group's help never shows the invite code
+  }
+
+  // 2b. The turn needs the model: the daily spend cap decides first, before a photo is downloaded or a model call is paid for.
+  // A photo turn is counted apart from a text turn (it costs far more). The commands above never get here.
+  if (text || candidates.length > 0) {
+    const capped = overSpendCap(deps, { sender: msg.sender, senderHash: member.sender_hash, kind: candidates.length > 0 ? 'photo' : 'text', lang, now });
+    if (capped) return capped.answer;
   }
 
   // 3. Photos: up to 6 are stored together and read for the model. Photo numbers (1 = the first sent) are how the
@@ -2222,6 +2242,8 @@ export async function askInGroup(msg, deps, { home, text, asker }) {
   // "which boxes are missing?" and "is box 3 here?" in the moving-day list: anybody may ask (names of boxes and rooms only), changing a box is for the people of the home.
   const moved = question ? null : moveCommand(db, { home, member: null, text, now, canChange: false });
   if (moved) return reply(moved.refused ? call(COPY.groupMembersOnly, moved.lang) : moved.text);
+  const capped = overSpendCap(deps, { sender: msg.sender, senderHash: (deps.hash ?? senderHasher(db))(senderKey(msg.sender)), kind: 'text', lang, now });
+  if (capped) return capped.answer;
   // Nobody in the group is told apart from the others, so no secret is shown here (viewer null).
   const input = { text, catalog: catalog(db, home.id, null, undefined, now), places: places(db, home.id, null, now), defaultLang: lang };
   if (question) input.pending = { kind: 'question', payload: question };

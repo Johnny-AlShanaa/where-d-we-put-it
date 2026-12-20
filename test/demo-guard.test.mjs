@@ -21,14 +21,23 @@ test('demoApiEnabled is true only for DEMO_API=1', () => {
   assert.equal(demoApiEnabled({ DEMO_API: '1' }), true);
 });
 
-test('clientIp: first x-forwarded-for entry, else the socket address', () => {
+test('clientIp: the LAST x-forwarded-for entry (the one the one trusted proxy added), else the socket address', () => {
   const req = (headers, remoteAddress) => ({ headers, socket: { remoteAddress } });
-  assert.equal(clientIp(req({ 'x-forwarded-for': '203.0.113.7, 10.0.0.1' }, '10.0.0.2')), '203.0.113.7');
+  assert.equal(clientIp(req({ 'x-forwarded-for': '10.9.9.9, 203.0.113.7' }, '10.0.0.2')), '203.0.113.7', 'the first entry is what the client claims');
   assert.equal(clientIp(req({ 'x-forwarded-for': '  203.0.113.8  ' }, '10.0.0.2')), '203.0.113.8');
-  assert.equal(clientIp(req({ 'x-forwarded-for': ['203.0.113.9, 10.0.0.1'] }, '10.0.0.2')), '203.0.113.9');
+  assert.equal(clientIp(req({ 'x-forwarded-for': ['6.6.6.6, 7.7.7.7', '203.0.113.9'] }, '10.0.0.2')), '203.0.113.9', 'a repeated header: the last value, its last entry');
+  assert.equal(clientIp(req({ 'x-forwarded-for': '203.0.113.7,' }, '10.0.0.2')), '203.0.113.7', 'an empty trailing entry is skipped');
   assert.equal(clientIp(req({}, '10.0.0.2')), '10.0.0.2');
   assert.equal(clientIp(req({ 'x-forwarded-for': '' }, '10.0.0.2')), '10.0.0.2');
+  assert.equal(clientIp(req({ 'x-forwarded-for': ' , ' }, '10.0.0.2')), '10.0.0.2');
   assert.equal(clientIp({ headers: {}, socket: {} }), 'unknown');
+});
+
+test('clientIp: a client that writes its own x-forwarded-for cannot get a new address for every request', () => {
+  const req = (claim) => ({ headers: { 'x-forwarded-for': `${claim}, 198.51.100.77` }, socket: { remoteAddress: '10.0.0.2' } });
+  const guard = createDemoGuard({ perIp: 3 });
+  for (let i = 0; i < 3; i++) assert.equal(guard.check(clientIp(req(`1.1.1.${i}`))).ok, true);
+  assert.equal(guard.check(clientIp(req('1.1.1.99'))).ok, false, 'still the same address for the proxy, whatever the client claims');
 });
 
 test('one address gets 60 requests per 10 minutes, then a per-address refusal with a wait time', () => {

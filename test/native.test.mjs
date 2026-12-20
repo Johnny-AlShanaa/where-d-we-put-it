@@ -531,7 +531,7 @@ test('inbound: the dots never hang: nothing to say, a failed send, a failed hand
 
   const handleFails = rig({ handle: async () => { throw new Error('model down'); } });
   await assert.rejects(() => handleFails.processInbound(event([text('hello')], { id: 'c' })), /model down/);
-  assert.deepEqual(handleFails.order, ['typing:chat_1', 'handle:c', 'typing-stop:chat_1']);
+  assert.deepEqual(handleFails.order, ['typing:chat_1', 'handle:c', 'typing-stop:chat_1', 'deliver:chat_1'], 'then the one line to send it again (src/inbound.js, recover)');
 
   const sent = rig();
   await sent.processInbound(event([text('hello')], { id: 'd' }));

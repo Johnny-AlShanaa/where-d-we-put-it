@@ -13,15 +13,19 @@ export function demoApiEnabled(env = process.env) {
 }
 
 /**
- * The caller's address: first entry of x-forwarded-for, else the socket address.
- * (A client can send its own x-forwarded-for, so the daily cap is the real budget limit.)
+ * The caller's address: the LAST entry of x-forwarded-for, else the socket address.
+ * The app runs behind exactly one trusted proxy (Railway), which appends the address it saw to whatever the client sent.
+ * Everything before that last entry is the client's own claim and can be made up, so a person could use a new "address"
+ * for every request and never meet a per address limit. The last entry is the one the proxy wrote. (Without a proxy in
+ * front, for example on a laptop, there is no header and the socket address is used.)
  */
 export function clientIp(req) {
   const forwarded = req.headers?.['x-forwarded-for'];
-  const first = String((Array.isArray(forwarded) ? forwarded[0] : forwarded) ?? '')
-    .split(',')[0]
-    .trim();
-  return (first || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+  const entries = (Array.isArray(forwarded) ? forwarded : [forwarded])
+    .flatMap((value) => String(value ?? '').split(','))
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  return (entries.at(-1) || req.socket?.remoteAddress || 'unknown').slice(0, 64);
 }
 
 export const SESSION_EXCHANGE_LIMIT = 10;

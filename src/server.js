@@ -4,37 +4,26 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createGroupChat, getChat, nameGroupChat, startTyping, stopTyping, verifyWebhook } from './linq.js';
-import { db, DATA_DIR, firstTimeEvent, hideOtherTurns, openDefaultDb, recentTurns, startTurnRetention } from './store.js';
-import { parseNumbers } from './core/numbers.js';
+import { db, DATA_DIR, firstTimeEvent, forgetEvent, hideOtherTurns, openDefaultDb, recentTurns, startTurnRetention } from './store.js';
+import { createNumberMatcher, parseNumbers } from './core/numbers.js';
 import { startPhotoSweep } from './core/photo-sweep.js';
 import { startReminders } from './reminders.js';
-import { pseudonym } from './privacy.js';
+import { errorKind, pseudonym } from './privacy.js';
 import { createBrain } from './brain.js';
-import { createInboundProcessor, safeError } from './inbound.js';
+import { createInboundProcessor } from './inbound.js';
 import { createNative } from './native.js';
 import { clientIp, createDemoGuard, demoApiEnabled } from './demo-guard.js';
 import { createDemoSandbox, demoSender, SESSION_RE } from './demo.js';
 import { createDemoHouseApi } from './house-api.js';
 import { createDemoHomeApi, createHomeApi } from './home-api.js';
-import {
-  createHouseMaker,
-  DEMO_HOUSE_PER_IP_HOUR,
-  DEMO_HOUSE_PER_SESSION_HOUR,
-  HOUSE_PER_HOME_HOUR,
-  parseHouseDailyCap,
-} from './house-picture.js';
 import { createAdminApi } from './admin-api.js';
 import { parseAdminNumbers } from './core/admin.js';
 import { deliverReply } from './deliver.js';
 import { parseHiddenLangs } from './lang.js';
-import {
-  createDailyBudget,
-  createHomeExporter,
-  DEMO_LISTS_PER_IP_HOUR,
-  DEMO_LISTS_PER_SESSION_HOUR,
-  HOME_LISTS_PER_HOUR,
-  parseDailyCap,
-} from './home-export.js';
+import { createJobs } from './pools.js';
+import { createSpendCap, limitsFromEnv } from './spend-cap.js';
+import { healthCheck } from './health.js';
+import { applySecurityHeaders, notFoundAnswer, ROBOTS_TXT } from './web-guard.js';
 import { luxorConfigured, pictureConfigured } from './luxor.js';
 import { sharedTranscriber, voiceSnapshotId } from './luxor-voice.js';
 import { createVoice } from './voice.js';
@@ -101,23 +90,13 @@ try {
 }
 
 // The home list PDF is rendered in a Luxor sandbox (needs LUXOR_API_KEY; LUXOR_SNAPSHOT_ID makes it fast).
-// One daily budget (LUXOR_DAILY_CAP lists per UTC day) is shared by iMessage, the owner dashboard and the sample home.
-const HOUR_MS = 60 * 60 * 1000;
-const listBudget = createDailyBudget({ cap: parseDailyCap(process.env.LUXOR_DAILY_CAP) });
-const homeExporter = createHomeExporter({ budget: listBudget, limits: { home: { limit: HOME_LISTS_PER_HOUR, windowMs: HOUR_MS } } });
-const demoExporter = createHomeExporter({
-  budget: listBudget,
-  limits: { session: { limit: DEMO_LISTS_PER_SESSION_HOUR, windowMs: HOUR_MS }, ip: { limit: DEMO_LISTS_PER_IP_HOUR, windowMs: HOUR_MS } },
-});
+// Real homes (iMessage and the owner's dashboard) share one daily budget (LUXOR_DAILY_CAP lists per UTC day); the web demo (the
+// sample home) has a budget of its own (DEMO_LUXOR_DAILY_CAP), so nobody on the public page can use up what real people get, and
+// the other way round. See src/pools.js.
 // The picture of the house ("show me the house", and the live run on the front page) is drawn in a Luxor sandbox from the
-// snapshot (LUXOR_SNAPSHOT_ID, there is no Chrome install path). Its own daily budget (LUXOR_HOUSE_DAILY_CAP, 0 = off) is
-// shared by iMessage and the sample home.
-const houseBudget = createDailyBudget({ cap: parseHouseDailyCap(process.env.LUXOR_HOUSE_DAILY_CAP) });
-const houseMaker = createHouseMaker({ budget: houseBudget, limits: { home: { limit: HOUSE_PER_HOME_HOUR, windowMs: HOUR_MS } } });
-const demoHouseMaker = createHouseMaker({
-  budget: houseBudget,
-  limits: { session: { limit: DEMO_HOUSE_PER_SESSION_HOUR, windowMs: HOUR_MS }, ip: { limit: DEMO_HOUSE_PER_IP_HOUR, windowMs: HOUR_MS } },
-});
+// snapshot (LUXOR_SNAPSHOT_ID, there is no Chrome install path). Real homes have their own daily budget (LUXOR_HOUSE_DAILY_CAP,
+// 0 = off) and the sample home and the front page another (DEMO_LUXOR_HOUSE_DAILY_CAP).
+const { homeExporter, demoExporter, houseMaker, demoHouseMaker } = createJobs();
 if (luxorConfigured() && !pictureConfigured()) console.warn('[config] LUXOR_SNAPSHOT_ID is not set, the picture of the house is switched off');
 if (process.env.LUXOR_API_KEY && !luxorConfigured()) console.warn('[config] LUXOR_API_KEY does not look like a Luxor key (it must start with lx_ or tk_), the home list is switched off');
 if (process.env.LUXOR_VOICE_SNAPSHOT_ID && !voiceSnapshotId()) console.warn('[config] LUXOR_VOICE_SNAPSHOT_ID does not look like a snapshot id, voice messages are switched off');
@@ -130,14 +109,20 @@ const voiceOn = transcriber.configured();
 // linq: the calls the family's group chat needs (src/group.js, src/group-open.js: the typing dots, reading the members' numbers to
 // open the group, naming it). Without the Linq key there are none, and the bot says honestly that it cannot open a group.
 const linq = process.env.LINQ_API_KEY ? { getChat, createGroupChat, nameGroupChat, startTyping, stopTyping } : null;
-const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter, house: houseMaker, voiceOn, linq };
+// The daily cap on the turns that reach the model (src/spend-cap.js). The operator's and the demo phone's numbers are exempt from the
+// per sender part, so the only ones who could be blocked by their own use are the strangers.
+const spend = createSpendCap({
+  limits: limitsFromEnv(),
+  isExempt: createNumberMatcher(() => db, [process.env.ADMIN_NUMBERS, process.env.MIRROR_NUMBERS].filter(Boolean).join(',')),
+});
+const agentDeps = { db, brain, media, dataDir: DATA_DIR, uploadsEnabled: Boolean(process.env.LINQ_API_KEY), exporter: homeExporter, house: houseMaker, voiceOn, linq, spend };
 const demoGuard = createDemoGuard();
 // Voice messages: speech to text in a Luxor sandbox (needs LUXOR_API_KEY and LUXOR_VOICE_SNAPSHOT_ID, docs/LUXOR.md).
 // Without them the feature is off and a voice message gets one short line that says to type it.
 const voice = createVoice({ db, transcriber });
 // Native iMessage touches (typing dots, tapbacks, polls, our contact card): only with the Linq key, see src/native.js.
 const native = process.env.LINQ_API_KEY ? createNative({ db }) : null;
-const processInbound = createInboundProcessor({ agentDeps, voice, native });
+const processInbound = createInboundProcessor({ agentDeps, voice, native, forgetEvent });
 // The web sandbox: its own in-memory homes, never mixed with real ones (see src/demo.js).
 const demoSandbox = createDemoSandbox({ brain, voiceOn });
 // The owner's dashboard API. Messages to members (approve, deny) go out through the same sender as replies.
@@ -176,6 +161,13 @@ function readBody(req, limit = 1_000_000) {
 function json(res, status, body, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
+}
+
+/** The 404 answer: a small page for a browser, JSON for the API and for anything that does not ask for HTML (src/web-guard.js). */
+function notFound(req, res, pathname) {
+  const { status, headers, body } = notFoundAnswer(req, pathname);
+  res.writeHead(status, headers);
+  res.end(body);
 }
 
 async function companionPage(req, res) {
@@ -297,8 +289,16 @@ async function handleWebhook(req, res) {
 
   // poll.vote.added: a tap on one of our polls, turned into the option's text by processInbound (src/native.js).
   if (event.event_type !== 'message.received' && event.event_type !== 'poll.vote.added') return;
-  if (!firstTimeEvent(event.event_id)) return;
-  shutdown.track(processInbound(event, receivedAt)).catch((err) => console.error('[agent] failed:', safeError(err)));
+  // A broken event store must not lose the message: handle it (a repeat is then possible, which is the lesser harm).
+  let first = true;
+  try {
+    first = firstTimeEvent(event.event_id);
+  } catch (err) {
+    console.error(`[webhook] the event store failed: ${errorKind(err)}`);
+  }
+  if (!first) return;
+  // The kind of the failure only (src/inbound.js already forgot the event id and told the person when nothing had been sent).
+  shutdown.track(processInbound(event, receivedAt)).catch((err) => console.error('[agent] failed:', errorKind(err)));
 }
 
 /**
@@ -336,15 +336,26 @@ const server = http.createServer(async (req, res) => {
     // HEAD (link checkers, uptime monitors) is answered like GET: Node leaves the body out by itself.
     const method = req.method === 'HEAD' ? 'GET' : req.method;
     const route = `${method} ${url.pathname}`;
+    applySecurityHeaders(res, url); // HSTS and nosniff everywhere, the frame headers on the pages of a real home (src/web-guard.js)
 
     if (route === 'GET /' || route === 'GET /index.html') return await companionPage(req, res);
     // Logo, icons, font and colours only (public/brand). Never photos or anything else on disk.
     if (method === 'GET' && url.pathname.startsWith('/brand/')) {
       if (await serveBrand(res, BRAND_DIR, url.pathname.slice('/brand/'.length))) return;
-      return json(res, 404, { error: 'not found' });
+      return notFound(req, res, url.pathname);
+    }
+    // Browsers ask for this by themselves, whatever the page says: the same icon the pages name.
+    if (route === 'GET /favicon.ico') {
+      if (await serveBrand(res, BRAND_DIR, 'favicon.svg')) return;
+      return notFound(req, res, url.pathname);
+    }
+    if (route === 'GET /robots.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+      return res.end(ROBOTS_TXT);
     }
     if (route === 'GET /api/health') {
-      return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - STARTED) / 1000), node: process.versions.node }); // node: DATA_KEY needs 22.16 or newer
+      const { status, body } = healthCheck({ db, startedAt: STARTED }); // asks the database (SELECT 1), no model and no network
+      return json(res, status, body);
     }
     if (route === 'GET /api/turns') return json(res, 200, { turns: recentTurns(url.searchParams.get('limit')) });
     if (route === 'POST /api/brain') {
@@ -366,7 +377,7 @@ const server = http.createServer(async (req, res) => {
     // The operator's page (the token is in the # part too). With the feature off it is a plain 404 like any other path.
     if (route === 'GET /admin' && adminApi.enabled()) return await adminPage(res);
 
-    json(res, 404, { error: 'not found' });
+    notFound(req, res, url.pathname);
   } catch (err) {
     console.error('[http]', err.message);
     if (!res.headersSent) json(res, 500, { error: 'server error' });

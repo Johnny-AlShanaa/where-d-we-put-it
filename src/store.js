@@ -417,6 +417,7 @@ function stmts() {
     const d = realDefaultDb();
     prepared = {
       insertEvent: d.prepare('INSERT OR IGNORE INTO processed_events (event_id, at) VALUES (?, ?)'),
+      deleteEvent: d.prepare('DELETE FROM processed_events WHERE event_id = ?'),
     };
   }
   return prepared;
@@ -426,6 +427,15 @@ function stmts() {
 export function firstTimeEvent(eventId) {
   if (!eventId) return true;
   return stmts().insertEvent.run(eventId, Date.now()).changes === 1;
+}
+
+/**
+ * Forget an event id, so a delivery of the same event later is handled again. Only for an event whose handling failed
+ * before any reply was sent (src/inbound.js): remembering it would turn a failure on our side into a message that is lost.
+ */
+export function forgetEvent(eventId) {
+  if (!eventId) return;
+  stmts().deleteEvent.run(eventId);
 }
 
 const turnStatements = new WeakMap();

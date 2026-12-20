@@ -210,10 +210,27 @@ export async function sendToChat(
 }
 
 /**
+ * The most text of one inbound message that anything after the webhook looks at (UTF-16 units). The model is never
+ * shown more than 2000 characters of a message (src/brain.js), and several of the word checks that read the text first
+ * are quadratic in its length (a few hundred milliseconds at 20,000 characters), so a 100,000 character message must
+ * not get past here at full length. The cut is the first thing that happens to the text, for every message, group or private.
+ */
+export const MAX_INBOUND_TEXT = 2000;
+
+/** `text` cut to MAX_INBOUND_TEXT units, never in the middle of a surrogate pair (an emoji). */
+export function clipInboundText(text) {
+  if (text.length <= MAX_INBOUND_TEXT) return text;
+  let end = MAX_INBOUND_TEXT;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--; // the first half of a pair: its second half is cut off
+  return text.slice(0, end).trimEnd();
+}
+
+/**
  * Pull the fields we need out of a message.received event.
  * Handles both webhook versions (2026-02-03 and 2025-01-01).
  * `messageId` is the message itself (to react to it or to reply to it); `mentionsMe` is true when somebody named our
- * line with an iMessage mention, which only exists in group chats.
+ * line with an iMessage mention, which only exists in group chats. `text` is at most MAX_INBOUND_TEXT long.
  */
 export function parseInbound(event) {
   const d = event?.data ?? {};
@@ -225,11 +242,13 @@ export function parseInbound(event) {
     isGroup: Boolean(d.chat?.is_group ?? d.is_group),
     sender: d.sender_handle?.handle ?? d.from_handle?.handle ?? d.from,
     service: d.service ?? d.sender_handle?.service,
-    text: parts
-      .filter((p) => p.type === 'text' && typeof p.value === 'string')
-      .map((p) => p.value)
-      .join('\n')
-      .trim(),
+    text: clipInboundText(
+      parts
+        .filter((p) => p.type === 'text' && typeof p.value === 'string')
+        .map((p) => p.value)
+        .join('\n')
+        .trim(),
+    ),
     mentionsMe: parts.some((p) => Array.isArray(p?.mentions) && p.mentions.some((m) => m?.is_me === true)),
     media: parts
       .filter((p) => p.type === 'media')

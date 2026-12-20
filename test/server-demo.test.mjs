@@ -171,8 +171,8 @@ test('with DEMO_API=1 the route answers, and the 61st request from one address i
   assert.match((await limited.json()).error, /too many requests/);
   assert.ok(Number(limited.headers.get('retry-after')) > 0);
 
-  // the address is the first x-forwarded-for entry: another one has its own allowance
-  const other = await server.brain('{"text":"hello"}', { 'x-forwarded-for': '203.0.113.50, 10.0.0.1' });
+  // the address is the LAST x-forwarded-for entry (the one the proxy added): another one has its own allowance
+  const other = await server.brain('{"text":"hello"}', { 'x-forwarded-for': '10.0.0.1, 203.0.113.50' });
   assert.equal(other.status, 200);
   const sameAgain = await server.brain('{"text":"hello"}', { 'x-forwarded-for': '203.0.113.50' });
   assert.equal(sameAgain.status, 200);
