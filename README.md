@@ -17,6 +17,7 @@ The bot is named Tag. In a family group chat you call it by that name: "Tag, whe
 
 ## Try it
 
+- **Watch the 58 second demo** on [Vimeo](https://vimeo.com/1256872378/0dab79f277), recorded on a real iPhone.
 - **With an iPhone:** text START to **+1 415 294 6714**, or open [the page](https://where-d-we-put-it-production.up.railway.app) and tap "Text START". Any first message works.
 - **Without one:** the same page has a chat with a sample home.
 - **The live map:** open [the sample home](https://where-d-we-put-it-production.up.railway.app/map?demo=1), type "the drill is in the car now" and watch the tag fly. Then try "the lego is in the kids' room": the house has no kids' room yet, so it grows one.
