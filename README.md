@@ -20,6 +20,7 @@ The bot is named Tag. In a family group chat you call it by that name: "Tag, whe
 - **With an iPhone:** text START to **+1 415 294 6714**, or open [the page](https://where-d-we-put-it-production.up.railway.app) and tap "Text START". Any first message works.
 - **Without one:** the same page has a chat with a sample home.
 - **The live map:** open [the sample home](https://where-d-we-put-it-production.up.railway.app/map?demo=1), type "the drill is in the car now" and watch the tag fly. Then try "the lego is in the kids' room": the house has no kids' room yet, so it grows one.
+- **Dinner from the fridge:** text a photo of your fridge, then "What can I cook?". Tag answers with ideas that use only what it saw.
 - **A real machine at work:** on the page, press "Draw this house" and watch a Linux sandbox start, draw the sample home and disappear.
 - **Moving day:** open [the sample move](https://where-d-we-put-it-production.up.railway.app/move?demo=1), check a box in at the door, then type "which boxes are missing?".
 
